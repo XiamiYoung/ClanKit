@@ -1882,6 +1882,7 @@ class AgentLoop {
           // Accumulate streamed tool calls: index → { id, name, arguments }
           const toolCallAccumulators = new Map()
           let streamedReasoningContent = ''
+          let streamedProviderItems = null
           const responseImages = []
 
           // Runaway output defense — see electron/agent/runawayCap.js
@@ -1912,6 +1913,7 @@ class AgentLoop {
             if (!choice) continue
 
             const delta = choice.delta || {}
+            if (Array.isArray(delta.provider_items)) streamedProviderItems = delta.provider_items
 
             // Capture DeepSeek reasoning_content (thinking mode)
             if (delta.reasoning_content) {
@@ -2091,6 +2093,7 @@ class AgentLoop {
           if (openaiToolCalls.length > 0) nativeAssistant.tool_calls = openaiToolCalls
           // DeepSeek requires reasoning_content to be echoed back verbatim in history
           if (streamedReasoningContent) nativeAssistant.reasoning_content = streamedReasoningContent
+          if (streamedProviderItems) nativeAssistant.provider_items = streamedProviderItems
           conversationMessages.push(nativeAssistant)
 
           logger.agent('OpenAI stream end', { iteration, model: model || this.config.customModel || 'unknown', stopReason, tokens: this.contextManager.getMetrics() })

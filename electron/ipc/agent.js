@@ -496,7 +496,7 @@ function _buildUtilityModelCaller(config) {
       const fb = active.find(p => p.type === 'google' || p.baseURL) || active[0]
       if (!fb) throw new Error('no utility model available')
       const map = { anthropic: 'claude-haiku-4-5-20251001', openrouter: 'openai/gpt-4o-mini', openai_official: 'gpt-4o-mini', deepseek: 'deepseek-chat', google: 'gemini-2.0-flash' }
-      um = { provider: fb.type, model: fb.selectedModel || map[fb.type] || fb.type, _fallbackProviderCfg: fb }
+      um = { provider: fb.type, model: fb.type === 'openai_chatgpt' ? fb.model : (fb.selectedModel || map[fb.type] || fb.type), _fallbackProviderCfg: fb }
     }
     const pc = um._fallbackProviderCfg || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
     if (!pc?.apiKey) throw new Error(`utility provider ${um.provider} missing apiKey`)
@@ -2072,7 +2072,7 @@ ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName
       }
       um = {
         provider: fallback.type,
-        model: fallback.selectedModel || fallbackModelMap[fallback.type] || fallback.type,
+        model: fallback.type === 'openai_chatgpt' ? fallback.model : (fallback.selectedModel || fallbackModelMap[fallback.type] || fallback.type),
         _fallbackProviderCfg: fallback,
       }
     }

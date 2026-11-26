@@ -233,6 +233,7 @@ function getAllChatModelEntries(dataDir) {
 // Map ClanKit provider type → litellm_provider name
 const PROVIDER_TO_LITELLM = {
   openai_official: 'openai',
+  openai_chatgpt: 'openai',
   anthropic: 'anthropic',
   deepseek: 'deepseek',
   qwen: 'dashscope',

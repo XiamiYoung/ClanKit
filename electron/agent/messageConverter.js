@@ -218,6 +218,7 @@ function toOpenAIMessages(systemPrompt, messages) {
         const entry = { role: 'assistant', content: msg.content || '' }
         if (msg.tool_calls) entry.tool_calls = msg.tool_calls
         if (msg.reasoning_content) entry.reasoning_content = msg.reasoning_content
+        if (msg.provider_items) entry.provider_items = msg.provider_items
         out.push(entry)
       }
     }

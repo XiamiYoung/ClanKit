@@ -16,6 +16,13 @@ class OpenAIClient {
     if (!resolvedBaseURL) throw new Error('OpenAI baseURL not configured')
     const baseURL = resolvedBaseURL.replace(/\/+$/, '')
     const apiKey = config.openaiApiKey || config.openai?.apiKey || config.apiKey || ''
+    this.isChatgptPlan = apiKey.startsWith('chatgpt-oauth:')
+    if (this.isChatgptPlan) {
+      const { createChatgptClient } = require('./chatgptResponsesAdapter')
+      const { getChatgptAuth, REF_PREFIX } = require('../../lib/chatgptAuth')
+      this.client = createChatgptClient({ providerId: apiKey.slice(REF_PREFIX.length), auth: getChatgptAuth() })
+      return
+    }
     // _directAuth: use standard Bearer auth (DeepSeek, direct OpenAI endpoints).
     if (config._directAuth) {
       const directURL = baseURL.endsWith('/v1') ? baseURL : baseURL + '/v1'
@@ -41,6 +48,11 @@ class OpenAIClient {
 
   resolveModel() {
     const c = this.config
+    if (this.isChatgptPlan) {
+      const model = c.customModel || c.openaiModel || c.openai?.model || c.provider?.model
+      if (!model) throw new Error('ChatGPT model not configured')
+      return model
+    }
     if (c.customModel) return c.customModel
     if (c._directAuth) return c.deepseek?.model || c.openaiModel || 'deepseek-chat'
     return c.openaiModel || c.openai?.model || 'gpt-4o'
@@ -61,6 +73,7 @@ class OpenAIClient {
    * Checks both provider type and model name to handle proxied scenarios.
    */
   tokenLimit(n) {
+    if (this.isChatgptPlan) return {}
     if (this.isOfficialOpenAI) return { max_completion_tokens: n }
     // Only auto-detect for direct auth (talking to real OpenAI API, not through a proxy)
     if (this.config._directAuth) {
