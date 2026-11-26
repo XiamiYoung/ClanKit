@@ -217,6 +217,9 @@ function register({ DEFAULT_CONFIG }) {
       smtp: { ...(existing.smtp || {}), ...(config.smtp || {}) },
     }
     ds.writeJSON(p().CONFIG_FILE, merged)
+    if (Array.isArray(config.providers)) {
+      require('../lib/chatgptAuth').getChatgptAuth().prune(config.providers.map(provider => provider.id)).catch(err => logger.warn('ChatGPT credential cleanup failed', err.message))
+    }
     return true
   })
 

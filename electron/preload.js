@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  chatgpt: {
+    loginStart: args => ipcRenderer.invoke('chatgpt:login-start', args),
+    loginWait: args => ipcRenderer.invoke('chatgpt:login-wait', args),
+    loginCancel: args => ipcRenderer.invoke('chatgpt:login-cancel', args),
+    logout: args => ipcRenderer.invoke('chatgpt:logout', args),
+    status: args => ipcRenderer.invoke('chatgpt:status', args),
+    listModels: args => ipcRenderer.invoke('chatgpt:list-models', args),
+  },
   // ── Platform ────────────────────────────────────────────────────────────────
   platform: process.platform,
   getLocale: () => ipcRenderer.invoke('app:get-locale'),
