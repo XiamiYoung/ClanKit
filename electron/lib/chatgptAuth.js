@@ -12,6 +12,7 @@ function createChatgptAuth({ file, crypto, fetch: request = globalThis.fetch, no
   let queue = Promise.resolve()
   const refreshes = new Map()
   const logins = new Map()
+  let pendingHostId = null
   const read = () => {
     try { return JSON.parse(fs.readFileSync(file(), 'utf8')) }
     catch (e) { if (e.code === 'ENOENT') return { providers: {} }; throw e }
@@ -66,7 +67,7 @@ function createChatgptAuth({ file, crypto, fetch: request = globalThis.fetch, no
     if (!crypto.isAvailable()) throw new Error('OS encryption is unavailable')
     cancelLogin(providerId)
     const data = read(), saved = data.providers?.[providerId] || {}
-    const hostId = data.hostId || `urn:uuid:${nodeCrypto.randomUUID()}`
+    const hostId = data.hostId || (pendingHostId ||= `urn:uuid:${nodeCrypto.randomUUID()}`)
     const verifier = random(), state = random(), nonce = random()
     let resolve, reject
     const callback = new Promise((a, b) => { resolve = a; reject = b })

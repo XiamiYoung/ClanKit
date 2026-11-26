@@ -18,3 +18,24 @@ describe('ChatGPT Responses adapter', () => {
     await expect(iterator.next()).rejects.toMatchObject({ status: 429 })
   })
 })
+
+it('maps mixed text and image input without changing image URLs', () => {
+  const result = toResponsesRequest({ model: 'm', messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } }] }] })
+  expect(result.input[0].content).toEqual([{ type: 'input_text', text: 'What is this?' }, { type: 'input_image', image_url: 'data:image/png;base64,abc' }])
+})
+it('returns quietly when the caller aborts the stream', async () => {
+  const controller = new AbortController()
+  const events = async function* () { controller.abort(); throw new Error('aborted') }
+  const client = createChatgptClient({ providerId: 'p', auth: { getAccess: async () => ({ accessToken: 'secret', resource: 'https://example.test/v1' }) }, createSdk: () => ({ responses: { create: async () => events() } }) })
+  const stream = await client.chat.completions.create({ model: 'm', messages: [], stream: true }, { signal: controller.signal })
+  const result = []
+  for await (const item of stream) result.push(item)
+  expect(result).toEqual([])
+})
+it('fails if a stream terminates without a completion event', async () => {
+  const events = async function* () { yield { type: 'response.output_text.delta', delta: 'partial' } }
+  const client = createChatgptClient({ providerId: 'p', auth: { getAccess: async () => ({ accessToken: 'secret', resource: 'https://example.test/v1' }) }, createSdk: () => ({ responses: { create: async () => events() } }) })
+  const stream = await client.chat.completions.create({ model: 'm', messages: [], stream: true })
+  const consume = async () => { for await (const item of stream) void item }
+  await expect(consume()).rejects.toThrow('without response.completed')
+})
