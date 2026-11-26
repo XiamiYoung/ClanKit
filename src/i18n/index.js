@@ -1,4 +1,5 @@
 export const en = {
+  chatgpt: { signIn: 'Sign in with ChatGPT', copyLink: 'Copy sign-in link', waiting: 'Waiting for authorization?', signedInAs: 'Signed in as {email}', signOut: 'Sign out', usageNote: 'Requests use your ChatGPT plan limits.', viewUsage: 'View subscription usage', unavailable: 'Usage is unavailable here. View it in ChatGPT.' },
   aidoc: {
     wikiWindowFailed: "Could not open the Wiki workspace.",
     wikiResizeTopics: "Resize topics pane",
@@ -2935,6 +2936,7 @@ Always reply in the same language as the user's most recent message.`,
 
 // This line stays the same
 export const zh = {
+  chatgpt: { signIn: '?? ChatGPT ??', copyLink: '??????', waiting: '?????', signedInAs: '????{email}', signOut: '????', usageNote: '??????? ChatGPT ?????', viewUsage: '??????', unavailable: '??????????? ChatGPT ????' },
   aidoc: {
     wikiWindowFailed: "无法打开 Wiki 工作区。",
     wikiResizeTopics: "调整主题栏宽度",

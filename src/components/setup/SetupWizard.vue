@@ -101,6 +101,8 @@
             <!-- Step 4: Configure Provider -->
             <template v-else-if="step === 4">
               <div class="sw-step-content">
+                <ChatGptSignIn v-if="selectedProviderType === 'openai_chatgpt' && wizardProviderId" :key="wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @signed-in="onChatgptSignedIn" @signed-out="onChatgptSignedOut" />
+                <template v-if="selectedProviderType !== 'openai_chatgpt'">
                 <!-- API Key help panel -->
                 <div class="sw-apikey-help-panel">
                   <div class="sw-apikey-help-top">
@@ -145,6 +147,7 @@
                   <label class="sw-label">{{ t('setupWizard.baseUrl') }}</label>
                   <input v-model="providerBaseUrl" class="sw-input" :placeholder="currentPreset?.defaultBaseURL || ''" />
                 </div>
+                </template>
                 <template v-if="selectedProviderType === 'custom'">
                   <div class="sw-form-group">
                     <label class="sw-label">Provider Name</label>
@@ -413,6 +416,7 @@
 </template>
 
 <script setup>
+import ChatGptSignIn from '../config/ChatGptSignIn.vue'
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useConfigStore, PROVIDER_PRESETS } from '../../stores/config'
@@ -501,7 +505,7 @@ async function runInstallRecommended() {
     const recIds = getRecommendedTemplateIds(lang)
     const templates = getAgentTemplates(lang).filter(t => recIds.includes(t.id))
     if (templates.length === 0) return
-    const providerId = selectedProviderType.value
+    const providerId = selectedProviderType.value === 'openai_chatgpt' ? wizardProviderId.value : selectedProviderType.value
     const modelId = selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value
     await installRecommendedTemplates({
       templates,
@@ -569,7 +573,7 @@ watch(recommendedProvider, (val) => {
   if (!wizardProviderId.value) selectedProviderType.value = val
 })
 
-const wizardProviderTypes = ['google', 'qwen', 'anthropic', 'openai_official', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
+const wizardProviderTypes = ['google', 'qwen', 'anthropic', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
 
 const providerOptions = computed(() => {
   return wizardProviderTypes.map(type => {
@@ -591,6 +595,11 @@ const providerOptions = computed(() => {
 // ── Step 3: Configure provider ─────────────────────────────────────────────
 
 const wizardProviderId = ref(null)
+async function onChatgptSignedIn() {
+  providerApiKey.value = configStore.getProvider(wizardProviderId.value)?.apiKey || ''
+  await handleFetchModels()
+}
+function onChatgptSignedOut() { providerApiKey.value = ''; selectedModelId.value = ''; testResult.value = null }
 const providerApiKey = ref('')
 const providerBaseUrl = ref('')
 const showApiKey = ref(false)
@@ -643,7 +652,6 @@ function ensureWizardProvider() {
   if (wizardProviderId.value) {
     const existing = configStore.getProvider(wizardProviderId.value)
     if (existing && existing.type === type) return existing
-    configStore.removeProvider(wizardProviderId.value)
     wizardProviderId.value = null
   }
   const existingByType = configStore.config.providers.find(p => p.type === type)
@@ -1267,7 +1275,7 @@ async function finishTour() {
     // the box. Per SSOT rule we only do this here, never on later startups.
     const utility = configStore.config.utilityModel || {}
     await agentsStore.applyWizardCapabilitiesToBuiltins({
-      providerId: utility.provider || selectedProviderType.value || null,
+      providerId: selectedProviderType.value === 'openai_chatgpt' ? wizardProviderId.value : (utility.provider || selectedProviderType.value || null),
       modelId:    utility.model    || (selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value) || null,
     })
     const chatTitle = t('setupWizard.firstChatName')

@@ -104,7 +104,12 @@ export const useModelsStore = defineStore('models', () => {
     try {
       let models = []
 
-      if (type === 'openrouter') {
+      if (type === 'openai_chatgpt') {
+        if (!window.electronAPI?.chatgpt) return false
+        const result = await window.electronAPI.chatgpt.listModels({ providerId: resolvedId })
+        if (!result.success) return false
+        models = result.models
+      } else if (type === 'openrouter') {
         if (!window.electronAPI?.fetchOpenRouterModels) return false
         const result = await window.electronAPI.fetchOpenRouterModels({
           apiKey: provider.apiKey, baseURL: provider.baseURL,

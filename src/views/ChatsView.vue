@@ -708,6 +708,7 @@
               <div class="flex items-center justify-between mt-1.5 px-1">
                 <!-- Permission Mode Selector & Status (left) -->
                 <div class="flex items-center gap-1.5">
+                  <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.unavailable')" :aria-label="t('chatgpt.viewUsage')" @click="openChatgptUsage">?</button>
                   <!-- Permission Mode Label & Selector -->
                   <div class="flex items-center gap-1">
                     <label class="text-xs font-medium" style="color:#6B7280; white-space:nowrap;">
@@ -1835,6 +1836,13 @@ const _agentUsesAnthropic = (agentId) => {
   const provider = configStore.getProvider(agent.providerId)
   return provider?.type === 'anthropic'
 }
+const hasChatgptPlanAgent = computed(() => activeSystemAgentIds.value.some(id => {
+  const agent = agentsStore.getAgentById(id)
+  const providerId = agent?.providerId || configStore.config.defaultProvider
+  return configStore.config.providers?.some(provider => (provider.id === providerId || provider.type === providerId) && provider.type === 'openai_chatgpt')
+}))
+function openChatgptUsage() { window.electronAPI?.openExternal('https://chatgpt.com/#settings/Usage') }
+
 const hasAnthropicAgent = computed(() => {
   const chat = chatsStore.activeChat
   if (!chat) return false

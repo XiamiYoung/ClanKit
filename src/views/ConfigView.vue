@@ -671,7 +671,8 @@
                     </div>
                     {{ t('config.credentials') }}
                   </div>
-                  <div v-if="selectedProvider.type !== 'ollama'" class="form-group">
+                  <ChatGptSignIn v-if="selectedProvider.type === 'openai_chatgpt'" :key="selectedProvider.id" :provider="selectedProvider" @signed-in="fetchProviderModels" />
+                  <div v-if="selectedProvider.type !== 'ollama' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
                     <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
                       <label class="form-label" style="margin:0;">{{ t('config.apiKey') }}</label>
                       <a
@@ -711,7 +712,7 @@
                     </select>
                     <p class="hint">Determines which API format is used when calling this provider.</p>
                   </div>
-                  <div v-if="selectedProvider.type !== 'google'" class="form-group">
+                  <div v-if="selectedProvider.type !== 'google' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
                     <label class="form-label">{{ t('config.baseURL') }}</label>
                     <input v-model="selectedProvider.baseURL" type="url" :placeholder="configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL || 'https://...'" class="field" />
                   </div>
@@ -2890,6 +2891,7 @@ import ProviderModelPicker from '../components/common/ProviderModelPicker.vue'
 import ComboBox from '../components/common/ComboBox.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import PreviewLimitModal from '../components/common/PreviewLimitModal.vue'
+import ChatGptSignIn from '../components/config/ChatGptSignIn.vue'
 import { useI18n } from '../i18n/useI18n'
 import { useAuth } from '../composables/useAuth'
 import { useUpdater } from '../composables/useUpdater'
@@ -4007,7 +4009,8 @@ const providerModelFilter = ref('')
 
 const providerPresetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai_official', label: 'OpenAI' },
+  { value: 'openai_official', label: 'OpenAI API' },
+  { value: 'openai_chatgpt', label: 'ChatGPT Plan' },
   { value: 'openai', label: 'OpenAI Compatible' },
   { value: 'openrouter', label: 'OpenRouter' },
   { value: 'deepseek', label: 'DeepSeek（深度求索）' },
@@ -4445,10 +4448,12 @@ async function fetchProviderModels() {
     providerModelsFetchError.value = 'Enter API key and Base URL first.'
     return
   }
+  const providerId = selectedProvider.value.id
   providerModelsFetching.value = true
   providerModelsFetchError.value = ''
   try {
-    const success = await modelsStore.fetchModelsForProvider(selectedProvider.value.id)
+    const success = await modelsStore.fetchModelsForProvider(providerId)
+    if (selectedProvider.value?.id !== providerId) return
     if (success) {
       modelsFetchedOnce.value = true
       // Auto-pick the first model if the user hasn't picked one yet — the

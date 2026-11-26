@@ -14,8 +14,9 @@ export const PROVIDER_PRESETS = {
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
     freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' },
   },
+  openai_chatgpt: { name: 'ChatGPT Plan', type: 'openai_chatgpt', auth: 'oauth', defaultBaseURL: 'https://api.openai.com/v1', defaultAuthBaseURL: 'https://auth.openai.com', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' } },
   openai_official: {
-    name: 'OpenAI',
+    name: 'OpenAI API',
     type: 'openai_official',
     auth: 'bearer',
     defaultBaseURL: 'https://api.openai.com/v1',
@@ -257,6 +258,7 @@ export const useConfigStore = defineStore('config', () => {
   function createProvider(presetType, name = null) {
     const preset = PROVIDER_PRESETS[presetType] || PROVIDER_PRESETS.custom
     const settings = {}
+    if (presetType === 'openai_chatgpt') settings.authBaseURL = preset.defaultAuthBaseURL
     if (presetType === 'anthropic') {
       settings.opusModel = ''
       settings.haikuModel = ''

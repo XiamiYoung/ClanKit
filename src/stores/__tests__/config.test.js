@@ -144,3 +144,14 @@ describe('configStore', () => {
     })
   })
 })
+
+it('creates separate OpenAI API and ChatGPT plan provider types', () => {
+  const store = useConfigStore()
+  const plan = store.createProvider('openai_chatgpt')
+  const api = store.createProvider('openai_official')
+  expect(plan.type).toBe('openai_chatgpt')
+  expect(api.type).toBe('openai_official')
+  expect(plan.settings.authBaseURL).toBe('https://auth.openai.com')
+  expect(plan.apiKey).toBe('')
+  expect(plan.model).toBe('')
+})
