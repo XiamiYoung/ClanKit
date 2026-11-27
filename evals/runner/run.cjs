@@ -35,7 +35,7 @@ const { propagateAttributes } = require('@langfuse/tracing')
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
 
 // Model used when --model is not given. The provider is still taken from config.json.
-const DEFAULT_EVAL_MODEL = 'deepseek-v4.1-flash'
+const DEFAULT_EVAL_MODEL = 'deepseek-v4.1-flash-1017'
 
 // Langfuse "user" attached to every eval trace, so eval traffic is separated from real usage on the
 // Users page. Deliberately generic: do not put personal data here.
