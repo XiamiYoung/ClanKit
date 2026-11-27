@@ -27,6 +27,8 @@ const { ensureManagedEvaluation } = require('./managedEvaluation.cjs')
 const { waitForTraceAndScores, confirmIdentity } = require('./verify.cjs')
 const { spawnCase } = require('./runnerUtils.cjs')
 const { resolveSmokeModel } = require('./langfuse-smoke.cjs')
+const { buildHistoryRecord, writeHistoryRecord, fileStamp } = require('../golden/history.cjs')
+const { EXCLUDED_TOOLS } = require('../driver/appDriver.cjs')
 const { propagateAttributes } = require('@langfuse/tracing')
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
@@ -83,6 +85,13 @@ function scoringVersions(managed) {
     evaluatorVersion: managed.evaluatorVersion,
     judgeVersions: Object.fromEntries((managed.judges || []).map(judge => [judge.key, judge.version])),
   }
+}
+
+/** The scores the runner waits for: the suite's, the code-graded extras, and the ones the item declares. */
+function requiredScoreNames(suite, itemId) {
+  const metadata = suite.dataset.items.find(item => item.id === itemId)?.metadata
+  const code = metadata?.evaluator === 'llm' ? [] : suite.evaluator.codeItemScoreNames || []
+  return [...suite.evaluator.scoreNames, ...code, ...(metadata?.scoreNames || [])]
 }
 
 /** Pick provider + model: command-line flags win, otherwise the provider from config.json and the default model. */
@@ -377,14 +386,14 @@ async function main() {
       } else {
         // "llm" items are graded by the LLM judges, all others by the code evaluator's decision/facts scores.
         const byLlm = suite.dataset.items.find(item => item.id === entry.itemId)?.metadata?.evaluator === 'llm'
-        const scoreNames = byLlm ? suite.evaluator.scoreNames : [...suite.evaluator.scoreNames, ...(suite.evaluator.codeItemScoreNames || [])]
+        const scoreNames = requiredScoreNames(suite, entry.itemId)
         // An "llm" item with nothing to judge is not sent to the judges: wait only for the code scores, then score it 0 below.
         const ungradable = byLlm ? ungradableReason(output) : null
         entry.gradedBy = byLlm ? (ungradable ? 'llm-ungradable' : 'llm') : 'code'
         if (ungradable) entry.ungradable = ungradable
         console.log(`[7] Waiting for Langfuse to store and grade "${entry.itemId}" (${entry.gradedBy}${ungradable ? `: ${ungradable}` : ''})...`)
         const verified = await waitForTraceAndScores(client, {
-          traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: suite.evaluator.optionalScoreNames, managed: { ...managed, judges: entry.gradedBy === 'llm' ? managed.judges : [] }, log: console.log,
+          traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' ? managed.judges : [] }, log: console.log,
         })
         entry.trace = verified.trace
         // Ask Langfuse for this trace's nodes filtered by OUR session id and user id; a hit means both were stored.
@@ -431,6 +440,25 @@ async function main() {
     // ---- 8. Report ----
     const summary = { suite: suite.name, runName, experimentUrl: experiment.experimentUrl, datasetName: dataset.name, startedAt, runScores: runScores.map(({ name, value, comment }) => ({ name, value, comment })), items }
     fs.writeFileSync(path.join(runDirectory, 'summary.json'), JSON.stringify(summary, null, 2))
+
+    // ---- 8a. Durable record for app-driver suites (scores and numbers only) ----
+    if (suite.dataset.driver === 'app') {
+      const results = path.join(__dirname, '..', 'results')
+      const record = buildHistoryRecord({
+        summary,
+        suite,
+        outputs: Object.fromEntries(experiment.itemResults.map(({ output }) => [output.itemId, output])),
+        versions: { ...describeCodeVersion(), provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver, excludedTools: EXCLUDED_TOOLS },
+      })
+      console.log(`History record: ${writeHistoryRecord(record, path.join(results, 'history'))}`)
+      for (const { itemId } of items) {
+        const requests = path.join(runDirectory, itemId, 'requests.json')
+        if (!fs.existsSync(requests)) continue
+        const target = path.join(results, 'runs', fileStamp(record.startedAt))
+        fs.mkdirSync(target, { recursive: true })
+        fs.copyFileSync(requests, path.join(target, `${itemId}-requests.json`))
+      }
+    }
     console.log('\n===== Result =====')
     for (const entry of items) {
       console.log(`${entry.itemId}: ${entry.outcome}`)
@@ -447,7 +475,7 @@ async function main() {
   }
 }
 
-module.exports = { parseArgs, describeCodeVersion, runTraceAttributes, itemTraceAttributes, applyTraceTags, scoringVersions, pickModel, buildSessionId, llmDecisionScores, mirroredScores, ungradableReason, ungradableScores, DEFAULT_EVAL_MODEL, EVAL_USER_ID }
+module.exports = { requiredScoreNames, parseArgs, describeCodeVersion, runTraceAttributes, itemTraceAttributes, applyTraceTags, scoringVersions, pickModel, buildSessionId, llmDecisionScores, mirroredScores, ungradableReason, ungradableScores, DEFAULT_EVAL_MODEL, EVAL_USER_ID }
 
 // Run main() only when this file is the program being started (not when a test imports it).
 if (require.main === module || (process.type === 'browser' && process.argv[1] && path.resolve(process.argv[1]) === __filename)) {

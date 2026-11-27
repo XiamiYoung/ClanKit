@@ -1,0 +1,27 @@
+{
+  "name": "golden-chat-dev",
+  "version": 1,
+  "language": "en",
+  "driver": "app",
+  "readableIds": true,
+  "description": "Golden chat cases driven through the production send path.",
+  "items": [
+    {
+      "id": "C01",
+      "input": {
+        "prompt": "List these order numbers from the largest amount to the smallest. Output only the order numbers, one per line.\nNW-1042 $318.50\nNW-1043 $97.00\nNW-1044 $1,204.00\nNW-1045 $318.05\nNW-1046 $640.75",
+        "scenario": {
+          "agents": [{ "id": "helper", "name": "Helper", "description": "", "prompt": "You are a helpful assistant." }],
+          "chat": { "type": "single", "agentIds": ["helper"], "mode": "chat" }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [{ "type": "ordered_values", "values": ["NW-1044", "NW-1046", "NW-1042", "NW-1045", "NW-1043"] }],
+          "constraints_pass": [{ "type": "only_lines_matching", "pattern": "^NW-\\d{4}$" }]
+        }
+      },
+      "metadata": { "evaluator": "code", "category": "golden", "critical": true, "holdout": false, "scoreNames": ["task_correct", "constraints_pass"] }
+    }
+  ]
+}

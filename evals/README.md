@@ -384,6 +384,20 @@ node --test evals/lambda/invoke-bridge.test.mjs
 真实链路(Agent + Langfuse + Lambda + 判官)用 `run.cjs hello` 或 `run.cjs support` 验证。
 suite 自己的测试放在 `suites/<名>/__tests__/`。
 
+## 应用驱动题库(golden-*)
+
+`dataset.json` 设置 `"driver": "app"` 时,题目走应用真实的 `agent:send-message` 流程:
+隔离数据目录、凭据只在内存、不提供运行命令与联网工具、任何权限请求都被拒绝。
+
+```powershell
+& .\node_modules\electron\dist\electron.exe evals\runner\run.cjs golden-chat --provider <ID> --model <MODEL>
+```
+
+- 评分:`evals/golden/evaluator-core.cjs`,每道题在 `expectedOutput.checks` 里按维度声明检查。
+- 历史记录:`evals/results/history/`(提交到版本库,只含分数和用量)。
+- 实际请求:`evals/results/runs/<时间>/`(不提交)。
+- 尚不支持:群聊、界面端结果归并、工具模型调用的用量统计。
+
 ## 计划中的评测:skill 加载方式
 
 当前 `load_skill` 每次调用都会重新返回 skill 全文(`agentLoop.js` 三处分支,不去重),提示里还要求"匹配就必须先调用"。
