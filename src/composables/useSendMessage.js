@@ -10,7 +10,7 @@ import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { useI18n } from '../i18n/useI18n'
 import { useInterrupt } from './useInterrupt'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
-import { buildApiHistory, buildTargetChatMeta } from '../utils/chatSendPayload.mjs'
+import { buildApiHistory, buildTargetChatMeta, buildCompactionHistory, buildCompactionMessages } from '../utils/chatSendPayload.mjs'
 
 export { buildToolLog } from '../utils/chatSendPayload.mjs'
 
@@ -718,12 +718,7 @@ export function useSendMessage({
     const agentName = (isGroup && agent?.name) ? agent.name : null
     const tokensBefore = targetChat.contextMetrics?.inputTokens || 0
 
-    const apiMessages = targetChat.messages
-      .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
-      // Filter to this agent's relevant history: drop other agents' compaction pairs
-      // so this compaction call doesn't re-summarize another agent's summary.
-      .filter(m => !(m.compaction && m._compactionAgentId && m._compactionAgentId !== agentId))
-      .map(m => ({ role: m.role, content: m.content }))
+    const apiMessages = buildCompactionHistory(targetChat.messages, agentId)
 
     const raw = configStore.config
     const override = targetChat.agentModelOverrides?.[agentId]
@@ -752,33 +747,15 @@ export function useSendMessage({
         // Update chat-level metrics only for single-agent chats; group chats keep per-agent.
         if (res.metrics && !agentId) targetChat.contextMetrics = mergeContextMetrics(targetChat.contextMetrics, res.metrics)
 
-        await chatsStore.addMessage(chatId, {
-          role: 'user',
-          content: '[Context compaction requested]',
-          compaction: true,
-          hidden: true,
-          _compactionAgentId: agentId,
-        })
-        await chatsStore.addMessage(chatId, {
-          role: 'assistant',
-          content: res.assistantContent || '[Context compacted]',
-          compaction: true,
-          hidden: true,
-          _compactionAgentId: agentId,
-        })
-        const tokensAfter = res.metrics?.inputTokens || 0
-        await chatsStore.addMessage(chatId, {
-          role: 'system',
-          compaction: true,
-          compactionKind: 'manual',
+        for (const message of buildCompactionMessages({
           agentId,
           agentName,
+          assistantContent: res.assistantContent,
           tokensBefore,
-          tokensAfter,
-          content: 'Context compacted',
-          segments: [{ type: 'text', content: 'Context compacted' }],
-          streaming: false,
-        })
+          tokensAfter: res.metrics?.inputTokens || 0,
+        })) {
+          await chatsStore.addMessage(chatId, message)
+        }
       } else {
         dbg(`Compaction failed for ${agentName || 'agent'}: ${res.error}`, 'error')
         await chatsStore.addMessage(chatId, {

@@ -58,6 +58,48 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
     .filter(m => !!m.content)
 }
 
+/** History sent to agent:compact-standalone for one agent. */
+export function buildCompactionHistory(messages, agentId) {
+  return messages
+    .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
+    // Filter to this agent's relevant history: drop other agents' compaction pairs
+    // so this compaction call doesn't re-summarize another agent's summary.
+    .filter(m => !(m.compaction && m._compactionAgentId && m._compactionAgentId !== agentId))
+    .map(m => ({ role: m.role, content: m.content }))
+}
+
+/** Messages stored after a successful manual compaction: a hidden summary pair and the visible banner. */
+export function buildCompactionMessages({ agentId, agentName, assistantContent, tokensBefore, tokensAfter }) {
+  return [
+    {
+      role: 'user',
+      content: '[Context compaction requested]',
+      compaction: true,
+      hidden: true,
+      _compactionAgentId: agentId,
+    },
+    {
+      role: 'assistant',
+      content: assistantContent || '[Context compacted]',
+      compaction: true,
+      hidden: true,
+      _compactionAgentId: agentId,
+    },
+    {
+      role: 'system',
+      compaction: true,
+      compactionKind: 'manual',
+      agentId,
+      agentName,
+      tokensBefore,
+      tokensAfter,
+      content: 'Context compacted',
+      segments: [{ type: 'text', content: 'Context compacted' }],
+      streaming: false,
+    },
+  ]
+}
+
 /** Chat-level metadata sent with every agent:send-message call. */
 export function buildTargetChatMeta(chat, { isGroup, activeSystemAgentIds, aiDocEnabled, modelContextWindows, chatgptContextWindows }) {
   const copy = value => JSON.parse(JSON.stringify(value))

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildApiHistory, buildTargetChatMeta, buildToolLog } from '../chatSendPayload.mjs'
+import { buildApiHistory, buildTargetChatMeta, buildToolLog, buildCompactionHistory, buildCompactionMessages } from '../chatSendPayload.mjs'
 
 describe('buildApiHistory', () => {
   it('drops streaming assistant and empty messages', () => {
@@ -53,5 +53,25 @@ describe('buildTargetChatMeta', () => {
 
   it('passes the working path only in productivity mode', () => {
     expect(buildTargetChatMeta({ mode: 'productivity', workingPath: 'D:/w' }, options).chatWorkingPath).toBe('D:/w')
+  })
+})
+
+describe('manual compaction', () => {
+  it("sends one agent's view without other agents' summaries or streaming replies", () => {
+    const history = buildCompactionHistory([
+      { role: 'user', content: 'a', extra: 1 },
+      { role: 'assistant', content: 'other summary', compaction: true, _compactionAgentId: 'b' },
+      { role: 'assistant', content: 'own summary', compaction: true, _compactionAgentId: 'a' },
+      { role: 'assistant', content: 'partial', streaming: true },
+      { role: 'system', content: 'banner' },
+    ], 'a')
+    expect(history).toEqual([{ role: 'user', content: 'a' }, { role: 'assistant', content: 'own summary' }])
+  })
+
+  it('stores a hidden summary pair and a visible banner', () => {
+    const [request, summary, banner] = buildCompactionMessages({ agentId: 'a', agentName: null, assistantContent: '', tokensBefore: 10, tokensAfter: 2 })
+    expect(request).toMatchObject({ role: 'user', hidden: true, compaction: true, _compactionAgentId: 'a' })
+    expect(summary.content).toBe('[Context compacted]')
+    expect(banner).toMatchObject({ role: 'system', compactionKind: 'manual', tokensBefore: 10, tokensAfter: 2 })
   })
 })
