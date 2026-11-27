@@ -573,18 +573,171 @@ function _buildUserAgentPrompt(usrAgent) {
   return parts.length > 0 ? parts.join('\n\n') : null
 }
 
+/** Everything one agent is given for a turn: prompts, capabilities and its view of the history. */
+function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allData) {
+  const { agents, mcpServers, tools, knowledgeCfg, enabledSkills } = allData
+  const agentsById = Object.fromEntries((agents || []).map(a => [a.id, a]))
+  const pid = agent.id
+
+  // A sender from outside the app is not the owner: none of the owner's profile goes along.
+  const externalUserId = targetChatMeta.externalUserId || null
+  const usrAgentId = targetChatMeta.userAgentId || null
+  const usrAgent   = externalUserId ? null
+    : usrAgentId ? agentsById[usrAgentId]
+      : (agents || []).find(a => a.type === 'user' && a.isDefault) || null
+  const userAgentPrompt = externalUserId ? '' : _buildUserAgentPrompt(usrAgent)
+
+  const otherParticipants = (groupIds || [])
+    .filter(id => id !== pid)
+    .map(id => {
+      const p = agentsById[id]
+      return { id, name: p?.name || 'Unknown', description: p?.description || '', prompt: p?.prompt || '' }
+    })
+
+  // Handover note for user-agent switches
+  const prevUsrIds = new Set()
+  const curUsrId = usrAgent?.id || null
+  for (const m of (externalUserId ? [] : rawMessages)) {
+    const mid = m.userAgentId || m._userAgentId || null
+    if (m.role === 'user' && mid && mid !== curUsrId) prevUsrIds.add(mid)
+  }
+  let handoverNote = null
+  if (prevUsrIds.size > 0) {
+    const notes = []
+    for (const id of prevUsrIds) {
+      const a = agentsById[id]
+      if (a) notes.push(`Previous user "${a.name}" (messages prefixed with [${a.name}]:) is no longer in this conversation.`)
+    }
+    if (notes.length > 0) handoverNote = notes.join(' ')
+  }
+
+  // Analysis chat: resolve target agent for search_chat_history override
+  const analysisTargetId = targetChatMeta.chatType === 'analysis' ? (targetChatMeta.analysisTargetAgentId || null) : null
+  const analysisTargetAgent = analysisTargetId ? agentsById[analysisTargetId] : null
+
+  const agentPrompts = {
+    systemAgentPrompt: agent.prompt || '',
+    userAgentPrompt:   userAgentPrompt || '',
+    systemAgentId:     pid,
+    userAgentId:       externalUserId || usrAgent?.id || '__default_user__',
+    userAgentName:        usrAgent?.name || null,
+    userAgentDescription: usrAgent?.description || null,
+    // Identity card replaces verbatim user-prompt injection — see
+    // systemPromptBuilder ABOUT THE USER block. May be null when the
+    // user persona predates the card system or generation failed; the
+    // builder falls back to name + description in that case.
+    userIdentityCard:     usrAgent?.identityCard || null,
+    groupChatContext: { agentName: agent.name, agentDescription: agent.description || '', otherParticipants },
+    ...(handoverNote ? { chatHandoverNote: handoverNote } : {}),
+    // Analysis chat context
+    ...(analysisTargetId ? {
+      analysisTargetAgentId:     analysisTargetId,
+      analysisTargetAgentName:   analysisTargetAgent?.name || 'Unknown',
+      analysisTargetAgentPrompt: analysisTargetAgent?.prompt || '',
+      analysisTargetAgentType:   analysisTargetAgent?.type || 'system',
+    } : {}),
+  }
+
+  const agentSkills    = _injectAlwaysOnSkills(
+    _filterByRequired(enabledSkills,  agent.requiredSkillIds      ?? []),
+    enabledSkills,
+    ds.paths().DATA_DIR
+  )
+  const agentMcp       = _filterByRequired(mcpServers,     agent.requiredMcpServerIds  ?? [])
+  const agentTools     = _filterByRequired(tools,          agent.requiredToolIds        ?? [])
+  const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {})
+
+  // Per-agent conversation view: other agents' messages prefixed with [Name]:
+  const otherNamesList = otherParticipants.map(p => p.name).join(', ')
+  const currentUsrId   = usrAgent?.id || null
+  // Manual-compaction checkpoint: if this agent compacted, drop pre-checkpoint
+  // history and keep only [summary + recent turns] (Claude Code / Codex style).
+  const agentMessages  = sliceFromLastCompaction(rawMessages, pid)
+    .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
+    // Per-agent standalone compaction inserts hidden summary pairs tagged with
+    // `_compactionAgentId`. Each agent must only see its own summary — drop pairs
+    // belonging to other group agents so they don't pollute this agent's context.
+    .filter(m => !(m.compaction && m._compactionAgentId && m._compactionAgentId !== pid))
+    .map(m => {
+      const msgAgentId = m.agentId || m._agentId || null
+      const msgUsrId   = m.userAgentId || m._userAgentId || null
+      if (m.role === 'assistant' && msgAgentId && msgAgentId !== pid) {
+        const other = agentsById[msgAgentId]
+        return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${m.content}` }
+      }
+      if (m.role === 'user' && msgUsrId && msgUsrId !== currentUsrId) {
+        const prev = agentsById[msgUsrId]
+        return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
+      }
+      return { role: m.role, content: m.content, ..._files(m) }
+    })
+
+  // Structural safeguard: append one-turn constraint to last user message (group only)
+  if ((groupIds || []).length > 1 && agentMessages.length > 0) {
+    const lastIdx = agentMessages.length - 1
+    if (agentMessages[lastIdx].role === 'user') {
+      agentMessages[lastIdx] = {
+        ...agentMessages[lastIdx],
+        content: agentMessages[lastIdx].content + `\n\n[SYSTEM: ${agent.name}, write ONLY your own single response. Do NOT write lines, dialogue, quoted transcript, or speaker labels for ${otherNamesList}. Do NOT output text like [Name]: ... for anyone else. Do NOT continue, summarize, or repeat another participant's answer. The other participants will reply in their own separate turns.]`,
+      }
+    }
+  }
+
+  return {
+    agentPrompts,
+    messages: agentMessages,
+    enabledSkills: agentSkills,
+    mcpServers: agentMcp,
+    httpTools: agentTools,
+    knowledgeConfig: agentKnowledge,
+  }
+}
+
+/** Search an agent's knowledge bases with what the user typed. Returns null when there is nothing to add. */
+async function retrieveKnowledge(knowledgeConfig, query) {
+  const enabledKbIds = Object.entries(knowledgeConfig?.knowledgeBases || {})
+    .filter(([, cfg]) => cfg.enabled !== false)
+    .map(([kbId]) => kbId)
+  if (!query?.trim() || enabledKbIds.length === 0) return null
+  const matches = []
+  for (const kbId of enabledKbIds) {
+    try {
+      const result = await queryRAG({ query, knowledgeBaseId: kbId, topK: 5 })
+      if (result.success) matches.push(...result.matches)
+    } catch (err) {
+      logger.error('RAG kb query error (non-fatal)', { kbId, error: err.message })
+    }
+  }
+  matches.sort((a, b) => (b.score || 0) - (a.score || 0))
+  return matches.length ? matches.slice(0, 5) : null
+}
+
+/**
+ * Context for a run that does not come from the chat window (messaging, scheduled tasks): the same
+ * assembly, loaded from disk. `userId` stands for the sender, who is not the app's owner.
+ */
+async function buildExternalContext({ agent, groupIds = [], messages, userId, config }) {
+  const { loadSkillPrompts } = require('./skills')
+  // As in the chat window: a single agent with no assigned skills gets only the always-on ones.
+  const wantsSkills = groupIds.length > 1 || agent.requiredSkillIds?.length > 0
+  const allData = {
+    agents: normalizeAgents(ds.readAgentsCompat()),
+    mcpServers: normalizeMcpServers(ds.readJSON(ds.paths().MCP_SERVERS_FILE, [])),
+    tools: normalizeTools(ds.readJSON(ds.paths().TOOLS_FILE, {})),
+    knowledgeCfg: ds.readJSON(ds.paths().KNOWLEDGE_FILE, {}),
+    enabledSkills: wantsSkills ? await loadSkillPrompts(config.skillsPath || '') : [],
+  }
+  const context = _buildAgentContext(agent, groupIds, messages, { externalUserId: userId }, allData)
+  const ragContext = await retrieveKnowledge(context.knowledgeConfig, recentUserTexts(messages)[0])
+  return { ...context, ragContext }
+}
+
 /**
  * Build per-agent isolated agentRuns[] from disk-read data.
  * allData = { agents[], mcpServers[], tools[], knowledgeCfg{}, enabledSkills[] }
  */
 function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetChatMeta, allData) {
-  const { agents, mcpServers, tools, knowledgeCfg, enabledSkills } = allData
-  const agentsById = Object.fromEntries((agents || []).map(a => [a.id, a]))
-
-  const usrAgentId = targetChatMeta.userAgentId || null
-  const usrAgent   = usrAgentId ? agentsById[usrAgentId]
-    : (agents || []).find(a => a.type === 'user' && a.isDefault) || null
-  const userAgentPrompt = _buildUserAgentPrompt(usrAgent)
+  const agentsById = Object.fromEntries((allData.agents || []).map(a => [a.id, a]))
 
   return respondingIds.map(pid => {
     const agent = agentsById[pid]
@@ -629,113 +782,19 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
       agentCfg.modelContextWindow = _fallbackContextWindow(finalModel, effectiveProvider)
     }
 
-    const otherParticipants = (groupIds || [])
-      .filter(id => id !== pid)
-      .map(id => {
-        const p = agentsById[id]
-        return { id, name: p?.name || 'Unknown', description: p?.description || '', prompt: p?.prompt || '' }
-      })
-
-    // Handover note for user-agent switches
-    const prevUsrIds = new Set()
-    const curUsrId = usrAgent?.id || null
-    for (const m of rawMessages) {
-      const mid = m.userAgentId || m._userAgentId || null
-      if (m.role === 'user' && mid && mid !== curUsrId) prevUsrIds.add(mid)
-    }
-    let handoverNote = null
-    if (prevUsrIds.size > 0) {
-      const notes = []
-      for (const id of prevUsrIds) {
-        const a = agentsById[id]
-        if (a) notes.push(`Previous user "${a.name}" (messages prefixed with [${a.name}]:) is no longer in this conversation.`)
-      }
-      if (notes.length > 0) handoverNote = notes.join(' ')
-    }
-
-    // Analysis chat: resolve target agent for search_chat_history override
-    const analysisTargetId = targetChatMeta.chatType === 'analysis' ? (targetChatMeta.analysisTargetAgentId || null) : null
-    const analysisTargetAgent = analysisTargetId ? agentsById[analysisTargetId] : null
-
-    const agentPrompts = {
-      systemAgentPrompt: agent.prompt || '',
-      userAgentPrompt:   userAgentPrompt || '',
-      systemAgentId:     pid,
-      userAgentId:       usrAgent?.id || '__default_user__',
-      userAgentName:        usrAgent?.name || null,
-      userAgentDescription: usrAgent?.description || null,
-      // Identity card replaces verbatim user-prompt injection — see
-      // systemPromptBuilder ABOUT THE USER block. May be null when the
-      // user persona predates the card system or generation failed; the
-      // builder falls back to name + description in that case.
-      userIdentityCard:     usrAgent?.identityCard || null,
-      groupChatContext: { agentName: agent.name, agentDescription: agent.description || '', otherParticipants },
-      ...(handoverNote ? { chatHandoverNote: handoverNote } : {}),
-      // Analysis chat context
-      ...(analysisTargetId ? {
-        analysisTargetAgentId:     analysisTargetId,
-        analysisTargetAgentName:   analysisTargetAgent?.name || 'Unknown',
-        analysisTargetAgentPrompt: analysisTargetAgent?.prompt || '',
-        analysisTargetAgentType:   analysisTargetAgent?.type || 'system',
-      } : {}),
-    }
-
-    const agentSkills    = _injectAlwaysOnSkills(
-      _filterByRequired(enabledSkills,  agent.requiredSkillIds      ?? []),
-      enabledSkills,
-      ds.paths().DATA_DIR
-    )
-    const agentMcp       = _filterByRequired(mcpServers,     agent.requiredMcpServerIds  ?? [])
-    const agentTools     = _filterByRequired(tools,          agent.requiredToolIds        ?? [])
-    const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {})
-
-    // Per-agent conversation view: other agents' messages prefixed with [Name]:
-    const otherNamesList = otherParticipants.map(p => p.name).join(', ')
-    const currentUsrId   = usrAgent?.id || null
-    // Manual-compaction checkpoint: if this agent compacted, drop pre-checkpoint
-    // history and keep only [summary + recent turns] (Claude Code / Codex style).
-    const agentMessages  = sliceFromLastCompaction(rawMessages, pid)
-      .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
-      // Per-agent standalone compaction inserts hidden summary pairs tagged with
-      // `_compactionAgentId`. Each agent must only see its own summary — drop pairs
-      // belonging to other group agents so they don't pollute this agent's context.
-      .filter(m => !(m.compaction && m._compactionAgentId && m._compactionAgentId !== pid))
-      .map(m => {
-        const msgAgentId = m.agentId || m._agentId || null
-        const msgUsrId   = m.userAgentId || m._userAgentId || null
-        if (m.role === 'assistant' && msgAgentId && msgAgentId !== pid) {
-          const other = agentsById[msgAgentId]
-          return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${m.content}` }
-        }
-        if (m.role === 'user' && msgUsrId && msgUsrId !== currentUsrId) {
-          const prev = agentsById[msgUsrId]
-          return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
-        }
-        return { role: m.role, content: m.content, ..._files(m) }
-      })
-
-    // Structural safeguard: append one-turn constraint to last user message (group only)
-    if ((groupIds || []).length > 1 && agentMessages.length > 0) {
-      const lastIdx = agentMessages.length - 1
-      if (agentMessages[lastIdx].role === 'user') {
-        agentMessages[lastIdx] = {
-          ...agentMessages[lastIdx],
-          content: agentMessages[lastIdx].content + `\n\n[SYSTEM: ${agent.name}, write ONLY your own single response. Do NOT write lines, dialogue, quoted transcript, or speaker labels for ${otherNamesList}. Do NOT output text like [Name]: ... for anyone else. Do NOT continue, summarize, or repeat another participant's answer. The other participants will reply in their own separate turns.]`,
-        }
-      }
-    }
+    const context = _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allData)
 
     return {
       agentId:      pid,
       agentName:    agent.name,
       config:       JSON.parse(JSON.stringify(agentCfg)),
       enabledAgents: [],
-      enabledSkills: JSON.parse(JSON.stringify(agentSkills)),
-      agentPrompts:  JSON.parse(JSON.stringify(agentPrompts)),
-      mcpServers:    JSON.parse(JSON.stringify(agentMcp)),
-      httpTools:     JSON.parse(JSON.stringify(agentTools)),
-      knowledgeConfig: agentKnowledge ? JSON.parse(JSON.stringify(agentKnowledge)) : null,
-      messages:     agentMessages,
+      enabledSkills: JSON.parse(JSON.stringify(context.enabledSkills)),
+      agentPrompts:  JSON.parse(JSON.stringify(context.agentPrompts)),
+      mcpServers:    JSON.parse(JSON.stringify(context.mcpServers)),
+      httpTools:     JSON.parse(JSON.stringify(context.httpTools)),
+      knowledgeConfig: context.knowledgeConfig ? JSON.parse(JSON.stringify(context.knowledgeConfig)) : null,
+      messages:     context.messages,
     }
   }).filter(Boolean)
 }
@@ -3450,4 +3509,4 @@ ipcMain.handle('agent:send-message', async (event, {
 
 }
 
-module.exports = { register, activeLoops, activeLoopMeta, lastContextSnapshots, lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtraction, _runStartupIndexRecovery, readMemoryFileSync, chatLoadedSkills, _buildSkillInjectionMessages, _injectSkillsIntoRuns, registerLoop, unregisterLoop, consumePendingStop, markChatCancelled, isChatCancelled, clearChatCancelled, classifyError: _classifyError }
+module.exports = { register, activeLoops, activeLoopMeta, lastContextSnapshots, lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtraction, _runStartupIndexRecovery, readMemoryFileSync, chatLoadedSkills, _buildSkillInjectionMessages, _injectSkillsIntoRuns, registerLoop, unregisterLoop, consumePendingStop, markChatCancelled, isChatCancelled, clearChatCancelled, classifyError: _classifyError, buildExternalContext, retrieveKnowledge }

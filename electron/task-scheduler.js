@@ -252,20 +252,23 @@ async function _runAgentStep(agent, promptText, globalCfg, agentArtifactsDir, ar
     registrationMeta: { chatId: taskKey, agentId: agent.id, agentName: agent.name, isGroup: false, type: 'scheduled-task' },
     systemAgentId:    agent.id,
   }, async (loop) => {
+    const context = await require('./ipc/agent').buildExternalContext({
+      agent, messages: [{ role: 'user', content: promptText }], userId: '__task_user__', config: { ...globalCfg, skillsPath },
+    })
     await loop.run(
-      [{ role: 'user', content: promptText }],
+      context.messages,
       [],   // enabledAgents
-      [],   // enabledSkills
+      context.enabledSkills,
       (chunk) => {
         if (chunk.type === 'text' && chunk.text) {
           output += chunk.text
         }
       },
       null,
-      { systemAgentPrompt: agent.prompt || '', systemAgentId: agent.id, userAgentId: '__task_user__', groupChatContext: { agentName: agent.name, agentDescription: agent.description || '', otherParticipants: [] } },
-      [],   // mcpServers
-      [],   // httpTools
-      null  // ragContext
+      context.agentPrompts,
+      context.mcpServers,
+      context.httpTools,
+      context.ragContext
     )
   })
   return output
@@ -594,4 +597,4 @@ function init(getDataDir, getMainWindow, getSettingsDir) {
   }
 }
 
-module.exports = { init, schedulePlan, unschedulePlan, executePlan: _executePlan }
+module.exports = { init, schedulePlan, unschedulePlan, executePlan: _executePlan, runAgentStep: _runAgentStep }
