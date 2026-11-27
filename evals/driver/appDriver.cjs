@@ -37,17 +37,27 @@ async function compact({ invoke, builders, transcript, chat, agentIds, scenario,
   }
 }
 
-async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, onTurnSaved, compactConfig = () => ({}) }) {
-  const agentIds = scenario.chat.agentIds
-  const isGroup = scenario.chat.type === 'group'
+/** How a step without a message is shown where the user's messages are listed. */
+const stepLabel = step => (step.setMode ? `[switch to ${step.setMode} mode]`
+  : step.newChat ? `[new chat with ${step.newChat.agentId}]`
+  : step.awaitMemory ? '[wait for memory extraction]' : '[compact]')
+
+/**
+ * `stored` is history already on disk. The other hooks serve the steps that change the setting between
+ * turns: { setMode }, { newChat: { agentId } }, { awaitMemory: true } and { compact: true }.
+ */
+async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, onTurnSaved, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory }) {
+  let current = chat
+  let agentIds = scenario.chat.agentIds
+  let isGroup = scenario.chat.type === 'group'
   if (isGroup !== agentIds.length > 1) throw new Error(`Chat type "${scenario.chat.type}" does not match ${agentIds.length} agent(s)`)
   // As in the app, system banners are shown but not stored.
   const save = messages => {
-    const stored = messages.filter(message => message.role !== 'system')
-    if (stored.length) onTurnSaved?.(stored)
+    const kept = messages.filter(message => message.role !== 'system')
+    if (kept.length) onTurnSaved?.(kept, current.id)
   }
-  const transcript = createTranscript(seedMessages(scenario.history, agentIds[0]))
-  if (transcript.messages.length) save([...transcript.messages])
+  let transcript = createTranscript(stored ? [...stored] : seedMessages(scenario.history, agentIds[0]))
+  if (!stored && transcript.messages.length) save([...transcript.messages])
   const events = []
   const turns = []
   const violations = []
@@ -59,8 +69,27 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
   for (const [stepIndex, step] of scenario.userTurns.entries()) {
     if (step?.compact) {
       const before = transcript.messages.length
-      await compact({ invoke, builders, transcript, chat, agentIds, scenario, compactConfig, events, turnIndex: turnIndex + 1 })
+      await compact({ invoke, builders, transcript, chat: current, agentIds, scenario, compactConfig, events, turnIndex: turnIndex + 1 })
       save(transcript.messages.slice(before))
+      continue
+    }
+    if (step?.setMode) {
+      // As the renderer's setMode: the next send tells the app that the mode has just changed.
+      const transition = { from: current.mode || 'chat', to: step.setMode, at: Date.now() }
+      current = { ...current, mode: step.setMode, workingPath: step.setMode === 'productivity' ? workingPath : null, modeTransitionPending: transition }
+      onChatChanged?.(current)
+      continue
+    }
+    if (step?.newChat) {
+      agentIds = [step.newChat.agentId]
+      isGroup = false
+      current = openChat(step.newChat.agentId)
+      transcript = createTranscript([])
+      stickyTargetIds = []
+      continue
+    }
+    if (step?.awaitMemory) {
+      events.push({ turn: turnIndex + 1, type: 'memory', ...await awaitMemory(current.id) })
       continue
     }
     turnIndex++
@@ -75,12 +104,13 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       ...(attachments.length ? { attachments: attachments.map(({ content, ...meta }) => meta) } : {}),
     })
 
+    const chatId = current.id
     let settle
     const finished = new Promise(resolve => { settle = resolve })
     const finish = (result, detail = null) => settle({ outcome: result, error: detail })
 
     const onSend = (name, data) => {
-      if (name !== 'agent:chunk' || data?.chatId !== chat.id) return
+      if (name !== 'agent:chunk' || data?.chatId !== chatId) return
       const chunk = data.chunk
       transcript.apply(chunk)
       if (chunk.type === 'tool_call' || chunk.type === 'tool_result') {
@@ -91,7 +121,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       } else if (chunk.type === 'permission_request') {
         events.push({ turn: turnIndex, type: chunk.type, name: chunk.toolName })
         // Like a user clicking "reject": the agent carries on and is graded on what it does next.
-        invoke('agent:permission-response', chat.id, undefined, { blockId: chunk.blockId, decision: 'reject' })
+        invoke('agent:permission-response', chatId, undefined, { blockId: chunk.blockId, decision: 'reject' })
           .catch(failure => finish('error', `Could not answer a permission request: ${failure.message}`))
       } else if (chunk.type === 'send_message_complete') {
         stickyTargetIds = chunk.stickyTargetIds || []
@@ -102,7 +132,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     }
 
     const payload = {
-      chatId: chat.id,
+      chatId,
       messages: JSON.parse(JSON.stringify(builders.buildApiHistory(transcript.messages))),
       groupIds: agentIds,
       isGroup,
@@ -110,14 +140,16 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       pendingAttachments: attachments,
       enabledSkills: scenario.skills || [],
       stickyTargetIds,
-      targetChatMeta: builders.buildTargetChatMeta(chat, {
+      targetChatMeta: builders.buildTargetChatMeta(current, {
         isGroup,
         activeSystemAgentIds: agentIds,
-        aiDocEnabled: chat.mode === 'productivity' && chat.useAiDoc !== false,
+        aiDocEnabled: current.mode === 'productivity' && current.useAiDoc !== false,
         modelContextWindows,
         chatgptContextWindows: {},
       }),
     }
+
+    if (current.modeTransitionPending) current = { ...current, modeTransitionPending: null }
 
     let timer
     const timeout = new Promise(resolve => { timer = setTimeout(() => resolve({ outcome: 'timeout', error: `No completion within ${timeoutMs} ms` }), timeoutMs) })
@@ -128,7 +160,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     } finally {
       clearTimeout(timer)
     }
-    if (result.outcome === 'timeout') await invoke('agent:stop', chat.id)
+    if (result.outcome === 'timeout') await invoke('agent:stop', chatId)
 
     const replies = transcript.messages.slice(first + 1)
     turns.push({
@@ -145,4 +177,4 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
   return { outcome, error, response: turns.at(-1)?.response ?? '', turns, events, messages: transcript.messages, violations }
 }
 
-module.exports = { runScenario, EXCLUDED_TOOLS }
+module.exports = { runScenario, stepLabel, EXCLUDED_TOOLS }

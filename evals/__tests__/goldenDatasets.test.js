@@ -25,10 +25,17 @@ describe.each(SUITES)('%s', name => {
     const result = evaluate({ observation: { output: { outcome: 'completed', response: '' } }, experiment: { itemExpectedOutput: item.expectedOutput } })
     expect(result.scores.map(score => score.name)).toEqual(['run_completed', ...emitted])
     // The scenario is consistent with itself.
-    const { agents, chat, tools = [] } = item.input.scenario
-    expect(chat.agentIds).toEqual(agents.map(agent => agent.id))
-    expect(chat.type).toBe(agents.length > 1 ? 'group' : 'single')
-    for (const agent of agents) for (const toolId of agent.requiredToolIds || []) expect(tools.map(tool => tool.id)).toContain(toolId)
+    const { agents, chat, tools = [], mcpServers = [], knowledge = [], userTurns = [] } = item.input.scenario
+    // Agents outside the first chat must be brought in by a later new chat.
+    const joined = userTurns.flatMap(turn => (turn.newChat ? [turn.newChat.agentId] : []))
+    expect([...new Set([...chat.agentIds, ...joined])]).toEqual(agents.map(agent => agent.id))
+    expect(chat.type).toBe(chat.agentIds.length > 1 ? 'group' : 'single')
+    const declared = { requiredToolIds: tools, requiredMcpServerIds: mcpServers, requiredKnowledgeBaseIds: knowledge }
+    for (const agent of agents) {
+      for (const [field, available] of Object.entries(declared)) {
+        for (const id of agent[field] || []) expect(available.map(entry => entry.id)).toContain(id)
+      }
+    }
   })
 
   it('syncs the shared judges', () => {

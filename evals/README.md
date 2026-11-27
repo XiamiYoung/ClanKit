@@ -244,7 +244,8 @@ evals/
   README.md               本文档
   runner/                 通用代码,所有 suite 共用
     run.cjs                 入口 + 总流程(从这里开始读)
-    suite.cjs               读取并校验一个 suite
+    suite.cjs               读取并校验一个题库(分类文件夹)
+    sets.cjs                发现各 suite、生成页面用的列表
     datasetSync.cjs         把 dataset.json 上传到 Langfuse
     evaluatorSource.cjs     把 evaluator.cjs 打包成 Langfuse 能存的单个脚本
     managedEvaluation.cjs   在 Langfuse 创建 Evaluator、判官和 Rule;读回分数
@@ -256,7 +257,18 @@ evals/
     redact.cjs              文档脱敏规则 + 残留扫描
     snapshot-docs.cjs       把源文档脱敏后复制成快照(目标目录必须被 git 忽略)
     evidence.cjs            证据片段校验 + 召回 / 排名计算
-  suites/<名字>/          每个题库一个文件夹,只放它独有的东西
+  run-suite.cjs           整套跑一个 suite 并更新看板
+  dashboard/              看板页面;download.cjs 下载批次,import.cjs 补录历史运行
+  suites/
+    index.js                看板读取的 suite 列表(自动生成,随代码提交)
+    index.local.js          本机 suite 的列表(自动生成,git 忽略)
+  suites/<suite>/         一个 suite 一个文件夹,增删 suite 就是增删文件夹
+    suite.json              标题、分类、评分维度(看板按它显示)
+    <分类>/                 题库,放下面这些文件
+    runs/                   每次运行的记录
+    data/                   看板快照
+    dashboard.cjs           看板怎样解读结果      (可选,默认按 golden 的格式)
+  suites/<名字>/          单个题库(不进看板),直接放下面这些文件
     dataset.json            题目 + 标准答案            (必需)
     evaluator.cjs           规则评分代码                (必需)
     llm-judges.cjs          LLM 判官定义                (可选)
@@ -276,6 +288,9 @@ evals/
 | `hello` | 最小例子:让 Agent 写文件,规则打分 |
 | `support` | 知识库客服:检索 + 回答,规则 + 判官,带 F1 |
 | `support-tools` | 给 Agent 假工具(代码工具),检查工具调用 |
+| `golden` | 核心回归集,分类 `golden-chat`、`-tools`、`-history`、`-group`、`-agentic`,进看板 |
+
+名字以 `-local` 结尾的 suite 文件夹整个被 git 忽略(含记录和快照),用于私有资料;`suite.json` 里同时写 `"local": true`。
 
 ## 10. 怎么运行
 
@@ -394,7 +409,7 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 ```
 
 - 评分:`evals/golden/evaluator-core.cjs`,每道题在 `expectedOutput.checks` 里按维度声明检查。
-- 历史记录:`evals/results/history/`(提交到版本库,只含分数和用量)。
+- 历史记录:`evals/suites/golden/runs/`(提交到版本库,只含分数和用量)。
 - 实际请求:`evals/results/runs/<时间>/`(不提交)。
 - 尚不支持:界面端结果归并、工具模型调用(摘要、压缩、群聊分派)的用量统计。
 - 题库:`golden-chat`、`golden-tools`、`golden-history`、`golden-group`、`golden-agentic`。
@@ -404,10 +419,13 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 | 字段 | 含义 |
 |---|---|
 | `agents`、`chat` | 代理配置;`chat.type` 为 `single` 或 `group`,`chat.mode` 为 `chat` 或 `productivity` |
-| `userTurns` | 多轮:字符串、`{text, attachments}` 或 `{compact: true}`(手动压缩) |
+| `userTurns` | 多轮:字符串、`{text, attachments}`,或轮次之间的动作:`{compact: true}`(手动压缩)、`{setMode}`(切换聊天模式)、`{awaitMemory: true}`(等记忆提取完成)、`{newChat: {agentId}}`(同一用户开新聊天) |
 | `history`、`filler` | 预置历史;`filler` 生成确定性的闲聊,用来挤满历史容量 |
 | `contextWindow` | 缩小模型上下文窗口 |
 | `skills`、`tools` | 技能;本机模拟的 HTTP 工具(`rules` 按请求内容返回不同结果) |
+| `mcpServers` | 本机模拟的 MCP 服务,调用记入 `fakeCalls`;调用需要在 `allow` 里放行,如 `mcp:mcp_<服务 id 前 8 位>_*` |
+| `knowledge` | 用应用自己的流程建立的知识库(`documents: [{name, text}]`),代理用 `requiredKnowledgeBaseIds` 引用 |
+| `legacyChat` | 按首个版本的数据库结构写入的旧聊天,由应用升级后作为历史读出 |
 | `userPersona`、`config`、`allow` | 用户画像、配置覆盖、相当于用户在权限框里点同意的操作 |
 
 `{{WORKSPACE}}` 会换成本题的工作目录;文件工具只能访问该目录;未列入 `allow` 的权限请求自动拒绝。
@@ -419,11 +437,37 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 
 ### 整套基线与对比
 
+先启动本机 Langfuse,再跑整套(跑完自动把结果下载进 `evals/suites/golden/data/`):
+
 ```bash
-CLANKIT_EVAL_BATCH=baseline   # 每套题各跑一次,同一批次名
+node evals/run-suite.cjs golden after-fix --provider <ID> --model deepseek-v4.1-flash
 node evals/tools/report.cjs baseline
 node evals/tools/report.cjs after-fix baseline   # 与基线对比
 ```
+
+### 静态看板
+
+`evals/dashboard/index.html` 双击即可打开(英文界面,题目内容保留原文),随代码提交。页面顶部的 Suite 下拉框切换 suite(也可用 `index.html?suite=<id>`)。`run-suite.cjs` 跑完会自动追加快照;单独补下载(可一次多个批次)用:
+
+```bash
+./node_modules/electron/dist/electron.exe evals/dashboard/download.cjs golden after-fix
+# 早期没有运行记录的实验:先从 Langfuse 补录,再按打印出的批次名下载
+./node_modules/electron/dist/electron.exe evals/dashboard/import.cjs <suite>
+```
+
+- 趋势图占一整行,可选时间区间(24 小时、7/30/90 天、全部、自定义起止日期),分类按数据自动列出,新增分类只改 `suite.json`。
+- 每次运行记录模型、代码判分版本、评委版本和每道题的指纹。题目或评分规则版本不一致时,趋势线断开并写明原因,指标变化不再标好坏;只换回答模型或评委模型时照常连线、比较。
+- “Changes since the previous experiment” 列出退步和修复的题;题目或评分改过的题不参与比较。“Known gaps” 按实验对照已知缺口题。顶部指标条的耗时和 token 同时给出中位数和 P95。
+- Scorecard 表列出通过率和各维度的通过题数;对比 2~3 个实验时这些行并入 Experiment comparison 表,差值以最早的实验为参照。
+- “Fixed prompt per request” 是每次请求里系统提示加工具定义的字符数(逐题取中位数);“Input read from cache” 是整批输入 token 中来自缓存的比例。
+- 页面上方依次是实验信息、指标条、趋势图与维度分布,中间是实验列表、题目结果和题目详情;退步和已知缺口在页面下方。
+- 实验下拉框或实验列表里勾选 2~3 个实验进入对比视图:汇总指标(以所选最早的实验为参照)、分套与分维度通过率、逐题并排结果,可只看结果有变化的题。
+- 该 suite 的 `runs/` 记录决定哪些运行属于某个批次;题目、回复、分数、扣分理由、耗时和完整 trace(系统提示、消息、工具定义、调用参数和结果)从 Langfuse 下载。相同文本在一个快照里只存一份。
+- Overview 里的 Expected output 按维度列出这道题的期望:程序检查规则,以及 LLM judge 的评审标准。
+- 题目详情有三个标签:Overview、Conversation(该题的对话过程)、Model trace(逐层查看每个观测的输入、输出和元数据);Expand 可放大查看。元数据里的电脑名、用户名等信息不下载,用户目录会替换为 `<home>`。
+- 每次下载在 `evals/suites/golden/data/` 新增一个带时间戳的文件,不改旧文件;只有 `suites/index.js`(本机 suite 为 `index.local.js`)重写。同一批次下载两次时页面取较新的一份。
+- 一个快照只含一个 suite。用户目录写成 `<home>`;快照含系统提示和模型请求全文,发现已配置的密钥时不写文件;要提交的 suite 还会拒绝 git 用户名/邮箱和电脑名。每批约 4.5 MB。
+- 页面上的 Langfuse 链接只在跑评测的本机可用。
 
 ## 计划中的评测:skill 加载方式
 

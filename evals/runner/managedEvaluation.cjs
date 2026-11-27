@@ -24,6 +24,11 @@ async function listAll(resource) {
   return items
 }
 
+/** The bundler labels each module with its file path. Moving a grader's files must not read as new grading rules. */
+const withoutPaths = source => source
+  .replace(/^[ \t]*\/\/ \S+\.c?js$/gm, '//')
+  .replace(/^([ \t]*)"[^"\n]+\.c?js"(?=\(exports2?, module2?\))/gm, '$1""')
+
 async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, judges = [] }) {
   // --- 1. the evaluator (grading code) ---
   const evaluatorName = `ClanKit eval: ${suiteName}`
@@ -34,7 +39,7 @@ async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, 
     type: 'code',
     sourceCodeLanguage: 'TYPESCRIPT',
     sourceCode,
-    description: `Grades suite "${suiteName}". Synced from evals/suites/${suiteName}/evaluator.cjs on every run: edit the file, not this copy.`,
+    description: `Grades suite "${suiteName}". Synced from its evaluator.cjs under evals/suites/ on every run: edit the file, not this copy.`,
   })
   if (evaluator.type !== 'code' || evaluator.sourceCodeLanguage !== 'TYPESCRIPT') {
     throw new Error('Managed evaluator has an incompatible runtime')
@@ -42,7 +47,7 @@ async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, 
   // The file in the repo is the source of truth. Langfuse runs its own stored copy, so a stale copy would silently
   // grade with old rules. When the code differs, store the repo version as a new evaluator version (old versions stay in Langfuse's history).
   let sourceUpdated = false
-  if (evaluator.sourceCode !== undefined && digest(evaluator.sourceCode) !== digest(sourceCode)) {
+  if (evaluator.sourceCode !== undefined && digest(withoutPaths(evaluator.sourceCode)) !== digest(withoutPaths(sourceCode))) {
     evaluator = await api.evaluators.update(evaluator.id, { type: 'code', sourceCode, sourceCodeLanguage: 'TYPESCRIPT' })
     sourceUpdated = true
   }

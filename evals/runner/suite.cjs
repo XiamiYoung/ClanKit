@@ -1,7 +1,8 @@
 /**
  * Suite loader.
  *
- * A "suite" is one folder under evals/suites/<name>/ that contains:
+ * A runnable suite is a category folder of a suite (evals/suites/<suite>/<category>/, named in its suite.json), or a
+ * single folder under evals/suites/<name>/. Either one contains:
  *   dataset.json   the questions and expected answers (required)
  *   evaluator.cjs  the grading code (required)
  *
@@ -10,6 +11,7 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { listSets, categoryOf } = require('./sets.cjs')
 
 const SUITES_DIR = path.join(__dirname, '..', 'suites')
 const SUITE_NAME = /^[a-z0-9][a-z0-9-]*$/
@@ -66,7 +68,8 @@ function validateEvaluator(suiteName, evaluator) {
 /** Load one suite from disk. `suitesDir` is injectable so tests can use a temp folder. */
 function loadSuite(name, suitesDir = SUITES_DIR) {
   if (!SUITE_NAME.test(name || '')) throw new Error(`Invalid suite name "${name}". Use lowercase letters, digits and dashes.`)
-  const dir = path.join(suitesDir, name)
+  const flat = path.join(suitesDir, name)
+  const dir = fs.existsSync(path.join(flat, 'dataset.json')) ? flat : categoryOf(name, suitesDir)?.dir || flat
   const datasetPath = path.join(dir, 'dataset.json')
   const evaluatorPath = path.join(dir, 'evaluator.cjs')
   if (!fs.existsSync(datasetPath)) throw new Error(`Suite "${name}" not found: missing ${datasetPath}`)
@@ -104,10 +107,12 @@ function loadSuite(name, suitesDir = SUITES_DIR) {
   }
 }
 
-/** Names of all suite folders, for the "which suites exist?" message. */
+/** Names that can be run: every category of every suite, and every single-folder suite. */
 function listSuites(suitesDir = SUITES_DIR) {
   if (!fs.existsSync(suitesDir)) return []
-  return fs.readdirSync(suitesDir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  const single = fs.readdirSync(suitesDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !fs.existsSync(path.join(suitesDir, entry.name, 'suite.json'))).map(entry => entry.name)
+  return [...single, ...listSets(suitesDir).flatMap(set => Object.values(set.categories || {}))].sort()
 }
 
 module.exports = { loadSuite, listSuites, validateDataset, validateEvaluator, DEFAULT_BUDGETS }

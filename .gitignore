@@ -95,9 +95,9 @@ __pycache__/
 .understand-anything/
 .understandignore
 
-# Local-only eval suite built from private docs: never commit
-evals/suites/tacdraw-local/
+# Local-only eval suites (built from private material) and their dashboard list: never commit
+evals/suites/*-local/
+evals/suites/index.local.js
 
-# Eval run outputs; history records are committed
-evals/results/*
-!evals/results/history/
+# Eval run outputs; each suite keeps its committed history records in its own folder
+evals/results/

@@ -7,10 +7,14 @@
 const fs = require('fs')
 const path = require('path')
 const { pathToFileURL } = require('url')
-const { EXCLUDED_TOOLS, runScenario } = require('../driver/appDriver.cjs')
+const { EXCLUDED_TOOLS, runScenario, stepLabel } = require('../driver/appDriver.cjs')
 const { overlayConfigSecrets, stripSecrets } = require('../driver/secretOverlay.cjs')
 const { registerAgentHandlers } = require('../driver/ipcHarness.cjs')
 const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues } = require('../driver/fixtures.cjs')
+const { startFakeMcp } = require('../driver/fakeMcp.cjs')
+const { writeLegacyChat } = require('../driver/legacyChat.cjs')
+const { waitForMemory } = require('../driver/memoryWait.cjs')
+const { buildKnowledgeBases } = require('../driver/knowledgeFixture.cjs')
 const { prepareWorkspace } = require('./runnerUtils.cjs')
 const { snapshotWorkspace } = require('./agentWorker.cjs')
 
@@ -100,10 +104,11 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   ds.writeJSON(paths.CONFIG_FILE, config)
 
   require('../../electron/lib/builtinSkills').ensureBuiltinSkills(config.skillsPath, config.language)
-  ds.writeJSON(paths.MCP_SERVERS_FILE, [])
   const fake = await startFakeTools(input.scenario?.tools)
+  const fakeMcp = await startFakeMcp(input.scenario?.mcpServers, fake.calls)
+  ds.writeJSON(paths.MCP_SERVERS_FILE, fakeMcp.servers)
   ds.writeJSON(paths.TOOLS_FILE, fake.tools)
-  ds.writeJSON(paths.KNOWLEDGE_FILE, {})
+  ds.writeJSON(paths.KNOWLEDGE_FILE, await buildKnowledgeBases({ definitions: input.scenario?.knowledge, paths }))
 
   const scenario = {
     ...input.scenario,
@@ -112,6 +117,8 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   }
   const providerId = provider.id || provider.type
   const agentStore = require('../../electron/agent/AgentStore').getInstance(paths.DATA_DIR)
+  // Built-in agents the store ships with are not "created by the run".
+  const seededIds = new Set(agentStore.getAll().map(agent => agent.id))
   for (const agent of scenario.agents) agentStore.saveAgent({ ...agent, type: 'system', providerId, modelId: model })
   // The user profile the app would describe to agents ("about the user").
   if (scenario.userPersona) agentStore.saveAgent({ ...scenario.userPersona, id: 'eval-user', type: 'user', isDefault: true })
@@ -128,7 +135,13 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
     chatAllowList: (scenario.allow || []).map((pattern, index) => ({ id: `eval-allow-${index}`, pattern, description: 'eval item' })),
     createdAt: Date.now(),
   }
+  // An old chat is on disk before the store first opens the database, so the app has to upgrade it.
+  const legacy = scenario.legacyChat
+  if (legacy) {
+    writeLegacyChat(require('better-sqlite3'), path.join(paths.DATA_DIR, 'chats.db'), { id: chat.id, title: chat.title, agentId: chat.systemAgentId }, legacy.messages)
+  }
   chatStore.saveChatMeta(chat)
+  const stored = legacy ? chatStore.getMessages(chat.id) : undefined
   prepareWorkspace({ input }, work)
   // Relative paths from the model resolve inside the working folder, and nothing outside it can be touched.
   process.chdir(work)
@@ -149,6 +162,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const { sanitize } = require('../../electron/agent/observability/loopObserver')
   const secrets = [provider.apiKey, originalConfig.langfuse?.secretKey]
   let result
+  let opened = 0
   try {
     const agentModule = require('../../electron/ipc/agent')
     const ipc = registerAgentHandlers({ ipcMain: require('electron').ipcMain, agentModule })
@@ -171,8 +185,24 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       chat,
       timeoutMs: suite.budgets.agentTimeoutMs,
       modelContextWindows: contextWindow ? { [model]: contextWindow } : {},
-      onTurnSaved: messages => chatStore.appendMessages(chat.id, messages),
+      onTurnSaved: (messages, chatId) => chatStore.appendMessages(chatId, messages),
       compactConfig,
+      stored,
+      workingPath: work,
+      onChatChanged: changed => chatStore.saveChatMeta(changed),
+      // A second chat with another agent: same user, empty history.
+      openChat: agentId => {
+        const next = { ...chat, id: `${chat.id}-${agentId}-${++opened}`, systemAgentId: agentId }
+        chatStore.saveChatMeta(next)
+        return next
+      },
+      awaitMemory: chatId => waitForMemory({
+        triggered: () => agentModule.lastExtractedMsgCount.has(chatId),
+        read: () => Object.fromEntries([
+          ...scenario.agents.map(agent => [agent.id, agentModule.readMemoryFileSync(agent.id, 'system')]),
+          ['user', agentModule.readMemoryFileSync(scenario.userPersona ? 'eval-user' : '__default_user__', 'users')],
+        ].filter(([, content]) => content)),
+      }),
     })))
     // The handler keeps working after the completion event (usage records, loop cleanup).
     await waitFor(() => agentModule.activeLoops.size === 0, SETTLE_TIMEOUT_MS)
@@ -182,7 +212,11 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       ...evidence,
       events: sanitize(evidence.events, secrets),
       error: evidence.error ? sanitize(String(evidence.error), secrets) : null,
-      question: scenario.userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text || '[compact]')).join('\n\n'),
+      question: scenario.userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text || stepLabel(turn))).join('\n\n'),
+      // Agents that exist now but were not part of the fixture: what the run itself created.
+      createdAgents: sanitize(agentStore.getAll()
+        .filter(agent => agent.id !== 'eval-user' && !scenario.agents.some(own => own.id === agent.id) && !seededIds.has(agent.id))
+        .map(({ id, name, type, description, prompt }) => ({ id, name, type, description, prompt })), secrets),
       violations: [...evidence.violations, ...refused],
       fakeCalls: fake.calls,
       judgeContext: sanitize(buildJudgeContext({
@@ -215,6 +249,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2))
   await tracing.shutdownTracing()
   await fake.close()
+  await fakeMcp.close()
   restoreConfig()
   return result
 }

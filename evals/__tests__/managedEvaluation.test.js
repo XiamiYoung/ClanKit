@@ -55,6 +55,15 @@ describe('ensureManagedEvaluation', () => {
     expect(result).toMatchObject({ evaluatorId: 'existing', evaluatorVersion: 4, sourceUpdated: true })
   })
 
+  it('keeps the version when the grader files only moved', async () => {
+    const bundled = (folder, rule) => `  // ${folder}/evaluator.cjs\n  var require_evaluator = __commonJS({\n    "${folder}/evaluator.cjs"(exports, module) {\n      ${rule}\n  // ${folder}/suite-evaluator-entry.cjs`
+    const stored = { ...api().evaluators, id: 'existing', name: 'ClanKit eval: demo', type: 'code', sourceCodeLanguage: 'TYPESCRIPT', version: 3, sourceCode: bundled('evals/suites/old', 'a()') }
+    const moved = api([stored])
+    expect(await ensureManagedEvaluation(moved, { ...input, sourceCode: bundled('evals/suites/set/new', 'a()') })).toMatchObject({ evaluatorVersion: 3, sourceUpdated: false })
+    const changed = api([stored])
+    expect(await ensureManagedEvaluation(changed, { ...input, sourceCode: bundled('evals/suites/set/new', 'b()') })).toMatchObject({ sourceUpdated: true })
+  })
+
   it('does not share evaluators between suites', async () => {
     const first = api()
     await ensureManagedEvaluation(first, input)

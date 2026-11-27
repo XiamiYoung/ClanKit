@@ -29,6 +29,7 @@ const { spawnCase } = require('./runnerUtils.cjs')
 const { resolveSmokeModel } = require('./langfuse-smoke.cjs')
 const { buildHistoryRecord, writeHistoryRecord, fileStamp } = require('../golden/history.cjs')
 const { EXCLUDED_TOOLS } = require('../driver/appDriver.cjs')
+const { categoryOf } = require('./sets.cjs')
 const { propagateAttributes } = require('@langfuse/tracing')
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
@@ -462,16 +463,17 @@ async function main() {
     const summary = { suite: suite.name, runName, experimentUrl: experiment.experimentUrl, datasetName: dataset.name, startedAt, runScores: runScores.map(({ name, value, comment }) => ({ name, value, comment })), items }
     fs.writeFileSync(path.join(runDirectory, 'summary.json'), JSON.stringify(summary, null, 2))
 
-    // ---- 8a. Durable record for app-driver suites (scores and numbers only) ----
-    if (suite.dataset.driver === 'app') {
+    // ---- 8a. Durable record (scores and numbers only) for app-driver runs and every category of a suite ----
+    const owner = categoryOf(suite.name)?.set
+    if (owner || suite.dataset.driver === 'app') {
       const results = path.join(__dirname, '..', 'results')
       const record = buildHistoryRecord({
         summary,
         suite,
         outputs: Object.fromEntries(experiment.itemResults.map(({ output }) => [output.itemId, output])),
-        versions: { ...describeCodeVersion(), batch: process.env.CLANKIT_EVAL_BATCH || null, provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver, excludedTools: EXCLUDED_TOOLS },
+        versions: { ...describeCodeVersion(), batch: process.env.CLANKIT_EVAL_BATCH || null, provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver || 'agent-loop', ...(suite.dataset.driver === 'app' ? { excludedTools: EXCLUDED_TOOLS } : {}) },
       })
-      console.log(`History record: ${writeHistoryRecord(record, path.join(results, 'history'))}`)
+      console.log(`History record: ${writeHistoryRecord(record, owner ? path.join(owner.dir, 'runs') : path.join(results, 'history'))}`)
       // Local only: the report reads the grader comments from here.
       const runs = path.join(results, 'runs', fileStamp(record.startedAt))
       fs.mkdirSync(runs, { recursive: true })

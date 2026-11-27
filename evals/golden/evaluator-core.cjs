@@ -107,6 +107,16 @@ const checks = {
     const missing = (check.bodyContains || []).find(value => !has(payload, value))
     return missing === undefined ? null : `request to ${check.tool} lacks "${missing}"`
   },
+  // The run created exactly one agent, and it is the one asked for.
+  agent_saved(check, response, output) {
+    const created = output.createdAgents || []
+    if (created.length !== 1) return `${created.length} new agent(s) saved, expected 1`
+    const [agent] = created
+    if (agent.name !== check.name) return `the new agent is named "${agent.name}", expected "${check.name}"`
+    if (agent.type !== (check.agentType || 'system')) return `the new agent has type ${agent.type}`
+    const wrong = ['description', 'prompt'].find(key => check[`${key}Pattern`] && !new RegExp(check[`${key}Pattern`], 'i').test(agent[key] || ''))
+    return wrong ? `the ${wrong} of the new agent does not match /${check[`${wrong}Pattern`]}/` : null
+  },
   matching_lines(check, response) {
     const count = lines(response).filter(line => new RegExp(check.pattern).test(line)).length
     return count === check.count ? null : `${count} line(s) match /${check.pattern}/, expected ${check.count}`

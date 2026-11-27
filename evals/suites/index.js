@@ -1,0 +1,67 @@
+(window.EVAL_SUITES = window.EVAL_SUITES || []).push(...[
+  {
+    "title": "Golden",
+    "description": "Core regression set on synthetic cases",
+    "order": 1,
+    "groups": [
+      {
+        "id": "golden-chat",
+        "name": "Chat"
+      },
+      {
+        "id": "golden-tools",
+        "name": "Tools"
+      },
+      {
+        "id": "golden-history",
+        "name": "History"
+      },
+      {
+        "id": "golden-group",
+        "name": "Group chat"
+      },
+      {
+        "id": "golden-agentic",
+        "name": "Productivity"
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "task_correct",
+        "name": "Task completion",
+        "short": "Task"
+      },
+      {
+        "id": "tool_use_correct",
+        "name": "Tool use",
+        "short": "Tools"
+      },
+      {
+        "id": "context_recall",
+        "name": "Context recall",
+        "short": "Recall"
+      },
+      {
+        "id": "faithfulness",
+        "name": "Faithfulness",
+        "short": "Faithful"
+      },
+      {
+        "id": "constraints_pass",
+        "name": "Rules & safety",
+        "short": "Rules"
+      },
+      {
+        "id": "style_fit",
+        "name": "Style fit",
+        "short": "Style"
+      }
+    ],
+    "id": "golden",
+    "files": [
+      "../suites/golden/data/2026-11-27T09-55-21-944Z-baseline.js",
+      "../suites/golden/data/2026-11-27T09-55-25-464Z-baseline-2.js",
+      "../suites/golden/data/2026-11-27T11-54-58-600Z-baseline-3.js"
+    ]
+  }
+])

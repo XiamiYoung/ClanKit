@@ -7,6 +7,7 @@
 const fs = require('fs')
 const path = require('path')
 
+const { listSets, readRecords } = require('../runner/sets.cjs')
 const RESULTS = path.join(__dirname, '..', 'results')
 const DIMENSIONS = ['task_correct', 'tool_use_correct', 'context_recall', 'faithfulness', 'constraints_pass', 'style_fit']
 
@@ -109,8 +110,8 @@ function loadReasons(records, runsDirectory) {
 
 function main([batch, baseline]) {
   if (!batch) throw new Error('Usage: node evals/tools/report.cjs <batch> [baseline-batch]')
-  const history = path.join(RESULTS, 'history')
-  const records = fs.readdirSync(history).filter(name => name.endsWith('.json')).map(name => readJson(path.join(history, name)))
+  const records = listSets().flatMap(set => readRecords(path.join(set.dir, 'runs')))
+  fs.mkdirSync(RESULTS, { recursive: true })
   const report = renderReport(records, batch, baseline, loadReasons(pickBatch(records, batch), path.join(RESULTS, 'runs')))
   const file = path.join(RESULTS, `report-${batch}${baseline ? `-vs-${baseline}` : ''}.md`)
   fs.writeFileSync(file, report)

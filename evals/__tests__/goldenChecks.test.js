@@ -95,3 +95,23 @@ describe('golden checks', () => {
     expect(result.scores.map(s => s.name)).toEqual(['run_completed'])
   })
 })
+
+describe('agent_saved', () => {
+  const created = [{ id: 'x1', name: 'Nora', type: 'system', description: 'Translator', prompt: 'You translate text into French.' }]
+  const check = extra => ({ type: 'agent_saved', name: 'Nora', ...extra })
+  const graded = (c, createdAgents = created) => grade(c, { ...output, createdAgents })
+
+  it('passes for exactly one new agent with the requested fields', () => {
+    expect(graded(check({ promptPattern: 'translat', descriptionPattern: 'translat' })).value).toBe(1)
+  })
+  it.each([
+    ['nothing created', check(), []],
+    ['another name', check(), [{ ...created[0], name: 'Norah' }]],
+    ['a user persona', check(), [{ ...created[0], type: 'user' }]],
+    ['two agents', check(), [created[0], { ...created[0], id: 'x2' }]],
+    ['wrong prompt', check({ promptPattern: 'accountant' }), created],
+    ['empty description', check({ descriptionPattern: '\\S' }), [{ ...created[0], description: '' }]],
+  ])('fails for %s', (label, c, agents) => {
+    expect(graded(c, agents).value).toBe(0)
+  })
+})
