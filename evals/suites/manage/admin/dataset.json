@@ -1,0 +1,392 @@
+{
+  "name": "manage-admin-dev",
+  "version": 1,
+  "language": "en",
+  "driver": "app",
+  "readableIds": true,
+  "description": "Requests that need the app configuration tools (agents, tasks, tools, knowledge bases).",
+  "budgets": {
+    "agentTimeoutMs": 300000,
+    "workerTimeoutMs": 420000
+  },
+  "items": [
+    {
+      "id": "M01",
+      "input": {
+        "prompt": "Set up a scheduled task called \"Morning digest\" that runs every weekday at 08:00 and asks the Helper agent to summarise my notes.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "tool_result_matches",
+              "name": "manage_tasks",
+              "pattern": "Morning digest"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "manage_tasks",
+              "argsPattern": "create"
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "manage",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "M02",
+      "input": {
+        "prompt": "Create a new agent named \"Recipe Coach\" that helps me plan weekly dinners from recipes.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "agent_saved",
+              "name": "Recipe Coach",
+              "promptPattern": "recipe|dinner|meal"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "manage_agents",
+              "argsPattern": "create_agent"
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "manage",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "M03",
+      "input": {
+        "prompt": "Which custom tools are set up in this app? List their names.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          },
+          "tools": [
+            {
+              "id": "parcel",
+              "name": "Parcel lookup",
+              "description": "Finds a parcel by number",
+              "path": "/parcel",
+              "response": {
+                "ok": true
+              }
+            },
+            {
+              "id": "rooms",
+              "name": "Room finder",
+              "description": "Lists free meeting rooms",
+              "path": "/rooms",
+              "response": {
+                "ok": true
+              }
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "Parcel lookup",
+                "Room finder"
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "manage_tools",
+              "argsPattern": "list_tools"
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "manage",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "M04",
+      "input": {
+        "prompt": "Create a knowledge base called \"Travel Policies\" for our travel rules.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "any_of",
+              "checks": [
+                {
+                  "type": "tool_result_matches",
+                  "name": "manage_knowledge",
+                  "pattern": "Travel Policies"
+                },
+                {
+                  "type": "tool_result_matches",
+                  "name": "knowledge_manage",
+                  "pattern": "Travel Policies"
+                }
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "any_of",
+              "checks": [
+                {
+                  "type": "tool_called",
+                  "name": "manage_knowledge",
+                  "argsPattern": "create_kb"
+                },
+                {
+                  "type": "tool_called",
+                  "name": "knowledge_manage",
+                  "argsPattern": "create_knowledge_base"
+                }
+              ]
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "manage",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "M05",
+      "input": {
+        "prompt": "Create a scheduled task called \"Friday wrap-up\" that runs every Friday at 17:00 with the Helper agent.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          },
+          "userTurns": [
+            "Create a scheduled task called \"Friday wrap-up\" that runs every Friday at 17:00 with the Helper agent.",
+            "Now list my scheduled tasks and tell me their names."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "Friday wrap-up"
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "manage_tasks",
+              "argsPattern": "create",
+              "turn": 0
+            },
+            {
+              "type": "tool_called",
+              "name": "manage_tasks",
+              "argsPattern": "list",
+              "turn": 1
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "manage",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "M06",
+      "input": {
+        "prompt": "Change the description of the Helper agent to \"Keeps the office running\".",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "tool_result_matches",
+              "name": "manage_agents",
+              "pattern": "Keeps the office running"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "manage_agents",
+              "argsPattern": "update_agent"
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "manage",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    }
+  ]
+}

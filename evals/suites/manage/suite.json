@@ -1,0 +1,26 @@
+{
+  "title": "App management",
+  "description": "Configuration requests on synthetic cases",
+  "order": 2,
+  "categories": {
+    "admin": "manage-admin"
+  },
+  "groups": [
+    {
+      "id": "manage-admin",
+      "name": "Management"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "task_correct",
+      "name": "Task completion",
+      "short": "Task"
+    },
+    {
+      "id": "tool_use_correct",
+      "name": "Tool use",
+      "short": "Tools"
+    }
+  ]
+}

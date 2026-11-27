@@ -66,5 +66,30 @@
       "../suites/golden/data/2026-11-27T14-44-01-297Z-phase-1-r2.js",
       "../suites/golden/data/2026-11-27T15-04-55-283Z-phase-3.js"
     ]
+  },
+  {
+    "title": "App management",
+    "description": "Configuration requests on synthetic cases",
+    "order": 2,
+    "groups": [
+      {
+        "id": "manage-admin",
+        "name": "Management"
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "task_correct",
+        "name": "Task completion",
+        "short": "Task"
+      },
+      {
+        "id": "tool_use_correct",
+        "name": "Tool use",
+        "short": "Tools"
+      }
+    ],
+    "id": "manage",
+    "files": []
   }
 ])
