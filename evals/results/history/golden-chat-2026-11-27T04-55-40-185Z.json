@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "runName": "golden-chat/2026-11-27T04:55:40.185Z",
+  "startedAt": "2026-11-27T04:55:40.185Z",
+  "suite": "golden-chat",
+  "datasetName": "golden-chat-dev",
+  "datasetVersion": 1,
+  "full": true,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=2ca5dd8457a643c6",
+  "versions": {
+    "gitCommit": "f33e1f8aeba9a7c258f94e0c9eb0ebb6576807c4",
+    "dirtyDiffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "5818075c-0946-4f2d-a13e-5b197e8f88f9",
+    "model": "deepseek-v4.1-flash",
+    "evaluatorVersion": 1,
+    "judgeVersions": {},
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "C01",
+      "outcome": "completed",
+      "critical": true,
+      "holdout": false,
+      "scores": {
+        "task_correct": 1,
+        "constraints_pass": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 12137,
+        "outputTokens": 89,
+        "cacheReadTokens": 3200,
+        "cacheWriteTokens": null,
+        "systemChars": 20968,
+        "toolsChars": 25361,
+        "durationMs": 4683
+      },
+      "traceUrl": "http://localhost:3000/trace/02456184fdd244a6c7b500700ce6fe6d"
+    }
+  ]
+}
