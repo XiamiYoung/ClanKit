@@ -572,6 +572,45 @@ describe('useChunkHandler', () => {
       expect(chat.currentToolCall).toBeNull()
     })
 
+    it('routes parallel calls of the same tool by call ID', () => {
+      const { handleChunk } = createHandler()
+      const route = { agentId: 'a1', name: 'execute_shell' }
+      const chat = mockChatsStore.chats[0]
+      chat.isRunning = true
+      handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+      for (const id of ['a', 'b']) {
+        handleChunk('chat1', { ...route, type: 'tool_call', toolCallId: id, input: { command: id } })
+      }
+
+      handleChunk('chat1', { ...route, type: 'tool_output', toolCallId: 'a', text: 'progress A' })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'a', result: { text: 'Error: A failed', isError: true } })
+
+      expect(chat.isCallingTool).toBe(true)
+      expect(chat.currentToolCall).toBe('execute_shell')
+      handleChunk('chat1', { ...route, type: 'tool_output', toolCallId: 'b', text: 'progress B' })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'b', result: 'beta' })
+
+      expect(chat.messages[0].segments).toEqual([
+        { type: 'tool', name: 'execute_shell', input: { command: 'a' }, toolCallId: 'a', output: JSON.stringify({ text: 'Error: A failed', isError: true }, null, 2), streamingOutput: 'progress A', isError: true },
+        { type: 'tool', name: 'execute_shell', input: { command: 'b' }, toolCallId: 'b', output: 'beta', streamingOutput: 'progress B' },
+      ])
+      expect(chat.isCallingTool).toBe(false)
+    })
+
+    it('keeps unmatched results separate from pending calls', () => {
+      const { handleChunk } = createHandler()
+      const route = { agentId: 'a1', name: 'demo_read' }
+      handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+      handleChunk('chat1', { ...route, type: 'tool_call', toolCallId: 'a', input: { item: 'A' } })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'other', result: 'other value' })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'a', result: 'alpha' })
+
+      expect(mockChatsStore.chats[0].messages[0].segments).toMatchObject([
+        { toolCallId: 'a', input: { item: 'A' }, output: 'alpha' },
+        { toolCallId: 'other', output: 'other value' },
+      ])
+    })
+
     it('marks tool segment as isError when tool_result carries the isError flag', () => {
       const { handleChunk } = createHandler()
       handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })

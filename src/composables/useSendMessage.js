@@ -718,7 +718,7 @@ export function useSendMessage({
     const agentName = (isGroup && agent?.name) ? agent.name : null
     const tokensBefore = targetChat.contextMetrics?.inputTokens || 0
 
-    const apiMessages = buildCompactionHistory(targetChat.messages, agentId)
+    const history = JSON.stringify(buildCompactionHistory(targetChat.messages, agentId))
 
     const raw = configStore.config
     const override = targetChat.agentModelOverrides?.[agentId]
@@ -735,36 +735,39 @@ export function useSendMessage({
     try {
       const res = await window.electronAPI.compactContextStandalone({
         chatId,
-        messages: JSON.parse(JSON.stringify(apiMessages)),
+        messages: JSON.parse(history),
         config: JSON.parse(JSON.stringify(cfg)),
         enabledAgents: [],
         enabledSkills: JSON.parse(JSON.stringify(enabledSkillObjects.value))
+      }).catch(error => ({ success: false, error: error.message }))
+
+      const checkpoint = buildCompactionMessages({
+        agentId,
+        agentName,
+        assistantContent: res?.assistantContent,
+        tokensBefore,
+        tokensAfter: res?.metrics?.inputTokens || 0,
       })
-
-      if (res.success) {
-        dbg(`Compaction done for ${agentName || 'agent'} — input tokens: ${res.metrics?.inputTokens?.toLocaleString() ?? '?'}`, 'success')
-
-        // Update chat-level metrics only for single-agent chats; group chats keep per-agent.
-        if (res.metrics && !agentId) targetChat.contextMetrics = mergeContextMetrics(targetChat.contextMetrics, res.metrics)
-
-        for (const message of buildCompactionMessages({
-          agentId,
-          agentName,
-          assistantContent: res.assistantContent,
-          tokensBefore,
-          tokensAfter: res.metrics?.inputTokens || 0,
-        })) {
-          await chatsStore.addMessage(chatId, message)
-        }
-      } else {
-        dbg(`Compaction failed for ${agentName || 'agent'}: ${res.error}`, 'error')
+      const historyChanged = res?.success && checkpoint.length
+        && history !== JSON.stringify(buildCompactionHistory(targetChat.messages, agentId))
+      if (!res?.success || !checkpoint.length || historyChanged) {
+        const detail = historyChanged
+          ? t('chats.compactionHistoryChanged')
+          : res?.error || t('chats.compactionMissingSummary')
+        dbg(`Compaction failed for ${agentName || 'agent'}: ${detail}`, 'error')
         await chatsStore.addMessage(chatId, {
           role: 'system',
           agentId,
           agentName,
-          content: `Context compaction failed${agentName ? ' for ' + agentName : ''}: ${res.error || 'unknown error'}`
+          content: `${agentName ? `${agentName} · ` : ''}${t('chats.compactionFailed', { detail })}`,
         })
+        return
       }
+
+      for (const message of checkpoint) await chatsStore.addMessage(chatId, message)
+      // Update chat-level metrics only for single-agent chats; group chats keep per-agent.
+      if (res.metrics && !agentId) targetChat.contextMetrics = mergeContextMetrics(targetChat.contextMetrics, res.metrics)
+      dbg(`Compaction done for ${agentName || 'agent'} — input tokens: ${res.metrics?.inputTokens?.toLocaleString() ?? '?'}`, 'success')
     } catch (err) {
       dbg(`Compaction error for ${agentName || 'agent'}: ${err.message}`, 'error')
     }
@@ -772,7 +775,7 @@ export function useSendMessage({
 
   async function compactContext() {
     const chatId = chatsStore.activeChatId
-    if (!chatId) return
+    if (!chatId || isCompacting.value) return
 
     // If agent is running: backend iterates active loops (single + group) and calls
     // requestCompaction on each. Per-agent banners are then emitted via compaction_applied

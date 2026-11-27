@@ -231,6 +231,19 @@ describe('SubAgentManager.dispatch', () => {
     expect(messages[0].content).toMatch(/Context from parent/)
     expect(messages[0].content).toMatch(/Working on \/tmp\/big\.html/)
   })
+
+  it('uses the delegated task and context when the parent was assigned a group task', async () => {
+    const parentContext = makeParentContext()
+    parentContext.parentAgentPrompts.assignedTask = 'Plan the whole migration'
+    const mgr = new SubAgentManager()
+
+    await mgr.dispatch({ task: 'Read the schema', context: 'Review the storage module' }, vi.fn(), parentContext)
+
+    const [messages, , , , , prompts] = stubRun.mock.calls[0]
+    expect(messages).toEqual([{ role: 'user', content: 'Read the schema\n\n---\nContext from parent:\nReview the storage module' }])
+    expect(prompts.assignedTask).toBeUndefined()
+    expect(parentContext.parentAgentPrompts.assignedTask).toBe('Plan the whole migration')
+  })
 })
 
 describe('SubAgentManager.dispatchBatch', () => {
@@ -256,9 +269,13 @@ describe('SubAgentManager.dispatchBatch', () => {
     expect(result.completed).toBe(2)   // i=0, i=2 succeed
     expect(result.results).toHaveLength(4)
     // Each call should have produced a paired tool_call + tool_result chunk
-    const callTypes = onChunk.mock.calls.map(c => c[0].type)
-    expect(callTypes.filter(t => t === 'tool_call').length).toBeGreaterThanOrEqual(4)
-    expect(callTypes.filter(t => t === 'tool_result').length).toBeGreaterThanOrEqual(4)
+    const batchChunks = onChunk.mock.calls.map(([chunk]) => chunk).filter(chunk => chunk.name === 'dispatch_subagent')
+    const callIds = batchChunks.filter(chunk => chunk.type === 'tool_call').map(chunk => chunk.toolCallId)
+    const resultIds = batchChunks.filter(chunk => chunk.type === 'tool_result').map(chunk => chunk.toolCallId)
+    expect(callIds).toHaveLength(4)
+    expect(callIds.every(Boolean)).toBe(true)
+    expect(new Set(callIds).size).toBe(4)
+    expect(resultIds).toEqual(callIds)
   })
 
   it('each batch entry gets its own subagentId (no collision)', async () => {

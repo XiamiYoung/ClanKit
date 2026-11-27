@@ -70,6 +70,9 @@ export function buildCompactionHistory(messages, agentId) {
 
 /** Messages stored after a successful manual compaction: a hidden summary pair and the visible banner. */
 export function buildCompactionMessages({ agentId, agentName, assistantContent, tokensBefore, tokensAfter }) {
+  const summary = typeof assistantContent === 'string' ? assistantContent.trim() : ''
+  if (!summary || summary === '[Context compacted]') return []
+
   return [
     {
       role: 'user',
@@ -80,7 +83,7 @@ export function buildCompactionMessages({ agentId, agentName, assistantContent, 
     },
     {
       role: 'assistant',
-      content: assistantContent || '[Context compacted]',
+      content: summary,
       compaction: true,
       hidden: true,
       _compactionAgentId: agentId,

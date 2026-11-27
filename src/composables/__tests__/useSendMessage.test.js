@@ -433,6 +433,52 @@ describe('useSendMessage', () => {
 
   // ─── 13. chat.mode flows through to loopConfig ───────────────────────────
 
+  describe('standalone compaction', () => {
+    it.each(['', '  ', '[Context compacted]'])('preserves history when the compact result is %j', async (assistantContent) => {
+      const prior = { role: 'user', content: 'Keep case number K-42' }
+      mockChat.messages = [prior]
+      mockElectronAPI.compactContextStandalone.mockResolvedValueOnce({ success: true, assistantContent })
+      const { compactContext } = createSendMessage()
+
+      await compactContext()
+
+      expect(mockChat.messages[0]).toEqual(prior)
+      expect(mockChat.messages.some(message => message.compaction)).toBe(false)
+      expect(mockChat.messages.at(-1)).toMatchObject({ role: 'system' })
+    })
+
+    it('does not checkpoint a summary if a new message arrived during the request', async () => {
+      const prior = { role: 'user', content: 'Keep case number K-42' }
+      const newer = { role: 'user', content: 'Also keep case number K-43' }
+      mockChat.messages = [prior]
+      mockElectronAPI.compactContextStandalone.mockImplementationOnce(async () => {
+        mockChat.messages.push(newer)
+        return { success: true, assistantContent: 'Case number K-42 was discussed.' }
+      })
+      const { compactContext } = createSendMessage()
+
+      await compactContext()
+
+      expect(mockChat.messages.slice(0, 2)).toEqual([prior, newer])
+      expect(mockChat.messages.some(message => message.compaction)).toBe(false)
+    })
+
+    it('creates a checkpoint when the provider returns a usable summary of the current history', async () => {
+      mockChat.messages = [{ role: 'user', content: 'Keep case number K-42' }]
+      mockElectronAPI.compactContextStandalone.mockResolvedValueOnce({ success: true, assistantContent: '  Case number K-42 was discussed.  ' })
+      const { compactContext } = createSendMessage()
+
+      await compactContext()
+
+      expect(mockChat.messages.find(message => message.role === 'assistant')).toMatchObject({
+        content: 'Case number K-42 was discussed.',
+        compaction: true,
+        hidden: true,
+        _compactionAgentId: 'agent1',
+      })
+    })
+  })
+
   describe('chat.mode flows through to loopConfig', () => {
     it('productivity mode chat passes mode="productivity" and chatWorkingPath', async () => {
       mockChat.mode = 'productivity'

@@ -11,6 +11,23 @@ vi.mock('../../../logger', () => ({
 import { ContextManager } from '../ContextManager.js'
 
 describe('ContextManager — unknown window handling', () => {
+  it('trims each large Anthropic tool result independently', () => {
+    const cm = new ContextManager(null, null)
+    const messages = [
+      { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'a', content: 'short' },
+        { type: 'tool_result', tool_use_id: 'b', content: 'b'.repeat(5000) },
+        { type: 'tool_result', tool_use_id: 'c', content: 'c'.repeat(5000) },
+      ] },
+      ...Array.from({ length: 3 }, () => ({ role: 'assistant', content: 'ok' })),
+    ]
+    const results = cm.pruneToolResults(messages)[0].content
+    expect(results[0].content).toBe('short')
+    expect(results[1].content).toContain('b'.repeat(1500))
+    expect(results[2].content).toContain('c'.repeat(1500))
+    expect(results[1].content.length).toBeLessThan(5000)
+    expect(results[2].content.length).toBeLessThan(5000)
+  })
   it('never auto-compacts when the window is unknown', () => {
     const cm = new ContextManager(null, null)
     cm.inputTokens = 500_000  // huge number
@@ -50,6 +67,20 @@ describe('ContextManager — unknown window handling', () => {
 })
 
 describe('ContextManager — known window handling', () => {
+  it('keeps the assistant tool call when trimming before its result', () => {
+    const cm = new ContextManager(null, 100)
+    const messages = [
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call-a' }] },
+      { role: 'tool', tool_call_id: 'call-a', content: 'result' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'next' },
+      { role: 'assistant', content: 'answer' },
+    ]
+    const trimmed = cm.localTrim(messages, 100)
+    expect(trimmed.find(m => m.tool_call_id === 'call-a')).toBeDefined()
+    expect(trimmed.find(m => m.tool_calls?.some(call => call.id === 'call-a'))).toBeDefined()
+  })
   it('computes thresholds from the supplied window', () => {
     const cm = new ContextManager(null, 100_000)
     expect(cm.compactTrigger).toBe(70_000)

@@ -13,6 +13,7 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { randomUUID } = require('crypto')
 const { logger } = require('../logger')
 const { AnthropicClient }  = require('./core/AnthropicClient')
 const { OpenAIClient }     = require('./core/OpenAIClient')
@@ -492,15 +493,6 @@ class AgentLoop {
       }
     }
 
-    const systemPrompt = this.buildSystemPrompt(enabledAgents, enabledSkills, agentPrompts)
-    const conversationMessages = [
-      ...messages,
-      { role: 'user', content: '[System: Context compaction requested. Summarize our conversation so far in 2-3 sentences, then continue as normal.]' }
-    ]
-
-    const client = this.anthropicClient.getClient()
-    const model  = this.anthropicClient.resolveModel()
-
     // Non-Anthropic providers (OpenAI-compat, Google): no native compaction API.
     // Produce a real summary via the utility model. The renderer stores it as a
     // compaction checkpoint; future sends slice from it (sliceFromLastCompaction),
@@ -521,7 +513,10 @@ class AgentLoop {
       } else {
         logger.warn('AgentLoop: compaction has no utilityModelCaller — cannot summarize')
       }
-      const assistantContent = (summary && summary.trim()) ? summary.trim() : '[Context compacted]'
+      if (typeof summary !== 'string' || !summary.trim() || summary.trim() === '[Context compacted]') {
+        throw new Error('Compaction did not produce a valid summary')
+      }
+      const assistantContent = summary.trim()
       this.contextManager.compactionCount++
       // No real API call here, so reflect the compacted size manually: after
       // compaction the conversation collapses to ~the summary. This makes the
@@ -534,41 +529,26 @@ class AgentLoop {
       return { assistantContent, metrics }
     }
 
-    // Anthropic: API compaction (all models)
-    let createParams = {
-      model,
+    const client = this.anthropicClient.getClient()
+    const response = await client.messages.create({
+      model: this.anthropicClient.resolveModel(),
       max_tokens: 2048,
-      system: systemPrompt,
-      messages: conversationMessages,
-    }
-
-    createParams = this.contextManager.applyCompaction(createParams)
-    this.contextManager.compactionCount++
-
-    logger.agent('Standalone compaction', { model, msgCount: messages.length })
-
-    // Sanitize before sending to API
-    if (createParams.messages) createParams.messages = sanitizeForJson(createParams.messages)
-    if (createParams.system)   createParams.system   = sanitizeForJson(createParams.system)
-
-    let response
-    if (createParams.betas && createParams.betas.length > 0) {
-      const { betas, ...restParams } = createParams
-      response = await client.beta.messages.create({ ...restParams, betas })
-    } else {
-      response = await client.messages.create(createParams)
-    }
-
-    this.contextManager.updateUsage(response)
-    const metrics = this.contextManager.getMetrics()
-    onChunk({ type: 'context_update', metrics })
-
+      system: COMPACT_SUMMARY_SYSTEM,
+      messages: sanitizeForJson([{ role: 'user', content: _renderConversationForCompact(messages) }]),
+    })
     const textContent = response.content
       ?.filter(b => b.type === 'text')
       .map(b => b.text)
-      .join('') || ''
-
-    logger.agent('Standalone compaction done', { inputTokens: metrics.inputTokens, responseLen: textContent.length })
+      .join('').trim() || ''
+    if (response.stop_reason !== 'end_turn' || !textContent || textContent === '[Context compacted]') {
+      throw new Error('Compaction did not produce a valid summary')
+    }
+    this.contextManager.compactionCount++
+    this.contextManager.inputTokens = estimateTokens(textContent)
+    this.contextManager.cacheCreationInputTokens = 0
+    this.contextManager.cacheReadInputTokens = 0
+    const metrics = this.contextManager.getMetrics()
+    onChunk({ type: 'context_update', metrics })
 
     return { assistantContent: textContent, metrics }
   }
@@ -1314,8 +1294,10 @@ class AgentLoop {
             createParams.messages = this.contextManager.localTrim(
               createParams.messages, this.contextManager.inputTokens, this.anthropicClient.isChatgptPlan
             )
-            conversationMessages.length = 0
-            conversationMessages.push(...createParams.messages)
+            if (createParams.messages !== conversationMessages) {
+              conversationMessages.length = 0
+              conversationMessages.push(...createParams.messages)
+            }
           }
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Context compacted to continue conversation' })
           this.contextManager.inputTokens = Math.floor(this.contextManager.inputTokens * 0.4)
@@ -1355,10 +1337,20 @@ class AgentLoop {
             this.contextManager.inputTokens,
             this.anthropicClient.isChatgptPlan
           )
-          conversationMessages.length = 0
-          conversationMessages.push(...createParams.messages)
+          if (createParams.messages !== conversationMessages) {
+            conversationMessages.length = 0
+            conversationMessages.push(...createParams.messages)
+          }
           this.contextManager.compactionCount++
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Older messages trimmed to fit context' })
+        }
+
+        if (!this.isOpenAI && !this.isGoogle) {
+          createParams.messages = applyAnthropicPromptCaching({
+            systemPrompt,
+            messages: createParams.messages,
+            tools: allTools,
+          }).messages
         }
 
         // ── Sanitize request: strip lone surrogates that break JSON encoding ──
@@ -1478,10 +1470,11 @@ class AgentLoop {
 
             // Execute function calls
             const functionResponseParts = []
-            for (const fc of functionCalls) {
+            for (const [callIndex, fc] of functionCalls.entries()) {
               const toolName = fc.name
               const toolInput = fc.args || {}
-              onChunk({ type: 'tool_call', name: toolName, input: toolInput, toolCallId: fc.id || toolName })
+              const toolCallId = fc.id || `gemini_${geminiToolRound}_${callIndex}`
+              onChunk({ type: 'tool_call', name: toolName, input: toolInput, toolCallId })
 
               let result
               try {
@@ -1536,15 +1529,15 @@ class AgentLoop {
                   result = { success: true, status: 'awaiting_approval' }
                   this._planPending = true
                 } else {
-                  result = await this.toolRegistry.execute(toolName, toolInput, fc.id || toolName, (update) => {
-                    onChunk({ type: 'tool_output', name: toolName, text: update.text, stream: update.type })
+                  result = await this.toolRegistry.execute(toolName, toolInput, toolCallId, (update) => {
+                    onChunk({ type: 'tool_output', name: toolName, toolCallId, text: update.text, stream: update.type })
                   }, this._abortController.signal)
                 }
               } catch (toolErr) {
                 result = { content: [{ type: 'text', text: `Error: ${toolErr.message}` }] }
               }
 
-              onChunk({ type: 'tool_result', name: toolName, result: uiResult(result), toolCallId: fc.id || toolName })
+              onChunk({ type: 'tool_result', name: toolName, result: uiResult(result), toolCallId })
               functionResponseParts.push({
                 functionResponse: {
                   id: fc.id,
@@ -2179,8 +2172,9 @@ class AgentLoop {
                         const todoInput = { action: 'update', chatId: todoChatId, id: toolInput.todo_id, status: todoStatus }
                         const todoResult = await this.toolRegistry.execute('todo_manager', todoInput)
                         logger.agent('todo auto-update result', { todoId: toolInput.todo_id, result: JSON.stringify(uiResult(todoResult)).slice(0, 120) })
-                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: `auto_todo_${Date.now()}` })
-                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: `auto_todo_${Date.now()}` })
+                        const todoCallId = `auto_todo_${randomUUID()}`
+                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: todoCallId })
+                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: todoCallId })
                       } catch (e) { logger.error('todo auto-update failed', e.message) }
                     }
                   } else if (toolName === 'dispatch_subagents') {
@@ -2233,7 +2227,7 @@ class AgentLoop {
                       result = permCheck.result
                     } else {
                       result = await this.toolRegistry.execute(toolName, toolInput, block.id, (update) => {
-                        onChunk({ type: 'tool_output', name: toolName, text: update.text, stream: update.type })
+                        onChunk({ type: 'tool_output', name: toolName, toolCallId: block.id, text: update.text, stream: update.type })
                       }, this._abortController.signal)
                     }
                   }
@@ -2818,8 +2812,9 @@ class AgentLoop {
                         const todoInput = { action: 'update', chatId: todoChatId, id: toolInput.todo_id, status: todoStatus }
                         const todoResult = await this.toolRegistry.execute('todo_manager', todoInput)
                         logger.agent('todo auto-update result', { todoId: toolInput.todo_id, result: JSON.stringify(uiResult(todoResult)).slice(0, 120) })
-                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: `auto_todo_${Date.now()}` })
-                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: `auto_todo_${Date.now()}` })
+                        const todoCallId = `auto_todo_${randomUUID()}`
+                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: todoCallId })
+                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: todoCallId })
                       } catch (e) { logger.error('todo auto-update failed', e.message) }
                     }
                   } else if (toolName === 'dispatch_subagents') {
@@ -2872,7 +2867,7 @@ class AgentLoop {
                       result = permCheck.result
                     } else {
                       result = await this.toolRegistry.execute(toolName, toolInput, block.id, (update) => {
-                        onChunk({ type: 'tool_output', name: toolName, text: update.text, stream: update.type })
+                        onChunk({ type: 'tool_output', name: toolName, toolCallId: block.id, text: update.text, stream: update.type })
                       }, this._abortController.signal)
                     }
                   }

@@ -270,15 +270,22 @@ function toGeminiContents(systemPrompt, messages) {
 function sliceFromLastCompaction(messages, agentId) {
   if (!Array.isArray(messages) || messages.length === 0) return messages
   const relevant = (m) => !!(m && m.compaction && (m._compactionAgentId == null || m._compactionAgentId === agentId))
-  let end = -1
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (relevant(messages[i])) { end = i; break }
+    const message = messages[i]
+    if (!relevant(message) || message.role !== 'assistant' || typeof message.content !== 'string') continue
+    const text = message.content.trim()
+    if (!text || text === '[Context compacted]') continue
+
+    let start = i
+    for (let j = i - 1; j >= 0 && messages[j]?.compaction; j--) {
+      const previous = messages[j]
+      if ((previous._compactionAgentId ?? null) !== (message._compactionAgentId ?? null)) continue
+      if (previous.role === 'user') { start = j; break }
+      if (previous.role === 'assistant') break
+    }
+    return messages.slice(start)
   }
-  if (end === -1) return messages
-  // Walk back to the first message of this contiguous checkpoint block.
-  let start = end
-  while (start > 0 && relevant(messages[start - 1])) start--
-  return messages.slice(start)
+  return messages
 }
 
 module.exports = { serializeToolResult, uiResult, sliceToLastNTurns, sliceFromLastCompaction, buildConversationMessages, toOpenAIMessages, toGeminiContents }

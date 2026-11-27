@@ -80,6 +80,14 @@ export function useChunkHandler({
     return null
   }
 
+  function matchingToolSeg(routeKey, { toolCallId, name }) {
+    const pending = (perChatStreamingSegments.get(routeKey) || [])
+      .filter(s => s.type === 'tool' && s.output === undefined)
+    if (toolCallId) return pending.findLast(s => s.toolCallId === toolCallId)
+    const legacyMatches = pending.filter(s => s.name === name)
+    return legacyMatches.length === 1 ? legacyMatches[0] : undefined
+  }
+
   // Helper: push segments to the live streaming message for a chat or agent
   // key can be chatId or chatId:agentId
   function flushSegments(key) {
@@ -487,11 +495,7 @@ export function useChunkHandler({
       scrollToBottom(false, cId)
     } else if (chunk.type === 'tool_result') {
       dbg(`tool_result: ${chunk.name} result=${JSON.stringify(chunk.result).slice(0,80)}`, 'warn')
-      if (targetChat) {
-        targetChat.isCallingTool = false
-        targetChat.currentToolCall = null
-      }
-      const toolSeg = lastToolSeg(routeKey)
+      const toolSeg = matchingToolSeg(routeKey, chunk)
       const outputText = typeof chunk.result === 'string' ? chunk.result : JSON.stringify(chunk.result, null, 2)
       // Detect a tool error from any of: (1) explicit isError flag carried
       // through messageConverter.uiResult, (2) the BaseTool._err text prefix
@@ -504,14 +508,18 @@ export function useChunkHandler({
       if (toolSeg) {
         toolSeg.output = outputText
         if (isError) toolSeg.isError = true
-        if (chunk.toolCallId && !toolSeg.toolCallId) toolSeg.toolCallId = chunk.toolCallId
       } else if (chunk.name) {
-        // No pending tool seg — this result arrived out-of-band (e.g. subagent auto todo update).
-        // Append a fully-formed tool segment so the todo panel and tool list stay up to date.
+        // Keep standalone results without attaching them to an unrelated call.
         const segments = perChatStreamingSegments.get(routeKey) || []
         segments.push({ type: 'tool', name: chunk.name, input: chunk.input ?? {}, output: outputText, ...(isError ? { isError: true } : {}), toolCallId: chunk.toolCallId || null })
         perChatStreamingSegments.set(routeKey, segments)
       }
+      const stillPending = lastToolSeg(routeKey) || [...runningAgentKeys]
+        .filter(key => key.startsWith(cId + ':'))
+        .map(lastToolSeg)
+        .find(Boolean)
+      targetChat.isCallingTool = !!stillPending
+      targetChat.currentToolCall = stillPending?.name || null
       // Images — push a single inline image segment (deduplicated)
       if (chunk.images && chunk.images.length > 0) {
         const seen = new Set()
@@ -533,7 +541,7 @@ export function useChunkHandler({
       // Live streaming output from a running tool (e.g. shell stdout/stderr)
       // Defense in depth: skip stale chunks after user stopped the agent
       if (collaborationCancelled.value || !targetChat.isRunning) return
-      const toolSeg = lastToolSeg(routeKey)
+      const toolSeg = matchingToolSeg(routeKey, chunk)
       if (toolSeg) {
         toolSeg.streamingOutput = (toolSeg.streamingOutput || '') + (chunk.text || '')
         flushSegments(routeKey)

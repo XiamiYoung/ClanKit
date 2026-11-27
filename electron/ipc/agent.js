@@ -80,7 +80,7 @@ const activeLoops = new Map()          // chatId -> AgentLoop
 const activeLoopMeta = new Map()       // same key as activeLoops → { chatId, agentId, agentName, isGroup }
 const pendingStops = new Set()         // chatIds where stop was requested before loop existed
 const lastContextSnapshots = new Map() // chatId -> snapshot
-const chatLoadedSkills = new Map()     // chatId -> Map(skillId -> content) — persists load_skill results across turns
+const chatLoadedSkills = new Map()     // chatId -> Map(agentId -> Map(skillId -> content))
 const lastExtractedMsgCount = new Map() // chatId -> message count at last extraction
 const pendingMemoryFacts = new Map()    // chatId -> Array of pending fact objects (medium-confidence)
 // Live chat permission state — Map(chatId → { chatMode, chatAllowList }). Refreshed
@@ -157,9 +157,12 @@ function _buildSkillInjectionMessages(loadedSkills) {
  * Mutates the runs in-place.
  */
 function _injectSkillsIntoRuns(agentRuns, loadedSkills) {
-  const skillMessages = _buildSkillInjectionMessages(loadedSkills)
-  if (skillMessages.length === 0) return
   for (const run of agentRuns) {
+    const agentSkills = loadedSkills?.get(run.agentId)
+    const allowedIds = new Set((run.enabledSkills || []).map(skill => skill.id))
+    const allowedSkills = new Map([...((agentSkills instanceof Map) ? agentSkills : [])]
+      .filter(([id]) => allowedIds.has(id)))
+    const skillMessages = _buildSkillInjectionMessages(allowedSkills)
     if (run.messages) {
       run.messages = [...skillMessages, ...run.messages]
     }
@@ -1992,9 +1995,9 @@ If you use tools to read other files, use absolute paths. The current file's pat
             if (chunk.type === 'text' || chunk.type === 'text_delta') {
               event.sender.send('agent:edit-chunk', { requestId, type: 'delta', text: chunk.text || chunk.content || '' })
             } else if (chunk.type === 'tool_call') {
-              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_call', name: chunk.name, input: chunk.input, id: chunk.id })
+              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_call', name: chunk.name, input: chunk.input, id: chunk.toolCallId ?? chunk.id })
             } else if (chunk.type === 'tool_result') {
-              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_result', name: chunk.name, id: chunk.id, result: chunk.result })
+              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_result', name: chunk.name, id: chunk.toolCallId ?? chunk.id, result: chunk.result })
             } else if (chunk.type === 'permission_request') {
               event.sender.send('agent:edit-chunk', { requestId, type: 'permission_request', blockId: chunk.blockId, toolName: chunk.toolName, command: chunk.command, toolInput: chunk.toolInput })
             }
@@ -2997,13 +3000,10 @@ ipcMain.handle('agent:send-message', async (event, {
       }
       // Accumulate skills that were actually loaded by the LLM via load_skill tool
       if (r.loadedSkills && r.loadedSkills.size > 0) {
-        if (allLoadedSkills) {
-          for (const [id, content] of r.loadedSkills) allLoadedSkills.set(id, content)
-        }
-        // Persist to per-chat cache so subsequent user messages reuse loaded skills
-        if (!chatLoadedSkills.has(chatId)) chatLoadedSkills.set(chatId, new Map())
-        const chatCache = chatLoadedSkills.get(chatId)
-        for (const [id, content] of r.loadedSkills) chatCache.set(id, content)
+        if (!allLoadedSkills.has(r.agentId)) allLoadedSkills.set(r.agentId, new Map())
+        const agentCache = allLoadedSkills.get(r.agentId)
+        for (const [id, content] of r.loadedSkills) agentCache.set(id, content)
+        chatLoadedSkills.set(chatId, allLoadedSkills)
       }
     }
 
@@ -3027,12 +3027,6 @@ ipcMain.handle('agent:send-message', async (event, {
         }
         return { role: m.role, content: m.content }
       })
-
-    // Inject previously loaded skill content so subsequent rounds don't re-call load_skill
-    const skillMessages = _buildSkillInjectionMessages(loadedSkills)
-    if (skillMessages.length > 0) {
-      messages.unshift(...skillMessages)
-    }
 
     return messages
   }
@@ -3112,6 +3106,7 @@ ipcMain.handle('agent:send-message', async (event, {
       }
 
       const roundRuns = _buildAgentRuns([pid], groupIdsArr, fullCfg, seqApiMessages, targetChatMeta, allData)
+      _injectSkillsIntoRuns(roundRuns, allLoadedSkills)
       await runGroupRound(roundRuns, seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
 
       if (!event.sender.isDestroyed()) {
@@ -3339,21 +3334,41 @@ ipcMain.handle('agent:send-message', async (event, {
           const task = assignedTasks[r.agentId]
           return !task?.dependsOn || task.dependsOn.length === 0
         })
-        if (firstRoundRuns.length === 0) firstRoundRuns = agentRuns
+        if (firstRoundRuns.length === 0) {
+          throw new Error('Group task dependencies contain a cycle')
+        }
       } else {
         firstRoundRuns = agentRuns
       }
 
       const msgCountBeforeRun = trackMessages.length
 
-      await runGroupRound(firstRoundRuns, effectiveMessages, pendingAttachments || [], trackMessages, fullCfg, allLoadedSkills)
+      const firstResults = await runGroupRound(firstRoundRuns, effectiveMessages, pendingAttachments || [], trackMessages, fullCfg, allLoadedSkills)
 
       // Run sequential dependents if executionMode is sequential
       if (executionMode === 'sequential') {
         const firstRoundIds = new Set(firstRoundRuns.map(r => r.agentId))
         const remainingRuns = agentRuns.filter(r => !firstRoundIds.has(r.agentId))
-        for (const run of remainingRuns) {
+        const successful = new Set(firstResults.filter(result => result.success).map(result => result.agentId))
+        const failed = new Set(firstResults.filter(result => !result.success).map(result => result.agentId))
+        while (remainingRuns.length > 0) {
           if (isChatCancelled(chatId)) break
+          const index = remainingRuns.findIndex(run =>
+            (assignedTasks[run.agentId]?.dependsOn || []).every(id => successful.has(id))
+          )
+          if (index < 0) {
+            logger.warn('[send-message] unresolved group dependencies', {
+              agents: remainingRuns.map(run => run.agentId),
+              failed: [...failed],
+            })
+            for (const pending of remainingRuns) {
+              if (!event.sender.isDestroyed()) {
+                event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_error', agentId: pending.agentId, agentName: pending.agentName, error: 'A required agent failed or the group task dependencies contain a cycle.' } })
+              }
+            }
+            break
+          }
+          const [run] = remainingRuns.splice(index, 1)
           const seqApiMessages = buildGroupApiMessages(run.agentId, trackMessages, groupAgents, allData.agents, allLoadedSkills)
           // Inject the same handoff nudge used by the collaboration loop. Without
           // this, the second sequential agent (e.g. the reviewer) sees the prior
@@ -3361,6 +3376,7 @@ ipcMain.handle('agent:send-message', async (event, {
           // explicit @mention" — they self-impose a "wait quietly" rule and the
           // chain dies silently.
           const seqAgent = groupAgents.find(a => a.id === run.agentId)
+          let handoffMessage = null
           if (seqAgent && seqApiMessages.length > 0 && seqApiMessages[seqApiMessages.length - 1].role === 'assistant') {
             const otherNames = groupAgents.filter(a => a.id !== run.agentId).map(a => `@${a.name}`).join(' or ')
             const lastMsg = seqApiMessages[seqApiMessages.length - 1]
@@ -3368,8 +3384,17 @@ ipcMain.handle('agent:send-message', async (event, {
               role: 'user',
               content: `${lastMsg.content}\n\n[${seqAgent.name}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]`
             })
+            handoffMessage = seqApiMessages[seqApiMessages.length - 1].content
           }
-          await runGroupRound([run], seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
+          const nextPrompts = { ...run.agentPrompts }
+          if (nextPrompts.assignedTask && handoffMessage) {
+            nextPrompts.assignedTask = `${nextPrompts.assignedTask}\n\n${handoffMessage}`
+          }
+          const nextRun = { ...run, messages: seqApiMessages, agentPrompts: nextPrompts }
+          _injectSkillsIntoRuns([nextRun], allLoadedSkills)
+          const [result] = await runGroupRound([nextRun], seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
+          if (result.success) successful.add(run.agentId)
+          else failed.add(run.agentId)
         }
       }
 

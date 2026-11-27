@@ -69,9 +69,13 @@ describe('manual compaction', () => {
   })
 
   it('stores a hidden summary pair and a visible banner', () => {
-    const [request, summary, banner] = buildCompactionMessages({ agentId: 'a', agentName: null, assistantContent: '', tokensBefore: 10, tokensAfter: 2 })
+    const [request, summary, banner] = buildCompactionMessages({ agentId: 'a', agentName: null, assistantContent: ' Summary of the work ', tokensBefore: 10, tokensAfter: 2 })
     expect(request).toMatchObject({ role: 'user', hidden: true, compaction: true, _compactionAgentId: 'a' })
-    expect(summary.content).toBe('[Context compacted]')
+    expect(summary.content).toBe('Summary of the work')
     expect(banner).toMatchObject({ role: 'system', compactionKind: 'manual', tokensBefore: 10, tokensAfter: 2 })
+  })
+
+  it.each([undefined, '', '  ', '[Context compacted]'])('does not build a checkpoint with a missing summary %j', assistantContent => {
+    expect(buildCompactionMessages({ agentId: 'a', assistantContent })).toEqual([])
   })
 })

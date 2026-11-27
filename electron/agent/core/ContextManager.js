@@ -141,19 +141,16 @@ class ContextManager {
 
       // Anthropic tool_result format
       if (msg.role === 'user' && Array.isArray(msg.content)) {
-        const toolResultBlock = msg.content.find(b => b.type === 'tool_result')
-        if (toolResultBlock && typeof toolResultBlock.content === 'string') {
-          const content = toolResultBlock.content
-          if (content.length > SOFT_TRIM_THRESHOLD_CHARS) {
-            const trimmed = content.slice(0, HEAD_CHARS) +
-              `\n...\n[Tool result trimmed: kept first ${HEAD_CHARS} and last ${TAIL_CHARS} chars of ${content.length} chars]\n...\n` +
-              content.slice(-TAIL_CHARS)
-            const newContent = msg.content.map(b =>
-              b.type === 'tool_result' ? { ...b, content: trimmed } : b
-            )
-            msgs[i] = { ...msg, content: newContent }
-          }
-        }
+        const newContent = msg.content.map(block => {
+          if (block.type !== 'tool_result' || typeof block.content !== 'string' ||
+              block.content.length <= SOFT_TRIM_THRESHOLD_CHARS) return block
+          const content = block.content
+          const trimmed = content.slice(0, HEAD_CHARS) +
+            `\n...\n[Tool result trimmed: kept first ${HEAD_CHARS} and last ${TAIL_CHARS} chars of ${content.length} chars]\n...\n` +
+            content.slice(-TAIL_CHARS)
+          return { ...block, content: trimmed }
+        })
+        msgs[i] = { ...msg, content: newContent }
       }
       // OpenAI tool format
       if (msg.role === 'tool' && typeof msg.content === 'string') {
@@ -211,10 +208,8 @@ class ContextManager {
     // Keep first message (usually the first user message) and last 60% of messages
     const keepCount = Math.max(4, Math.floor(messages.length * 0.6))
     let firstKept = messages.length - keepCount
-    if (preserveTurns) {
-      while (firstKept > 0 && messages[firstKept].role !== 'user') firstKept--
-      if (firstKept === 0) return messages
-    }
+    while (firstKept > 0 && messages[firstKept].role !== 'user') firstKept--
+    if (firstKept === 0) return messages
     const trimmed = [
       // Insert a summary marker
       { role: 'user', content: '[Earlier conversation was trimmed to fit context window]' },

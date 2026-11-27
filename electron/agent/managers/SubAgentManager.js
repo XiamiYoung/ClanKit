@@ -142,9 +142,12 @@ class SubAgentManager {
 
         // Emit a paired tool_call + tool_result for each batch entry so the
         // renderer can render one card per dispatched sub-agent.
+        const toolCallId = randomUUID()
         onChunk?.({ type: 'tool_call',   name: 'dispatch_subagent',
+          toolCallId,
           input:  { task: agentInput.task, readonly: !!agentInput.readonly, batchIndex: idx } })
         onChunk?.({ type: 'tool_result', name: 'dispatch_subagent',
+          toolCallId,
           result: { success: result.success, result: (result.result || '').slice(0, 300) } })
 
         // Auto-update the linked todo item (if any).
@@ -157,8 +160,9 @@ class SubAgentManager {
             const todoResult = await toolRegistry.execute('todo_manager', todoInput)
             const todoText   = Array.isArray(todoResult?.content) && todoResult.content[0]?.type === 'text'
               ? todoResult.content[0].text : JSON.stringify(todoResult)
-            onChunk?.({ type: 'tool_call',   name: 'todo_manager', input: todoInput })
-            onChunk?.({ type: 'tool_result', name: 'todo_manager', result: todoText })
+            const todoCallId = randomUUID()
+            onChunk?.({ type: 'tool_call',   name: 'todo_manager', input: todoInput, toolCallId: todoCallId })
+            onChunk?.({ type: 'tool_result', name: 'todo_manager', result: todoText, toolCallId: todoCallId })
           } catch (e) { logger.error('todo auto-update failed (batch)', e.message) }
         }
         return { index: idx, task: (agentInput.task || '').slice(0, 80), ...result }
@@ -227,6 +231,7 @@ class SubAgentManager {
     //    append subagentSuffix (consumed verbatim by spb.buildSystemPrompt). ──
     const subAgentPrompts = {
       ...(parentAgentPrompts || {}),
+      assignedTask: undefined,
       groupChatContext: undefined,
       chatHandoverNote: undefined,
       analysisTargetAgentId: undefined,
