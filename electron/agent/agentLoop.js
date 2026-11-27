@@ -29,13 +29,14 @@ const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunne
 
 // Extracted modules
 const spb = require('./systemPromptBuilder')
+const { recentUserTexts } = require('./replyLanguage')
 const mc  = require('./messageConverter')
 const te  = require('./toolExecutor')
 const { STREAM_OUTPUT_CAP_BYTES, RUNAWAY_TRUNCATE_TAIL_BYTES, shouldAbortRunaway, buildAbortedMessageText } = require('./runawayCap')
 
 // Module-level helpers (re-imported from extracted modules for use in run())
 const { serializeToolResult, uiResult } = mc
-const { readMemoryFile, readFileIfExists } = spb
+const { readFileIfExists } = spb
 
 // Context-assembly pipeline (token-aware window + summary + FTS retrieval).
 const { assemble: assembleContext } = require('./core/ContextAssembler')
@@ -560,8 +561,8 @@ class AgentLoop {
    * @param {Array<string|{id:string, name:string, systemPrompt?:string}>} enabledSkills
    *        Either plain skill IDs (legacy) or full skill objects with systemPrompt
    */
-  buildSystemPrompt(enabledAgents, enabledSkills, agentContext = {}, userMemoryContent, systemMemoryContent, participantMemories, memoryContext = {}, ragContext = null) {
-    return spb.buildSystemPrompt(this.config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, userMemoryContent, systemMemoryContent, participantMemories, memoryContext, ragContext)
+  buildSystemPrompt(enabledAgents, enabledSkills, agentContext = {}, memoryContext = {}, ragContext = null) {
+    return spb.buildSystemPrompt(this.config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, memoryContext, ragContext)
   }
 
   /**
@@ -797,20 +798,6 @@ class AgentLoop {
     // ── Load memory before building system prompt ──
     const userAgentId = agentPrompts?.userAgentId
     const systemAgentId = agentPrompts?.systemAgentId
-    const userMemoryContent = readMemoryFile(userAgentId, 'users')
-    const systemMemoryContent = readMemoryFile(systemAgentId, 'system')
-
-    // Load memory blobs for other group chat participants
-    const participantMemories = []
-    if (agentPrompts?.groupChatContext?.otherParticipants) {
-      for (const p of agentPrompts.groupChatContext.otherParticipants) {
-        if (p.id) {
-          const content = readMemoryFile(p.id, 'system')
-          if (content) participantMemories.push({ name: p.name, content })
-        }
-      }
-    }
-
     // ── Load user profile ──
     const memoryDir = this.config.memoryDir
     let userMd = null
@@ -852,8 +839,8 @@ class AgentLoop {
     }
 
     let systemPrompt = this.buildSystemPrompt(
-      enabledAgents, enabledSkills, agentPrompts,
-      userMemoryContent, systemMemoryContent, participantMemories,
+      enabledAgents, enabledSkills,
+      { ...agentPrompts, userTexts: agentPrompts?.userTexts || recentUserTexts(messages) },
       { userMd, relevantUserMemory, relevantSystemMemory },
       this.ragContext
     )

@@ -22,6 +22,7 @@ const winRef = require('../lib/windowRef')
 const memHelpers = require('../lib/memoryHelpers')
 const { AgentLoop } = require('../agent/agentLoop')
 const { sliceFromLastCompaction } = require('../agent/messageConverter')
+const { recentUserTexts } = require('../agent/replyLanguage')
 const { mcpManager } = require('../agent/mcp/McpManager')
 const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
@@ -2802,6 +2803,8 @@ ipcMain.handle('agent:send-message', async (event, {
   enabledSkills, stickyTargetIds, targetChatMeta,
 }) => {
   logger.agent('IPC agent:send-message received', { chatId, isGroup, groupIds })
+  // What the user typed. Later rounds send synthetic handoff text, which must not set the reply language.
+  const userTexts = recentUserTexts(messages)
 
   // ── parseMentions (same logic as src/utils/mentions.js) ──────────────────
   function parseMentions(text, agents) {
@@ -2909,7 +2912,7 @@ ipcMain.handle('agent:send-message', async (event, {
             } catch { return null }
           })()
 
-          const runAgentPrompts = run.agentPrompts || {}
+          const runAgentPrompts = { ...(run.agentPrompts || {}), userTexts }
           const runMessages = run.messages || baseMessages
 
           // Inject pending memory facts
