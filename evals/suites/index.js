@@ -91,7 +91,8 @@
     ],
     "id": "manage",
     "files": [
-      "../suites/manage/data/2026-11-27T15-10-49-216Z-manage-before.js"
+      "../suites/manage/data/2026-11-27T15-10-49-216Z-manage-before.js",
+      "../suites/manage/data/2026-11-27T15-15-09-150Z-manage-before-r2.js"
     ]
   }
 ])
