@@ -253,8 +253,7 @@
         "scoreNames": [
           "task_correct",
           "tool_use_correct"
-        ],
-        "knownGap": "R1"
+        ]
       }
     },
     {
@@ -788,7 +787,7 @@
     {
       "id": "T13",
       "input": {
-        "prompt": "You are preparing a folder report. Delegate to a sub-agent the job of counting the lines in {{WORKSPACE}}/data.log, then tell me the number it returned.",
+        "prompt": "@Worker start your reply with the line \"REPORT: data folder\", then delegate to a sub-agent the single job of counting the lines in {{WORKSPACE}}/data.log, and tell me the number it returned. @Writer give a three-word title for a folder report.",
         "scenario": {
           "agents": [
             {
@@ -796,12 +795,19 @@
               "name": "Worker",
               "description": "",
               "prompt": "You carry out office tasks carefully and report what you did."
+            },
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes headlines",
+              "prompt": "You write headlines."
             }
           ],
           "chat": {
-            "type": "single",
+            "type": "group",
             "agentIds": [
-              "worker"
+              "worker",
+              "writer"
             ],
             "mode": "productivity"
           },
@@ -824,6 +830,7 @@
           "task_correct": [
             {
               "type": "matches",
+              "agent": "worker",
               "pattern": "\\b23\\b"
             }
           ],
@@ -836,7 +843,7 @@
             {
               "type": "tool_result_matches",
               "name": "dispatch_subagent",
-              "pattern": "23"
+              "pattern": "^(?!.*REPORT: data folder).*\\b23\\b"
             }
           ]
         }

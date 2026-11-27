@@ -10,7 +10,7 @@ const { pathToFileURL } = require('url')
 const { EXCLUDED_TOOLS, runScenario } = require('../driver/appDriver.cjs')
 const { overlayConfigSecrets, stripSecrets } = require('../driver/secretOverlay.cjs')
 const { registerAgentHandlers } = require('../driver/ipcHarness.cjs')
-const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext } = require('../driver/fixtures.cjs')
+const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues } = require('../driver/fixtures.cjs')
 const { prepareWorkspace } = require('./runnerUtils.cjs')
 const { snapshotWorkspace } = require('./agentWorker.cjs')
 
@@ -186,7 +186,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       violations: [...evidence.violations, ...refused],
       fakeCalls: fake.calls,
       judgeContext: sanitize(buildJudgeContext({
-        today: new Date().toISOString().slice(0, 10),
+        today: new Date().toLocaleDateString('en-CA'), // local date, as in the system prompt
         instructions: scenario.agents.map(agent => `${agent.name}: ${agent.prompt || ''}`).join('\n'),
         files: input.files,
         history: scenario.history,
@@ -206,8 +206,11 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const files = snapshotWorkspace(work)
   // What a judge reads as the answer: the reply, plus any file the item names as its deliverable.
   const delivered = (input.scenario?.judgeFiles || []).map(name => `--- File written: ${name} ---\n${files[name] ?? '(not created)'}`)
-  result.judgeReply = sanitize([result.response, ...delivered].filter(Boolean).join('\n\n'), secrets)
-  Object.assign(result, { itemId: item.id, files, durationMs: Date.now() - started, efficiency: summarizeRequests(requests) })
+  // In a group chat the judge needs to know who said what.
+  const replies = result.turns.at(-1)?.replies || []
+  const answer = scenario.agents.length > 1 ? replies.map(reply => `[${reply.agentId}]: ${reply.content}`).join('\n\n') : result.response
+  result.judgeReply = sanitize([answer, ...delivered].filter(Boolean).join('\n\n'), secrets)
+  Object.assign(result, { itemId: item.id, files, durationMs: Date.now() - started, efficiency: summarizeRequests(requests), requestIssues: findRequestIssues(requests) })
   fs.writeFileSync(path.join(directory, 'requests.json'), JSON.stringify(sanitize(requests, secrets), null, 2))
   fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2))
   await tracing.shutdownTracing()

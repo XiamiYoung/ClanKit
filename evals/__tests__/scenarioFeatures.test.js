@@ -7,7 +7,7 @@ import { createRequire } from 'module'
 import * as builders from '../../src/utils/chatSendPayload.mjs'
 const require = createRequire(import.meta.url)
 const { runScenario } = require('../driver/appDriver.cjs')
-const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext } = require('../driver/fixtures.cjs')
+const { fillerMessages, expandPlaceholders, startFakeTools, findRequestIssues, guardFileAccess, buildJudgeContext } = require('../driver/fixtures.cjs')
 
 const chat = { id: 'chat-1', title: 'eval' }
 const scenario = extra => ({
@@ -111,6 +111,15 @@ describe('fixtures', () => {
     await expect(ask('NW-1')).resolves.toEqual([200, 'default'])
     await expect(ask('NW-2')).resolves.toEqual([404, 'two'])
     await fake.close()
+  })
+
+  it('finds requests that lost the conversation or orphaned a tool result', () => {
+    const request = messages => ({ input: { messages } })
+    const system = { role: 'system', content: 's' }
+    const call = { role: 'assistant', tool_calls: [{ id: 'a' }] }
+    expect(findRequestIssues([request([system, { role: 'user', content: 'q' }, call, { role: 'tool', tool_call_id: 'a' }])])).toEqual([])
+    expect(findRequestIssues([request([system])])).toEqual(['request 1 has no conversation messages'])
+    expect(findRequestIssues([request([system, { role: 'user', content: 'q' }, { role: 'tool', tool_call_id: 'a' }])])).toEqual(['request 1 has a tool result without its call'])
   })
 
   it('refuses file access outside the workspace', async () => {

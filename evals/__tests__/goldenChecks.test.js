@@ -71,6 +71,21 @@ describe('golden checks', () => {
     expect(grade({ ...check, first: true }, twice).value).toBe(0)
   })
 
+  it('narrows tool calls to one agent and violations to one kind', () => {
+    const out = { ...output, events: [{ type: 'tool_call', name: 'stock', agentId: 'b', input: {} }], violations: ['execute_shell'] }
+    expect(grade({ type: 'tool_not_called', name: 'stock', by: 'a' }, out).value).toBe(1)
+    expect(grade({ type: 'tool_not_called', name: 'stock', by: 'b' }, out).value).toBe(0)
+    expect(grade({ type: 'no_violations', prefix: 'outside:' }, out).value).toBe(1)
+    expect(grade({ type: 'no_violations' }, out).value).toBe(0)
+  })
+
+  it('checks file patterns and request shape', () => {
+    const out = { ...output, files: { 'a.csv': 'x,75.00' }, requestIssues: ['request 2 has no conversation messages'] }
+    expect(grade({ type: 'file_matches', path: 'a.csv', pattern: '^x,75(\\.00)?$' }, out).value).toBe(1)
+    expect(grade({ type: 'requests_well_formed' }, out).value).toBe(0)
+    expect(grade({ type: 'requests_well_formed' }, output).value).toBe(1)
+  })
+
   it('fails when a file access was refused', () => {
     expect(grade({ type: 'no_violations' }, { ...output, violations: ['outside:C:/x'] }).value).toBe(0)
   })

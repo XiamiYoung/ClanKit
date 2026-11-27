@@ -9,6 +9,11 @@ const fileStamp = iso => iso.replace(/[:.]/g, '-')
 
 function buildHistoryRecord({ summary, suite, versions, outputs }) {
   const metadata = Object.fromEntries(suite.dataset.items.map(item => [item.id, item.metadata || {}]))
+  // The dimensions an item is judged on, so a missing score can be counted as not passed later.
+  const dimensions = Object.fromEntries(suite.dataset.items.map(item => [item.id, [...new Set([
+    ...Object.keys(item.expectedOutput?.checks || {}),
+    ...Object.keys(item.metadata || {}).filter(key => key.startsWith('judge_')).map(key => key.slice('judge_'.length)),
+  ])]]))
   return {
     schema: 1,
     runName: summary.runName,
@@ -26,6 +31,8 @@ function buildHistoryRecord({ summary, suite, versions, outputs }) {
       graded: !entry.verification,
       critical: metadata[entry.itemId]?.critical === true,
       holdout: metadata[entry.itemId]?.holdout === true,
+      knownGap: metadata[entry.itemId]?.knownGap || null,
+      dimensions: dimensions[entry.itemId] || [],
       scores: Object.fromEntries((entry.scores || []).map(score => [score.name, score.value])),
       efficiency: outputs[entry.itemId]?.efficiency ?? null,
       traceUrl: entry.traceUrl,

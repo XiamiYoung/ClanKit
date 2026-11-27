@@ -94,6 +94,20 @@ function guardFileAccess(FileTool, root, onRefused) {
   return () => { FileTool.prototype.execute = original }
 }
 
+/** OpenAI-format requests that lost the conversation, or carry a tool result without the call it answers. */
+function findRequestIssues(requests) {
+  return requests.flatMap((request, index) => {
+    const messages = request.input?.messages
+    if (!Array.isArray(messages)) return []
+    if (messages.every(message => message.role === 'system')) return [`request ${index + 1} has no conversation messages`]
+    const calls = new Set()
+    return messages.flatMap(message => {
+      for (const call of message.tool_calls || []) calls.add(call.id)
+      return message.role === 'tool' && !calls.has(message.tool_call_id) ? [`request ${index + 1} has a tool result without its call`] : []
+    })
+  })
+}
+
 const clip = (text, max = 6000) => {
   const value = typeof text === 'string' ? text : JSON.stringify(text)
   return value.length > max ? `${value.slice(0, max)} [truncated: ${value.length - max} more chars]` : value
@@ -101,6 +115,7 @@ const clip = (text, max = 6000) => {
 
 /** Everything the final reply may legitimately be based on. The reply itself is judged separately. */
 function buildJudgeContext({ today = '', instructions = '', files = {}, history = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
+  const by = event => (event.agentId ? `[${event.agentId}] ` : '')
   const section = (title, lines) => (lines.length ? `## ${title}\n${lines.join('\n')}` : '')
   const attachments = userTurns.flatMap(turn => turn?.attachments || [])
   const asked = userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text)).filter(Boolean)
@@ -119,9 +134,9 @@ function buildJudgeContext({ today = '', instructions = '', files = {}, history 
     section('User messages in this run', asked.map(text => `user: ${clip(text, 3000)}`)),
     section('Replies earlier in this run', turns.slice(0, -1).map(turn => `assistant: ${clip(turn.response, 2000)}`)),
     section('Tool calls and results', events.filter(e => e.type === 'tool_call' || e.type === 'tool_result')
-      .map(e => (e.type === 'tool_call' ? `call ${e.name} ${clip(e.input ?? {}, 1500)}` : `result ${e.name}: ${clip(e.result ?? '', 4000)}`))),
+      .map(e => (e.type === 'tool_call' ? `${by(e)}call ${e.name} ${clip(e.input ?? {}, 1500)}` : `${by(e)}result ${e.name}: ${clip(e.result ?? '', 4000)}`))),
     section('Requests received by external services', fakeCalls.map(call => `${call.tool} ${call.method} ${clip(call.body ?? call.url, 1500)}`)),
   ].filter(Boolean).join('\n\n')
 }
 
-module.exports = { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext }
+module.exports = { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues }

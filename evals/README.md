@@ -396,7 +396,34 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 - 评分:`evals/golden/evaluator-core.cjs`,每道题在 `expectedOutput.checks` 里按维度声明检查。
 - 历史记录:`evals/results/history/`(提交到版本库,只含分数和用量)。
 - 实际请求:`evals/results/runs/<时间>/`(不提交)。
-- 尚不支持:群聊、界面端结果归并、工具模型调用的用量统计。
+- 尚不支持:界面端结果归并、工具模型调用(摘要、压缩、群聊分派)的用量统计。
+- 题库:`golden-chat`、`golden-tools`、`golden-history`、`golden-group`、`golden-agentic`。
+
+### 场景字段(`input.scenario`)
+
+| 字段 | 含义 |
+|---|---|
+| `agents`、`chat` | 代理配置;`chat.type` 为 `single` 或 `group`,`chat.mode` 为 `chat` 或 `productivity` |
+| `userTurns` | 多轮:字符串、`{text, attachments}` 或 `{compact: true}`(手动压缩) |
+| `history`、`filler` | 预置历史;`filler` 生成确定性的闲聊,用来挤满历史容量 |
+| `contextWindow` | 缩小模型上下文窗口 |
+| `skills`、`tools` | 技能;本机模拟的 HTTP 工具(`rules` 按请求内容返回不同结果) |
+| `userPersona`、`config`、`allow` | 用户画像、配置覆盖、相当于用户在权限框里点同意的操作 |
+
+`{{WORKSPACE}}` 会换成本题的工作目录;文件工具只能访问该目录;未列入 `allow` 的权限请求自动拒绝。
+
+### 评分
+
+每题按维度打 0/1:代码检查写在 `expectedOutput.checks`,LLM 评委由 `metadata.judge_<维度>` 开启
+(评分标准写在 `expectedOutput.criteria`)。同一维度两者都有时,两者都过才算过。运行未完成或回复为空记 0。
+
+### 整套基线与对比
+
+```bash
+CLANKIT_EVAL_BATCH=baseline   # 每套题各跑一次,同一批次名
+node evals/tools/report.cjs baseline
+node evals/tools/report.cjs after-fix baseline   # 与基线对比
+```
 
 ## 计划中的评测:skill 加载方式
 

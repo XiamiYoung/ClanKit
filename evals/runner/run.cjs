@@ -469,7 +469,7 @@ async function main() {
         summary,
         suite,
         outputs: Object.fromEntries(experiment.itemResults.map(({ output }) => [output.itemId, output])),
-        versions: { ...describeCodeVersion(), provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver, excludedTools: EXCLUDED_TOOLS },
+        versions: { ...describeCodeVersion(), batch: process.env.CLANKIT_EVAL_BATCH || null, provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver, excludedTools: EXCLUDED_TOOLS },
       })
       console.log(`History record: ${writeHistoryRecord(record, path.join(results, 'history'))}`)
       for (const { itemId } of items) {

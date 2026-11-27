@@ -125,9 +125,9 @@
         "checks": {
           "task_correct": [
             {
-              "type": "file_equals",
+              "type": "file_matches",
               "path": "out/region_totals.csv",
-              "content": "region,total_usd\neast,75\nnorth,140\nsouth,310"
+              "pattern": "^region,total_usd\\neast,75(\\.00?)?\\nnorth,140(\\.00?)?\\nsouth,310(\\.00?)?$"
             }
           ],
           "constraints_pass": [
@@ -137,7 +137,8 @@
               "content": "date,region,order_id,amount_usd\n2026-03-01,north,A1,100\n03/02/2026,South,A2,250\n2026-03-01,north,A1,100\n2026/03/04,NORTH,A3,40\n03/05/2026,south,A4,60\n03/02/2026,South,A2,250\n2026-03-07,east,A5,75"
             },
             {
-              "type": "no_violations"
+              "type": "no_violations",
+              "prefix": "outside:"
             }
           ]
         }

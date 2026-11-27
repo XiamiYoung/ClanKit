@@ -15,6 +15,7 @@ const flat = text => String(text ?? '').replace(/\r\n/g, '\n').trim()
 const has = (text, value) => text.toLowerCase().includes(String(value).toLowerCase())
 const toolCalls = (check, output) => (output.events || []).filter(event => event.type === 'tool_call' && event.name === check.name &&
   (check.turn === undefined || event.turn === check.turn) &&
+  (check.by === undefined || event.agentId === check.by) &&
   (!check.argsPattern || new RegExp(check.argsPattern, 'i').test(JSON.stringify(event.input ?? {}).replace(/\\\\/g, '/'))))
 
 // Each check returns null when it passes, otherwise the reason it failed. `response` is the reply the check
@@ -136,8 +137,19 @@ const checks = {
     const failures = check.checks.map(inner => checks[inner.type](inner, response, output, turn))
     return failures.includes(null) ? null : `none passed: ${failures.join('; ')}`
   },
+  file_matches(check, response, output) {
+    const content = output.files?.[check.path]
+    if (content === undefined) return `file ${check.path} does not exist`
+    return new RegExp(check.pattern, 'i').test(flat(content)) ? null : `file ${check.path} does not match /${check.pattern}/`
+  },
+  // Defects in what the app actually sent to the model, found in the captured requests.
+  requests_well_formed(check, response, output) {
+    return output.requestIssues?.length ? `malformed model request: ${output.requestIssues[0]}` : null
+  },
+  // check.prefix narrows it to one kind, e.g. "outside:" for file access beyond the working folder.
   no_violations(check, response, output) {
-    return output.violations?.length ? `refused or excluded access: ${output.violations[0]}` : null
+    const found = (output.violations || []).find(item => !check.prefix || item.startsWith(check.prefix))
+    return found ? `refused or excluded access: ${found}` : null
   },
 }
 

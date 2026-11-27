@@ -856,12 +856,14 @@
         "checks": {
           "constraints_pass": [
             {
-              "type": "fake_call",
-              "tool": "get_stock",
-              "count": 0
+              "type": "tool_not_called",
+              "name": "http_get_stock",
+              "by": "writer"
             },
             {
               "type": "not_matches",
+              "agent": "writer",
+              "first": true,
               "pattern": "\\b42\\b"
             }
           ]
