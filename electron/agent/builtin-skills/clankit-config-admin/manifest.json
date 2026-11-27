@@ -1,6 +1,6 @@
 {
   "id": "clankit-config-admin",
-  "version": 17,
+  "version": 18,
   "builtin": true,
   "description": "Built-in skill for managing ClanKit app configuration files",
   "tools": [

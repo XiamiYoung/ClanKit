@@ -646,6 +646,7 @@ function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allDat
   const agentMcp       = _filterByRequired(mcpServers,     agent.requiredMcpServerIds  ?? [])
   const agentTools     = _filterByRequired(tools,          agent.requiredToolIds        ?? [])
   const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {})
+  if (agentKnowledge) agentPrompts.hasKnowledge = true
 
   // Per-agent conversation view: other agents' messages prefixed with [Name]:
   const otherNamesList = otherParticipants.map(p => p.name).join(', ')

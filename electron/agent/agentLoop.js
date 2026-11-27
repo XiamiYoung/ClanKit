@@ -29,6 +29,7 @@ const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunne
 
 // Extracted modules
 const spb = require('./systemPromptBuilder')
+const { ADMIN_SKILL_ID, visibleTools, skillLoadedEarlier } = require('./deferredTools')
 const { recentUserTexts } = require('./replyLanguage')
 const { measureContext } = require('./contextBreakdown')
 const mc  = require('./messageConverter')
@@ -1086,6 +1087,14 @@ class AgentLoop {
 
     // NOTE: allTools is computed fresh each iteration inside the while loop below
     // so that MCP tools added dynamically by search_mcp_tools are immediately available.
+    // Configuration tools join the list once their skill has been loaded (see deferredTools).
+    const adminLoadable = this.skillPrompts.has(ADMIN_SKILL_ID) && allToolsAnthropic.some(t => t.name === 'load_skill')
+    const adminLoadedBefore = skillLoadedEarlier(messages, ADMIN_SKILL_ID)
+    const toolsNow = () => visibleTools(allToolsAnthropic, {
+      loadable: adminLoadable,
+      loaded: adminLoadedBefore || this.loadedSkills.has(ADMIN_SKILL_ID),
+      hasKnowledge: !!(agentPrompts?.hasKnowledge || this.ragContext),
+    })
 
     const client = this.anthropicClient.getClient()
     const model  = this.anthropicClient.resolveModel()
@@ -1160,8 +1169,9 @@ class AgentLoop {
 
         // ── Build request params ──
         // allTools is rebuilt each iteration so dynamically-added MCP tools are included
+        const declared = toolsNow()
         const allTools = this.isOpenAI
-          ? allToolsAnthropic.map(t => ({
+          ? declared.map(t => ({
               type: 'function',
               function: {
                 name: t.name,
@@ -1169,7 +1179,7 @@ class AgentLoop {
                 parameters: t.input_schema || { type: 'object', properties: {} }
               }
             }))
-          : allToolsAnthropic
+          : declared
 
         // Apply Anthropic prompt caching when talking to a native Anthropic
         // endpoint. OpenAI-compat and Google paths use openaiParams later and
@@ -1402,7 +1412,7 @@ class AgentLoop {
           const geminiImageCapable = geminiModelLower.includes('image')
 
           // Gemini functionDeclarations, rebuilt every round: tools loaded during the turn join them
-          const geminiDeclarations = () => allToolsAnthropic.map(t => ({
+          const geminiDeclarations = () => toolsNow().map(t => ({
             name: t.name,
             description: t.description || '',
             parametersJsonSchema: t.input_schema || { type: 'object', properties: {} }
