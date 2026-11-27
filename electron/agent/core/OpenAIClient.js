@@ -5,6 +5,7 @@
  * Auth: x-api-key header — the SDK's own Authorization header is
  *       set to a dummy value so it doesn't complain.
  */
+const { estimateTokens } = require('./tokenEstimate')
 const OpenAI = require('openai')
 const { logger } = require('../../logger')
 
@@ -86,7 +87,7 @@ class OpenAIClient {
   /** Rough token estimate (OpenAI SDK doesn't expose count_tokens) */
   async countTokens(messages, system, tools) {
     const text = JSON.stringify(messages) + (system || '')
-    return Math.ceil(text.length / 4)
+    return estimateTokens(text)
   }
 }
 

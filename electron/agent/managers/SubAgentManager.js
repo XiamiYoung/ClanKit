@@ -84,7 +84,7 @@ class SubAgentManager {
   getBatchToolDefinition() {
     return {
       name: 'dispatch_subagents',
-      description: 'Dispatch MULTIPLE sub-agents in parallel in a single call. Use this instead of multiple dispatch_subagent calls when you have 2 or more independent subtasks — all agents run concurrently, saving significant time. Returns an array of results in the same order as the input agents.',
+      description: 'Run 2 or more independent subtasks in parallel, each by its own sub-agent (see dispatch_subagent). Results come back in input order.',
       input_schema: {
         type: 'object',
         properties: {
@@ -94,11 +94,11 @@ class SubAgentManager {
             items: {
               type: 'object',
               properties: {
-                task:         { type: 'string',  description: 'Clear description of what this sub-agent should do.' },
-                context:      { type: 'string',  description: 'Optional relevant context the sub-agent needs (file paths, prior findings, constraints).' },
-                readonly:     { type: 'boolean', description: 'If true, sub-agent cannot run shell, write/edit files, or update memory. Use for pure research / review tasks. Default false.' },
-                todo_id:      { type: 'number',  description: 'Optional: todo item ID to mark as completed when this agent finishes.' },
-                todo_chat_id: { type: 'string',  description: 'Optional: chatId scope of the todo item (required when todos were created with a custom chatId).' },
+                task:         { type: 'string' },
+                context:      { type: 'string' },
+                readonly:     { type: 'boolean' },
+                todo_id:      { type: 'number' },
+                todo_chat_id: { type: 'string' },
               },
               required: ['task'],
             },
@@ -112,7 +112,7 @@ class SubAgentManager {
   getToolDefinition() {
     return {
       name: 'dispatch_subagent',
-      description: 'Dispatch a focused sub-agent to handle a specific subtask. The sub-agent runs independently with the same identity, model, and credentials as you, but in an isolated conversation that only sees the task you give it. Use this for tasks that benefit from a fresh context window (large file reads, multi-step research) or that can be done in parallel with your other work. For 2+ independent subtasks prefer `dispatch_subagents` to run them concurrently.',
+      description: 'Give a subtask to a sub-agent with your identity and model but a fresh conversation that sees only the task and context you pass. Useful for large file reads or multi-step research. For 2 or more independent subtasks use dispatch_subagents.',
       input_schema: {
         type: 'object',
         properties: {

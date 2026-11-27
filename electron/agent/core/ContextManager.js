@@ -1,7 +1,7 @@
 /**
  * ContextManager — tracks token usage and triggers compaction when needed.
  *
- * Uses the Anthropic beta compaction API (compact-2026-01-12) for Opus 4.6.
+ * Uses the Anthropic beta compaction API (compact-2026-01-12) for the Claude models that support it.
  * For other models, falls back to local truncation of older messages.
  *
  * Emits context usage metrics: { inputTokens, outputTokens, totalTokens, maxTokens, percentage }
@@ -12,6 +12,23 @@
  */
 const { logger } = require('../../logger')
 
+// Long requests are slow and expensive well before a very large window is full.
+const MAX_COMPACT_TRIGGER = 200000
+
+/** Claude Opus and Sonnet from 4.6 on, and Fable. Other models reject the compaction beta. */
+function supportsNativeCompaction(model) {
+  const id = String(model || '').toLowerCase()
+  if (/claude-(fable|mythos)-/.test(id)) return true
+  const match = /claude-(?:opus|sonnet)-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(id)
+  if (!match) return false
+  const major = Number(match[1])
+  return major > 4 || (major === 4 && Number(match[2] || 0) >= 6)
+}
+
+// A tool result travels as a user message; cutting there would separate it from its call.
+const startsUserTurn = message => message.role === 'user' &&
+  !(Array.isArray(message.content) && message.content.some(block => block?.type === 'tool_result'))
+
 class ContextManager {
   constructor(anthropicClient, maxContextTokens) {
     this.anthropicClient  = anthropicClient
@@ -19,7 +36,7 @@ class ContextManager {
     // so shouldCompact() / isExhausted() / localTrim() never fire preemptively.
     this.hasKnownContext  = !!maxContextTokens
     this.maxContextTokens = this.hasKnownContext ? maxContextTokens : null
-    this.compactTrigger   = this.hasKnownContext ? Math.round(maxContextTokens * 0.70) : null
+    this.compactTrigger   = this.hasKnownContext ? Math.min(Math.round(maxContextTokens * 0.70), MAX_COMPACT_TRIGGER) : null
     this.localTrimTarget  = this.hasKnownContext ? Math.round(maxContextTokens * 0.40) : null
     this.inputTokens  = 0
     this.outputTokens = 0
@@ -208,7 +225,7 @@ class ContextManager {
     // Keep first message (usually the first user message) and last 60% of messages
     const keepCount = Math.max(4, Math.floor(messages.length * 0.6))
     let firstKept = messages.length - keepCount
-    while (firstKept > 0 && messages[firstKept].role !== 'user') firstKept--
+    while (firstKept > 0 && !startsUserTurn(messages[firstKept])) firstKept--
     if (firstKept === 0) return messages
     const trimmed = [
       // Insert a summary marker
@@ -226,4 +243,4 @@ class ContextManager {
   }
 }
 
-module.exports = { ContextManager }
+module.exports = { ContextManager, supportsNativeCompaction }

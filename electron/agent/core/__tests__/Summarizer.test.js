@@ -84,7 +84,7 @@ describe('ensureSummary', () => {
     expect(caller).toHaveBeenCalledWith(expect.objectContaining({
       prompt: expect.stringContaining('User: q1'),
     }))
-    expect(store._entry()).toEqual({ text: 'REBUILT', uptoCount: evicted.length })
+    expect(store._entry()).toMatchObject({ text: 'REBUILT', uptoCount: evicted.length })
   })
 
   it('returns empty text block when nothing new and no prior', async () => {

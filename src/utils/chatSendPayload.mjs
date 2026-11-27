@@ -3,6 +3,16 @@
 
 const TOOL_ERROR_RE = /Error|error|Traceback|ENOENT|not found|command not|fatal:|No such file|Invalid switch|ModuleNotFoundError|ImportError|No module named|exit.code[:\s]+[1-9]/i
 
+// Later turns see a tool result only through this excerpt; errors and totals tend to be at the end.
+const HEAD_CHARS = 600
+const TAIL_CHARS = 200
+
+function excerpt(text) {
+  const omitted = text.length - HEAD_CHARS - TAIL_CHARS
+  if (omitted <= 0) return text
+  return `${text.slice(0, HEAD_CHARS)} [truncated: ${omitted} chars omitted] ${text.slice(-TAIL_CHARS)}`
+}
+
 /**
  * Build a tool execution log string from tool segments.
  * Appended to assistant message content so the LLM can see previous tool
@@ -16,7 +26,7 @@ export function buildToolLog(toolSegs) {
     const outStr = String(s.output || '')
     const ok = outStr && !TOOL_ERROR_RE.test(outStr.slice(0, 300))
     const inputSummary = typeof s.input === 'string' ? s.input.slice(0, 500) : JSON.stringify(s.input || {}).slice(0, 500)
-    const outputSummary = outStr.slice(0, 200)
+    const outputSummary = excerpt(outStr)
     return `${i + 1}. ${ok ? '✓' : '✗'} ${s.name}(${inputSummary}) → ${outputSummary}`
   }).join('\n')
   return `\n\n[Tool execution log from this response:\n${log}\n]`

@@ -467,7 +467,7 @@ When the user requests a full analysis report (HTML), call render_persona_report
   const skillsPath   = config.skillsPath || path.join(dataPath, 'skills')
 
   system += `\n\nCLANKIT DATA DIRECTORY: ${dataPath}
-ClanKit configuration (agents, tasks, plans, tools, MCP servers, knowledge bases) is read and changed only through the manage_* tools of the clankit-config-admin skill: load it first, and never edit the config files or databases directly.`
+ClanKit configuration (agents, tasks, plans, tools, MCP servers, knowledge bases and their documents) is read and changed only through the manage_* and knowledge_manage tools of the clankit-config-admin skill. Those tools appear after you load that skill, so load it first. Never edit the config files or databases directly.`
 
   const skillsRule = `- SKILLS PATH: ${skillsPath}. A skill is a whole folder with SKILL.md at its root: install it (git clone or archive) or create it as <SKILLS PATH>/<name>/${aiDocOn ? ', never among the documents,' : ''} then ask the user to click Refresh on the Skills page.`
 

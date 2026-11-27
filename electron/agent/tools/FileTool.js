@@ -15,7 +15,7 @@ class FileTool extends BaseTool {
   constructor() {
     super(
       'file_operation',
-      'Read, write, edit, list, append, search, glob, grep, or delete files and directories on the local filesystem. Call this tool — do NOT describe what you would do, do NOT recite filenames from memory or earlier conversation. When the user asks about ANY file or directory (including paths outside your working folder), invoke this tool with an absolute path. The tool returns the real, current state of disk; trust it and report it.',
+      'Read, write, edit, list, append, search, glob, grep, or delete local files and directories, by absolute path, inside or outside the working folder. Returns the current state of the disk: call it instead of recalling file names or contents from memory.',
       'file_operation'
     )
   }
@@ -28,37 +28,34 @@ class FileTool extends BaseTool {
           type: 'string',
           enum: ['read', 'write', 'edit', 'append', 'list', 'delete', 'exists', 'search', 'mkdir', 'glob', 'grep'],
           description: [
-            'Which operation to run. Pick the most specific match for the user request:',
-            '- "list": enumerate immediate children of a directory (files + subdirs). Use when user asks "what files are in X" or "what\'s in this folder". REQUIRED params: path (directory).',
-            '- "read": read full text of a file. Use when user asks "what does X say" or "show me X" or before editing a file. REQUIRED: path (file). OPTIONAL: offset (1-indexed start line), limit (max lines). The entire file is returned by default — no middle-of-file truncation. Files larger than 1 MB are refused with an error that includes totalLines; in that case re-call with offset+limit (e.g. offset:1, limit:2000) to paginate. The response carries totalLines, startLine, numLines so you can tell whether you have the whole file or a slice; trust those numbers and do NOT re-read the same range suspecting truncation.',
-            '- "write": create or overwrite a file. REQUIRED: path, content. Prefer "edit" over "write" when changing existing files — write loses any content you did not include in `content`.',
-            '- "edit": replace EXACT text within a file. Use this for any modification of an existing file you can describe by a substring. REQUIRED: path, oldText (the literal text to find), newText (the replacement). OPTIONAL: occurrences ("unique" default, "first", "all"). The tool errors if oldText is not found OR matches multiple times under "unique" — in that case, fetch more context with read and try again with a longer oldText.',
-            '- "append": add to the end of a file (creates if missing). REQUIRED: path, content.',
-            '- "delete": remove a file or directory recursively. REQUIRED: path.',
-            '- "exists": probe whether a path exists (returns "true"/"false"). REQUIRED: path.',
-            '- "mkdir": create a directory (recursive, no error if exists). REQUIRED: path.',
-            '- "search": substring search over filenames under a directory. REQUIRED: path (dir), pattern (substring matched against names). OPTIONAL: recursive (default true).',
-            '- "glob": glob-pattern match over file paths under a directory (e.g. "**/*.md"). REQUIRED: path (dir), pattern (picomatch glob).',
-            '- "grep": regex search over file CONTENTS. REQUIRED: path (file or dir), pattern (regex). OPTIONAL: multiline (default false; enables . to match \\n and patterns to span lines). On a directory, walks files recursively (skips binaries by extension and node_modules/.git/dist/build/__pycache__).'
+            'All operations need path.',
+            '- list: immediate files and subfolders of a directory.',
+            '- read: whole file text; optional offset (1-indexed start line) and limit. Files over 1 MB are refused with totalLines: page through them with offset and limit. totalLines, startLine and numLines in the result are accurate, so do not re-read a range suspecting truncation.',
+            '- write: create or overwrite with content; anything not in content is lost, so use edit to change an existing file.',
+            '- edit: replace the exact text oldText with newText; optional occurrences. Fails when oldText is missing, or matches more than once under "unique": read more and use a longer oldText.',
+            '- append: add content to the end, creating the file if missing.',
+            '- delete: remove a file, or a directory with everything in it.',
+            '- exists: returns "true" or "false".',
+            '- mkdir: create a directory and its parents.',
+            '- search: file names containing pattern; optional recursive (default true).',
+            '- glob: file paths matching a glob pattern such as "**/*.md".',
+            '- grep: file contents matching the regex pattern, in a file or a whole directory (skips binaries and dependency or build folders); optional multiline.'
           ].join('\n')
         },
-        path: {
-          type: 'string',
-          description: 'Absolute path. Forward slashes or backslashes both fine on Windows. ~ is expanded to the user home directory. Even if the path is outside the chat\'s working folder, pass it through — the tool serves arbitrary paths.'
-        },
-        content:  { type: 'string', description: 'Full file content (for write) or text to append (for append).' },
-        oldText:  { type: 'string', description: 'Exact text to locate inside the file for edit. Match is verbatim including whitespace and newlines. If unsure of formatting, read the file first.' },
-        newText:  { type: 'string', description: 'Replacement text for edit. Whatever you put here replaces the matched oldText 1:1.' },
+        path:     { type: 'string', description: 'Absolute path; ~ is the user home directory.' },
+        content:  { type: 'string', description: 'write: full file content. append: text to add.' },
+        oldText:  { type: 'string', description: 'edit: exact text to find, including whitespace and newlines.' },
+        newText:  { type: 'string', description: 'edit: replacement for oldText.' },
         occurrences: {
           type: 'string',
           enum: ['unique', 'first', 'all'],
-          description: 'edit only. "unique" (default): require exactly one match — fail if 0 or 2+, forcing you to pick a more specific oldText. "first": replace only the first occurrence. "all": replace every occurrence (use for renames).'
+          description: 'edit: "unique" (default) requires exactly one match, "first" replaces the first, "all" replaces every one.'
         },
-        pattern:  { type: 'string', description: 'For search: substring matched against entry names. For glob: a picomatch pattern like "**/*.md" or "src/**/index.js". For grep: a regex (anchors like ^/$ work; multiline mode requires the multiline flag).' },
-        multiline: { type: 'boolean', description: 'grep only. true = compile regex with g+m+s so . matches newlines and patterns can span lines. Default false (per-line matching).' },
-        recursive: { type: 'boolean', description: 'search only. Default true. Pass false to limit search to the immediate directory.' },
-        offset:   { type: 'number', description: 'read only. 1-indexed line number to start reading from. Useful when a file is large and you only want a section.' },
-        limit:    { type: 'number', description: 'read only. Maximum number of lines to return starting at offset. Combine with offset for paging.' }
+        pattern:  { type: 'string', description: 'search: name substring. glob: glob pattern. grep: regex.' },
+        multiline: { type: 'boolean', description: 'grep: let . match newlines so a pattern can span lines (default false).' },
+        recursive: { type: 'boolean', description: 'search: false limits it to the directory itself (default true).' },
+        offset:   { type: 'number', description: 'read: first line to return (1-indexed).' },
+        limit:    { type: 'number', description: 'read: maximum number of lines.' }
       },
       required: ['operation', 'path']
     }

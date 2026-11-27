@@ -1,8 +1,9 @@
 ---
 name: ClanKit Config Admin
 description: |
-  You MUST load_skill this BEFORE calling manage_agents / manage_tasks / manage_tools /
-  manage_mcp / manage_knowledge. It teaches you:
+  You MUST load_skill this BEFORE using manage_agents / manage_tasks / manage_tools /
+  manage_mcp / manage_knowledge / knowledge_manage (documents and search in knowledge bases).
+  These tools only become available after it is loaded. It teaches you:
   (1) The 数字人 (digital persona, type=system) vs 用户画像 (user persona, type=user)
       terminology map — defaults to system when ambiguous;
   (2) For create_agent you do NOT need to read config.json — omit providerId / modelId

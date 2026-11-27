@@ -196,7 +196,7 @@ function extractSearchText(segments) {
  *  (count-based watermark; messages at the assembler lack stable ids/timestamps). */
 function mergeRunningSummary(prevMap, agentKey, entry) {
   const map = prevMap && typeof prevMap === 'object' ? { ...prevMap } : {}
-  map[agentKey] = { text: entry.text || '', uptoCount: entry.uptoCount || 0 }
+  map[agentKey] = { text: entry.text || '', uptoCount: entry.uptoCount || 0, ...(entry.digest ? { digest: entry.digest } : {}) }
   return map
 }
 

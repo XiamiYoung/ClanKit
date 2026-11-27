@@ -213,9 +213,10 @@ function register({ lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtracti
   // Force extraction for any remaining unprocessed messages, bypassing the N=10 threshold.
   ipcMain.handle('memory:extract-on-chat-switch', async (event, { chatId, messages, config, participants, agentPrompts }) => {
     try {
+      const sinceCount = lastExtractedMsgCount.get(chatId) || 0
       lastExtractedMsgCount.set(chatId, messages.length)
 
-      await runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants)
+      await runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants, sinceCount)
 
       // Index this chat for history search
       const agentId = agentPrompts?.systemAgentId

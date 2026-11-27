@@ -18,7 +18,7 @@ const { logger } = require('../logger')
 const { AnthropicClient }  = require('./core/AnthropicClient')
 const { OpenAIClient }     = require('./core/OpenAIClient')
 const { GeminiClient }       = require('./core/GeminiClient')
-const { ContextManager }   = require('./core/ContextManager')
+const { ContextManager, supportsNativeCompaction } = require('./core/ContextManager')
 const ctxErrorDetector     = require('./core/contextErrorDetector')
 const { ToolRegistry }     = require('./tools/ToolRegistry')
 const { SubAgentManager }  = require('./managers/SubAgentManager')
@@ -29,6 +29,7 @@ const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunne
 
 // Extracted modules
 const spb = require('./systemPromptBuilder')
+const { ADMIN_SKILL_ID, visibleTools, skillLoadedEarlier } = require('./deferredTools')
 const { recentUserTexts } = require('./replyLanguage')
 const { measureContext } = require('./contextBreakdown')
 const mc  = require('./messageConverter')
@@ -1086,6 +1087,14 @@ class AgentLoop {
 
     // NOTE: allTools is computed fresh each iteration inside the while loop below
     // so that MCP tools added dynamically by search_mcp_tools are immediately available.
+    // Configuration tools join the list once their skill has been loaded (see deferredTools).
+    const adminLoadable = this.skillPrompts.has(ADMIN_SKILL_ID) && allToolsAnthropic.some(t => t.name === 'load_skill')
+    const adminLoadedBefore = skillLoadedEarlier(messages, ADMIN_SKILL_ID)
+    const toolsNow = () => visibleTools(allToolsAnthropic, {
+      loadable: adminLoadable,
+      loaded: adminLoadedBefore || this.loadedSkills.has(ADMIN_SKILL_ID),
+      hasKnowledge: !!(agentPrompts?.hasKnowledge || this.ragContext),
+    })
 
     const client = this.anthropicClient.getClient()
     const model  = this.anthropicClient.resolveModel()
@@ -1160,8 +1169,9 @@ class AgentLoop {
 
         // ── Build request params ──
         // allTools is rebuilt each iteration so dynamically-added MCP tools are included
+        const declared = toolsNow()
         const allTools = this.isOpenAI
-          ? allToolsAnthropic.map(t => ({
+          ? declared.map(t => ({
               type: 'function',
               function: {
                 name: t.name,
@@ -1169,7 +1179,7 @@ class AgentLoop {
                 parameters: t.input_schema || { type: 'object', properties: {} }
               }
             }))
-          : allToolsAnthropic
+          : declared
 
         // Apply Anthropic prompt caching when talking to a native Anthropic
         // endpoint. OpenAI-compat and Google paths use openaiParams later and
@@ -1280,6 +1290,8 @@ class AgentLoop {
         }
         if (_outputConfig) createParams.output_config = _outputConfig
 
+        const nativeCompaction = !this.isOpenAI && supportsNativeCompaction(createParams.model)
+
         // ── Context-exhaustion check ──
         // Emergency flush + compact instead of stopping — conversations never interrupted.
         if (this.contextManager.isExhausted()) {
@@ -1287,7 +1299,7 @@ class AgentLoop {
             iteration,
             inputTokens: this.contextManager.inputTokens
           })
-          if (!this.isOpenAI) {
+          if (nativeCompaction) {
             Object.assign(createParams, this.contextManager.applyCompaction(createParams))
             this.contextManager.compactionCount++
           } else {
@@ -1306,7 +1318,7 @@ class AgentLoop {
         // ── Manual compaction request from UI ──
         if (this._compactionRequested && !this.anthropicClient.isChatgptPlan) {
           this._compactionRequested = false
-          if (!this.isOpenAI) {
+          if (nativeCompaction) {
             logger.agent('Manual compaction requested', { inputTokens: this.contextManager.inputTokens })
             Object.assign(createParams, this.contextManager.applyCompaction(createParams))
             this.contextManager.compactionCount++
@@ -1322,16 +1334,16 @@ class AgentLoop {
           createParams.messages = conversationMessages
         }
 
-        // ── Compaction (Anthropic providers, when context is large) ──
-        if (!this.isOpenAI && this.contextManager.shouldCompact()) {
+        // ── Compaction (models with native support, when context is large) ──
+        if (nativeCompaction && this.contextManager.shouldCompact()) {
           logger.agent('Applying compaction', { inputTokens: this.contextManager.inputTokens })
           Object.assign(createParams, this.contextManager.applyCompaction(createParams))
           this.contextManager.compactionCount++
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Context compacted to fit window' })
         }
 
-        // ── Context trimming for OpenAI-compat providers ──
-        if (this.isOpenAI && this.contextManager.shouldCompact()) {
+        // ── Context trimming for everything else ──
+        if (!nativeCompaction && this.contextManager.shouldCompact()) {
           createParams.messages = this.contextManager.localTrim(
             createParams.messages,
             this.contextManager.inputTokens,
@@ -1402,7 +1414,7 @@ class AgentLoop {
           const geminiImageCapable = geminiModelLower.includes('image')
 
           // Gemini functionDeclarations, rebuilt every round: tools loaded during the turn join them
-          const geminiDeclarations = () => allToolsAnthropic.map(t => ({
+          const geminiDeclarations = () => toolsNow().map(t => ({
             name: t.name,
             description: t.description || '',
             parametersJsonSchema: t.input_schema || { type: 'object', properties: {} }
@@ -1563,9 +1575,9 @@ class AgentLoop {
           conversationMessages.push({ role: 'assistant', content: finalText || '(image generated)' })
 
           // Rough token estimate for context tracking
-          const estTokens = JSON.stringify(contents).length / 4
+          const estTokens = estimateTokens(contents)
           this.contextManager.inputTokens = Math.ceil(estTokens)
-          this.contextManager.outputTokens = Math.ceil((finalText || '').length / 4)
+          this.contextManager.outputTokens = estimateTokens(finalText)
           onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
 
           break  // exit main iteration loop
@@ -1632,7 +1644,7 @@ class AgentLoop {
             let retried = false
             if (this.anthropicClient.isChatgptPlan &&
                 (streamErr.code === 'context_length_exceeded' || streamErr.message?.includes('context_length_exceeded'))) {
-              const tokenEstimate = Math.ceil(JSON.stringify(openaiMessages).length / 4)
+              const tokenEstimate = estimateTokens(openaiMessages)
               const reportedLimit = Number(streamErr.message?.match(/maximum context length is (\d+)/)?.[1])
               const limit = Math.min(reportedLimit || ctxWindow || tokenEstimate, tokenEstimate)
               const trimmed = this._trimMessagesToFit(openaiMessages, tokenEstimate, limit, true)
@@ -1884,9 +1896,9 @@ class AgentLoop {
               this.contextManager.inputTokens = response.usage.prompt_tokens || 0
               this.contextManager.outputTokens = response.usage.completion_tokens || 0
             } else {
-              const estTokens = JSON.stringify(openaiMessages).length / 4
+              const estTokens = estimateTokens(openaiMessages)
               this.contextManager.inputTokens = Math.ceil(estTokens)
-              this.contextManager.outputTokens = Math.ceil((textContent || '').length / 4)
+              this.contextManager.outputTokens = estimateTokens(textContent)
             }
             onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
             logger.agent('OpenAI image end', { iteration, stopReason, textLen: textContent.length, images: responseImages.length })
@@ -2098,9 +2110,9 @@ class AgentLoop {
             this.contextManager.inputTokens = lastChunk.usage.prompt_tokens || 0
             this.contextManager.outputTokens = lastChunk.usage.completion_tokens || 0
           } else {
-            const estTokens = JSON.stringify(openaiMessages).length / 4
+            const estTokens = estimateTokens(openaiMessages)
             this.contextManager.inputTokens = Math.ceil(estTokens)
-            this.contextManager.outputTokens = Math.ceil((finalText || '').length / 4)
+            this.contextManager.outputTokens = estimateTokens(finalText)
           }
           onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
 
@@ -3040,7 +3052,7 @@ class AgentLoop {
   /**
    * Trim OpenAI-format messages to fit within a token limit.
    * Keeps the system message (first) + most recent messages.
-   * Uses rough char/4 estimation for token count.
+   * Token counts are estimates.
    */
   _trimMessagesToFit(messages, currentTokens, contextLimit, preserveTurns = false) {
     if (messages.length <= 2) return preserveTurns ? null : messages
@@ -3048,11 +3060,11 @@ class AgentLoop {
     // Keep first message (system prompt) and progressively drop oldest non-system messages
     const first = messages[0]?.role === 'system' ? [messages[0]] : []
     const rest = first.length > 0 ? messages.slice(1) : [...messages]
-    let est = first.length > 0 ? Math.ceil(JSON.stringify(first[0]).length / 4) : 0
+    let est = first.length > 0 ? estimateTokens(first[0]) : 0
     // Walk backwards to keep most recent messages
     const kept = []
     for (let i = rest.length - 1; i >= 0; i--) {
-      const msgTokens = Math.ceil(JSON.stringify(rest[i]).length / 4)
+      const msgTokens = estimateTokens(rest[i])
       if (est + msgTokens > target && kept.length >= 2) break
       est += msgTokens
       kept.unshift(rest[i])
