@@ -73,13 +73,15 @@ describe('runScenario', () => {
     await expect(run(fakeInvoke(chunks).invoke)).resolves.toMatchObject({ outcome: 'error', error: '401' })
   })
 
-  it('rejects permission requests', async () => {
-    const { invoke, calls } = fakeInvoke([{ type: 'permission_request', blockId: 'b1', toolName: 'file_operation' }])
+  it('rejects permission requests and lets the run finish', async () => {
+    const { invoke, calls } = fakeInvoke([{ type: 'permission_request', blockId: 'b1', toolName: 'file_operation', agentId: 'helper' }, ...reply('not allowed')])
     const result = await run(invoke)
-    expect(result.outcome).toBe('permission_requested')
+    expect(result).toMatchObject({ outcome: 'completed', response: 'not allowed' })
+    expect(result.events).toContainEqual({ turn: 0, type: 'permission_request', name: 'file_operation' })
     const answer = calls.find(call => call.channel === 'agent:permission-response')
     expect(answer.payload).toBe('chat-1')
     expect(answer.rest[0]).toMatchObject({ blockId: 'b1', decision: 'reject' })
+    expect(calls.map(call => call.channel)).not.toContain('agent:stop')
   })
 
   it('records calls to excluded tools as violations', async () => {

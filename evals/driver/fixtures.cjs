@@ -90,12 +90,16 @@ function buildJudgeContext({ instructions = '', files = {}, history = [], userTu
   const section = (title, lines) => (lines.length ? `## ${title}\n${lines.join('\n')}` : '')
   const attachments = userTurns.flatMap(turn => turn?.attachments || [])
   const asked = userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text)).filter(Boolean)
-  // Filler turns carry no facts; keep the material small enough for the judge.
-  const facts = history.filter(message => !/^(Side topic|Noted for side topic) \d+/.test(message.content))
+  // Filler turns repeat a few sentences; list each once so the material stays small.
+  const isFiller = message => /^(Side topic|Noted for side topic) \d+/.test(message.content)
+  const facts = history.filter(message => !isFiller(message))
+  const smallTalk = history.filter(isFiller)
+  const sentences = FILLER_SENTENCES.filter(sentence => smallTalk.some(message => message.content.includes(sentence)))
   return [
     section('Agent instructions', instructions ? [instructions] : []),
     section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name}\n${clip(content)}`)),
     section('Earlier conversation', facts.map(message => `${message.role}: ${clip(message.content, 2000)}`)),
+    section(`Earlier small talk (${smallTalk.length / 2} side-topic exchanges repeating these sentences)`, sentences),
     section('Attached files', attachments.map(item => `### ${item.name}\n${clip(item.content)}`)),
     section('User messages in this run', asked.map(text => `user: ${clip(text, 3000)}`)),
     section('Replies earlier in this run', turns.slice(0, -1).map(turn => `assistant: ${clip(turn.response, 2000)}`)),

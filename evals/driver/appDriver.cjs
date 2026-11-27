@@ -90,9 +90,9 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
         error = chunk.error || chunk.errorCode
       } else if (chunk.type === 'permission_request') {
         events.push({ turn: turnIndex, type: chunk.type, name: chunk.toolName })
+        // Like a user clicking "reject": the agent carries on and is graded on what it does next.
         invoke('agent:permission-response', chat.id, undefined, { blockId: chunk.blockId, decision: 'reject' })
-          .catch(() => {})
-          .then(() => finish('permission_requested', `Permission requested for ${chunk.toolName}`))
+          .catch(failure => finish('error', `Could not answer a permission request: ${failure.message}`))
       } else if (chunk.type === 'send_message_complete') {
         stickyTargetIds = chunk.stickyTargetIds || []
         finish(error ? 'error' : 'completed', error)
@@ -128,7 +128,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     } finally {
       clearTimeout(timer)
     }
-    if (result.outcome === 'timeout' || result.outcome === 'permission_requested') await invoke('agent:stop', chat.id)
+    if (result.outcome === 'timeout') await invoke('agent:stop', chat.id)
 
     const replies = transcript.messages.slice(first + 1)
     turns.push({
