@@ -10,26 +10,9 @@ import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { useI18n } from '../i18n/useI18n'
 import { useInterrupt } from './useInterrupt'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
+import { buildApiHistory, buildTargetChatMeta } from '../utils/chatSendPayload.mjs'
 
-/**
- * Build a tool execution log string from tool segments.
- * Appended to assistant message content so the LLM can see previous tool
- * interactions and learn from failures across turns.
- * @param {Array} toolSegs - Array of {type:'tool', name, input, output} segments
- * @returns {string} Tool log text to append, or '' if no tool segments
- */
-const TOOL_ERROR_RE = /Error|error|Traceback|ENOENT|not found|command not|fatal:|No such file|Invalid switch|ModuleNotFoundError|ImportError|No module named|exit.code[:\s]+[1-9]/i
-export function buildToolLog(toolSegs) {
-  if (!toolSegs || toolSegs.length === 0) return ''
-  const log = toolSegs.map((s, i) => {
-    const outStr = String(s.output || '')
-    const ok = outStr && !TOOL_ERROR_RE.test(outStr.slice(0, 300))
-    const inputSummary = typeof s.input === 'string' ? s.input.slice(0, 500) : JSON.stringify(s.input || {}).slice(0, 500)
-    const outputSummary = outStr.slice(0, 200)
-    return `${i + 1}. ${ok ? '✓' : '✗'} ${s.name}(${inputSummary}) → ${outputSummary}`
-  }).join('\n')
-  return `\n\n[Tool execution log from this response:\n${log}\n]`
-}
+export { buildToolLog } from '../utils/chatSendPayload.mjs'
 
 export function useSendMessage({
   inputText,
@@ -400,34 +383,7 @@ export function useSendMessage({
     // path can prefix messages from previous agents (identity-aware history).
     dbg(`targetChat=${targetChat.id} messages=${targetChat.messages?.length ?? 'N/A'}`)
 
-    const apiMessagesRaw = targetChat.messages
-      .filter(m => {
-        if (m.role === 'user') return !!m.content
-        if (m.role === 'assistant' && !m.streaming) return !!(m.content || m.segments?.length)
-        return false
-      })
-      .map(m => {
-        let content = m.content || ''
-        // Resolve long-blob markers so the LLM sees the full content
-        if (m.longBlobs && Object.keys(m.longBlobs).length > 0) {
-          content = content.replace(/\{\{BLOB:([a-z0-9-]+)\}\}/g, (_, id) => m.longBlobs[id] ?? '')
-        }
-        // Inject tool execution log so the LLM can see previous tool interactions
-        // and learn from failures across turns (avoid repeating the same mistakes).
-        const toolSegs = (m.segments || []).filter(s => s.type === 'tool' && !s._fromLog)
-        if (toolSegs.length > 0) {
-          content += buildToolLog(toolSegs)
-        }
-        return {
-          role: m.role, content,
-          _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
-          // Preserve manual-compaction checkpoint metadata so the backend can
-          // slice from it (sliceFromLastCompaction). Without this the markers
-          // arrive as plain {role,content} and compaction never reduces context.
-          ...(m.compaction ? { compaction: true, _compactionAgentId: m._compactionAgentId ?? null } : {}),
-        }
-      })
-      .filter(m => !!m.content)
+    const apiMessagesRaw = buildApiHistory(targetChat.messages)
 
     // Resolve agent for this run — use activeSystemAgentIds (honours groupAgentIds fallback)
     // instead of targetChat.systemAgentId directly, because after agent switches the
@@ -486,26 +442,13 @@ export function useSendMessage({
         pendingAttachments: pendingAttachments.length > 0 ? JSON.parse(JSON.stringify(pendingAttachments)) : [],
         enabledSkills: JSON.parse(JSON.stringify(enabledSkillObjects.value)),
         stickyTargetIds: JSON.parse(JSON.stringify(stickyTarget.value || [])),
-        targetChatMeta: {
-          permissionMode: targetChat.permissionMode || 'inherit',
-          chatAllowList: JSON.parse(JSON.stringify(targetChat.chatAllowList || [])),
-          chatDangerOverrides: JSON.parse(JSON.stringify(targetChat.chatDangerOverrides || [])),
-          maxAgentRounds: targetChat.maxAgentRounds ?? 10,
-          mode: targetChat.mode || 'chat',
-          chatWorkingPath: (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null,
+        targetChatMeta: buildTargetChatMeta(targetChat, {
+          isGroup,
+          activeSystemAgentIds: activeSystemAgentIds.value,
           aiDocEnabled: isAiDocEnabledForChat(targetChat),
-          modeTransitionPending: targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null,
-          userAgentId: targetChat.userAgentId || null,
-          systemAgentId: isGroup ? null : (activeSystemAgentIds.value[0] || targetChat.systemAgentId || null),
-          groupAudienceMode: targetChat.groupAudienceMode || 'auto',
-          groupAudienceAgentIds: JSON.parse(JSON.stringify(targetChat.groupAudienceAgentIds || [])),
           modelContextWindows: modelsStore.getAllContextWindows({ excludeChatgptPlan: true }),
           chatgptContextWindows: modelsStore.getChatgptContextWindows?.(),
-          chatTitle: targetChat.title || null,
-          chatType: targetChat.type || 'chat',
-          analysisTargetAgentId: targetChat.analysisTargetAgentId || null,
-          effort: targetChat.effort || null,
-        },
+        }),
       }).catch(err => {
         dbg(`sendMessage IPC error: ${err.message}`, 'error')
         // Recover stuck state on IPC failure (no chunks will arrive)
@@ -720,26 +663,7 @@ export function useSendMessage({
     for (const id of activeSystemAgentIds.value) runningAgentKeys.add(`${chatId}:${id}`)
 
     // Build messages array (same logic as sendMessage)
-    const apiMessagesRaw = targetChat.messages
-      .filter(m => {
-        if (m.role === 'user') return !!m.content
-        if (m.role === 'assistant' && !m.streaming) return !!(m.content || m.segments?.length)
-        return false
-      })
-      .map(m => {
-        let content = m.content || ''
-        const toolSegs = (m.segments || []).filter(s => s.type === 'tool' && !s._fromLog)
-        if (toolSegs.length > 0) content += buildToolLog(toolSegs)
-        return {
-          role: m.role, content,
-          _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
-          // Preserve manual-compaction checkpoint metadata so the backend can
-          // slice from it (sliceFromLastCompaction). Without this the markers
-          // arrive as plain {role,content} and compaction never reduces context.
-          ...(m.compaction ? { compaction: true, _compactionAgentId: m._compactionAgentId ?? null } : {}),
-        }
-      })
-      .filter(m => !!m.content)
+    const apiMessagesRaw = buildApiHistory(targetChat.messages, { resolveBlobs: false })
 
     // Append plan approval instruction as a user message so the agent sees it
     const planInstruction = `[Plan Approved — Execute Now]\n\nTitle: ${msg.planData.title}\n` +
@@ -760,26 +684,13 @@ export function useSendMessage({
       pendingAttachments: [],
       enabledSkills: JSON.parse(JSON.stringify(enabledSkillObjects.value)),
       stickyTargetIds: JSON.parse(JSON.stringify(stickyTarget.value || [])),
-      targetChatMeta: {
-        permissionMode: targetChat.permissionMode || 'inherit',
-        chatAllowList: JSON.parse(JSON.stringify(targetChat.chatAllowList || [])),
-        chatDangerOverrides: JSON.parse(JSON.stringify(targetChat.chatDangerOverrides || [])),
-        maxAgentRounds: targetChat.maxAgentRounds ?? 10,
-        mode: targetChat.mode || 'chat',
-        chatWorkingPath: (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null,
+      targetChatMeta: buildTargetChatMeta(targetChat, {
+        isGroup,
+        activeSystemAgentIds: activeSystemAgentIds.value,
         aiDocEnabled: isAiDocEnabledForChat(targetChat),
-        modeTransitionPending: targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null,
-        userAgentId: targetChat.userAgentId || null,
-        systemAgentId: isGroup ? null : (activeSystemAgentIds.value[0] || targetChat.systemAgentId || null),
-        groupAudienceMode: targetChat.groupAudienceMode || 'auto',
-        groupAudienceAgentIds: JSON.parse(JSON.stringify(targetChat.groupAudienceAgentIds || [])),
         modelContextWindows: modelsStore.getAllContextWindows({ excludeChatgptPlan: true }),
         chatgptContextWindows: modelsStore.getChatgptContextWindows?.(),
-        chatTitle: targetChat.title || null,
-        chatType: targetChat.type || 'chat',
-        analysisTargetAgentId: targetChat.analysisTargetAgentId || null,
-        effort: targetChat.effort || null,
-      },
+      }),
     }).catch(err => dbg(`approvePlan IPC error: ${err.message}`, 'error'))
 
     scrollToBottom()
