@@ -814,7 +814,7 @@ async function onMentionSend(text) {
         singleCfg.modeTransitionPending = targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null
 
         const usrAgent = targetChat.userAgentId ? agentsStore.getAgentById(targetChat.userAgentId) : agentsStore.defaultUserAgent
-        const agentPrompts = { systemAgentId: agentId, userAgentId: usrAgent?.id || '__default_user__' }
+        const agentPrompts = { systemAgentId: agentId, systemAgentName: agent.name, systemAgentDescription: agent.description || '', userAgentId: usrAgent?.id || '__default_user__' }
         if (agent.prompt) agentPrompts.systemAgentPrompt = agent.prompt
         if (usrAgent?.prompt) agentPrompts.userAgentPrompt = usrAgent.prompt
 
@@ -933,6 +933,8 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   const sysAgent = targetChat.systemAgentId ? agentsStore.getAgentById(targetChat.systemAgentId) : agentsStore.defaultSystemAgent
   const usrAgent = targetChat.userAgentId ? agentsStore.getAgentById(targetChat.userAgentId) : agentsStore.defaultUserAgent
   const agentPrompts = {}
+  if (sysAgent?.name) agentPrompts.systemAgentName = sysAgent.name
+  if (sysAgent?.description) agentPrompts.systemAgentDescription = sysAgent.description
   if (sysAgent?.prompt) agentPrompts.systemAgentPrompt = sysAgent.prompt
   if (usrAgent?.prompt) agentPrompts.userAgentPrompt = usrAgent.prompt
   agentPrompts.systemAgentId = sysAgent?.id || '__default_system__'

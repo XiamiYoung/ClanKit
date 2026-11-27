@@ -346,3 +346,17 @@ describe('oversize message detection', () => {
     expect(p.agent_name).toBe('Test Agent')
   })
 })
+
+describe('attachment persistence', () => {
+  const attachments = [{ id: 'a', name: 'shot.png', type: 'image', preview: 'data:image/png;base64,QUJD' }]
+
+  it('keeps a message’s attachments across a save and load', () => {
+    const row = messageToRow({ id: 'm1', role: 'user', content: 'look', attachments }, 'c1')
+    expect(rowToMessage(row).attachments).toEqual(attachments)
+  })
+
+  it('stores nothing for a message without attachments, old rows included', () => {
+    expect(messageToRow({ id: 'm2', role: 'user', content: 'hi', attachments: [] }, 'c1').attachments).toBeNull()
+    expect(rowToMessage({ id: 'm2', role: 'user', content: 'hi' })).not.toHaveProperty('attachments')
+  })
+})

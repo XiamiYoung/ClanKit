@@ -101,7 +101,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     const first = transcript.messages.length
     transcript.messages.push({
       id: crypto.randomUUID(), role: 'user', content: userText, timestamp: now, createdAt: now,
-      ...(attachments.length ? { attachments: attachments.map(({ content, ...meta }) => meta) } : {}),
+      ...(attachments.length ? { attachments: builders.buildAttachmentMeta(attachments) } : {}),
     })
 
     const chatId = current.id

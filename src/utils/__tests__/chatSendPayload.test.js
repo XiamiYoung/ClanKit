@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildApiHistory, buildTargetChatMeta, buildToolLog, buildCompactionHistory, buildCompactionMessages } from '../chatSendPayload.mjs'
+import { buildApiHistory, buildAttachmentMeta, buildTargetChatMeta, buildToolLog, buildCompactionHistory, buildCompactionMessages } from '../chatSendPayload.mjs'
 
 describe('buildApiHistory', () => {
   it('drops streaming assistant and empty messages', () => {
@@ -77,5 +77,60 @@ describe('manual compaction', () => {
 
   it.each([undefined, '', '  ', '[Context compacted]'])('does not build a checkpoint with a missing summary %j', assistantContent => {
     expect(buildCompactionMessages({ agentId: 'a', assistantContent })).toEqual([])
+  })
+})
+
+describe('attachments', () => {
+  it('travel with the user message they were sent with', () => {
+    const attachments = [{ id: 'a', name: 'p.png', type: 'image', preview: 'data:image/png;base64,QUJD' }]
+    const out = buildApiHistory([
+      { role: 'user', content: 'see', attachments },
+      { role: 'assistant', content: 'ok', attachments },
+    ])
+    expect(out[0].attachments).toEqual(attachments)
+    expect(out[1]).not.toHaveProperty('attachments')
+  })
+
+  it('are stored without raw bytes, keeping the text of text files', () => {
+    const meta = buildAttachmentMeta([
+      { id: 'i', name: 'p.png', type: 'image', path: '/p.png', size: 3, preview: 'data:x', mediaType: 'image/png', base64: 'QUJD' },
+      { id: 't', name: 'n.txt', type: 'text', path: 'n.txt', content: 'body' },
+    ])
+    expect(meta[0]).toEqual({ id: 'i', name: 'p.png', type: 'image', path: '/p.png', size: 3, preview: 'data:x', mediaType: 'image/png' })
+    expect(meta[1].content).toBe('body')
+    expect(meta[1]).not.toHaveProperty('base64')
+  })
+})
+
+describe('attachments of a failed turn', () => {
+  it('are not sent again, so a rejected file cannot break every later turn', () => {
+    const attachments = [{ name: 'p.png', type: 'image', preview: 'data:image/png;base64,QUJD' }]
+    const out = buildApiHistory([
+      { role: 'user', content: 'see', attachments },
+      { role: 'assistant', content: 'Error: image input not supported', isError: true },
+      { role: 'user', content: 'again' },
+    ])
+    expect(out[0]).not.toHaveProperty('attachments')
+  })
+})
+
+describe('attachments after an error', () => {
+  const attachments = [{ name: 'p.png', type: 'image', preview: 'data:image/png;base64,QUJD' }]
+  const turn = errorDetail => buildApiHistory([
+    { role: 'user', content: 'see', attachments },
+    { role: 'assistant', content: '', segments: [{ type: 'text', content: '' }], isError: true, errorDetail },
+    { role: 'user', content: 'again' },
+  ])[0]
+
+  it('are sent again after a network or server error', () => {
+    for (const detail of ['fetch failed: ECONNRESET', '429 rate limit exceeded', 'Request timed out']) {
+      expect(turn(detail).attachments).toEqual(attachments)
+    }
+  })
+
+  it('are dropped once the model rejects the image', () => {
+    for (const detail of ['400 This model does not support image input', 'Invalid value: image_url is not supported', '400 multimodal content is not allowed']) {
+      expect(turn(detail)).not.toHaveProperty('attachments')
+    }
   })
 })

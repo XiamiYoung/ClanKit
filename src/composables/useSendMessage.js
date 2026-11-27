@@ -10,7 +10,7 @@ import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { useI18n } from '../i18n/useI18n'
 import { useInterrupt } from './useInterrupt'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
-import { buildApiHistory, buildTargetChatMeta, buildCompactionHistory, buildCompactionMessages } from '../utils/chatSendPayload.mjs'
+import { buildApiHistory, buildAttachmentMeta, buildTargetChatMeta, buildCompactionHistory, buildCompactionMessages } from '../utils/chatSendPayload.mjs'
 
 export { buildToolLog } from '../utils/chatSendPayload.mjs'
 
@@ -287,9 +287,7 @@ export function useSendMessage({
     let displayContent = text
 
     // Store attachment metadata (without heavy base64 data) on the user message for display
-    const attachmentMeta = pendingAttachments.map(a => ({
-      id: a.id, name: a.name, type: a.type, path: a.path, size: a.size, preview: a.preview, mediaType: a.mediaType
-    }))
+    const attachmentMeta = buildAttachmentMeta(pendingAttachments)
 
     // Guard: suppress onMessagesScroll from re-setting userScrolled while we add messages.
     // Adding messages changes scrollHeight without scrollTop, which fires a scroll event

@@ -3,6 +3,7 @@
 
 const fs     = require('fs')
 const QRCode = require('qrcode')
+const { isSenderAllowed } = require('../senderAccess')
 
 // Mutable module-level callbacks — updated by start() without recreating the socket
 let _onMessage = () => {}
@@ -23,6 +24,27 @@ function clearSessionDir(authDir) {
   } catch (err) {
     console.error('[whatsapp] clearSessionDir error:', err.message)
   }
+}
+
+const PERSONAL_CHAT = /@(s\.whatsapp\.net|lid)$/
+
+// "6511111111:7@s.whatsapp.net" and "6511111111@s.whatsapp.net" are the same account
+const _account = jid => String(jid || '').replace(/:\d+(?=@)/, '')
+
+/**
+ * Which messages reach the agents. Only 1:1 chats count. The owner's self chat always does; the
+ * owner's messages to other people never do. Messages from others count only when "self chat only"
+ * is off and their number is listed (display names are chosen by the sender, so they are not used).
+ */
+function shouldHandleMessage(key, me, { selfOnly, allowedUsers } = {}) {
+  if (!PERSONAL_CHAT.test(key?.remoteJid || '')) return false
+  const addresses = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(_account)
+  if (key.fromMe) {
+    const own = [me?.id, me?.lid].filter(Boolean).map(_account)
+    return addresses.some(address => own.includes(address))
+  }
+  if (selfOnly !== false) return false
+  return isSenderAllowed(allowedUsers, ...addresses, ...addresses.map(address => address.split('@')[0]))
 }
 
 async function _createSocket() {
@@ -93,19 +115,11 @@ async function _createSocket() {
       try {
         const remoteJid = msg.key?.remoteJid
         if (!remoteJid) continue
-        // Only accept personal 1:1 chats — skip groups, channels, status, broadcasts
-        if (!remoteJid.endsWith('@s.whatsapp.net') && !remoteJid.endsWith('@lid')) continue
+        if (!shouldHandleMessage(msg.key, _sock?.user, _opts)) continue
 
-        const fromMe = msg.key?.fromMe || false
         const username = msg.pushName || remoteJid.split('@')[0]
         const chatId   = remoteJid
         const body = extractText(msg.message)
-
-        // Only process self-messages (fromMe) - skip messages from other people
-        if (!fromMe) continue
-
-        const allowed = _opts.allowedUsers || []
-        if (allowed.length > 0 && !allowed.includes(username) && !allowed.includes(chatId.split('@')[0])) continue
 
         // Voice / audio message
         const audioMsg = msg.message?.audioMessage
@@ -259,4 +273,4 @@ async function sendVoice(chatId, audioBuffer) {
   }
 }
 
-module.exports = { start, stop, sendMessage, sendVoice, isRunning, requestQR }
+module.exports = { start, stop, sendMessage, sendVoice, isRunning, requestQR, shouldHandleMessage }

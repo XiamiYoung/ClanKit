@@ -49,7 +49,7 @@ describe('ChatGPT routing', () => {
     ]
     const manager = new ContextManager(null, 100)
     expect(manager.localTrim(messages, 90, true).slice(2)).toEqual(messages.slice(2))
-    expect(manager.localTrim(messages, 90).slice(2)).toEqual(messages.slice(3))
+    expect(manager.localTrim(messages, 90).slice(2)).toEqual(messages.slice(2))
   })
 
   it('enables hosted web search by default', async () => {

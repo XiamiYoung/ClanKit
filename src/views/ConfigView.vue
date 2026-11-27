@@ -2896,6 +2896,7 @@ import { useI18n } from '../i18n/useI18n'
 import { useAuth } from '../composables/useAuth'
 import { useUpdater } from '../composables/useUpdater'
 import { buildDemoTooltipHtml } from '../utils/demoMode.js'
+import { platformsMissingAllowedUsers } from '../utils/imAccess'
 import { PREVIEW_LIMITS, isLimitEnforced } from '../utils/guestLimits'
 
 const configStore = useConfigStore()
@@ -3769,6 +3770,12 @@ async function loadIMStatus() {
 async function saveIM() {
   savingIM.value = true
   savedIMMsg.value = null
+  const missing = platformsMissingAllowedUsers(form.im)
+  if (missing.length) {
+    savedIMMsg.value = { ok: false, text: t('config.imAllowedUsersRequired', { platforms: missing.join(', ') }) }
+    savingIM.value = false
+    return
+  }
   try {
     await configStore.saveConfig({ im: JSON.parse(JSON.stringify(form.im)) })
     // Restart Teams bridge if running so new config (allowedUsers etc.) takes effect

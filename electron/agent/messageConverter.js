@@ -5,6 +5,7 @@
  * thin wrapper methods.
  */
 const { logger } = require('../logger')
+const { attachmentBlocks, IMAGE_REPLAY_MESSAGES } = require('./historyAttachments')
 
 // ── Tool result helpers ──────────────────────────────────────────────────────
 
@@ -82,13 +83,21 @@ function sliceToLastNTurns(messages, n) {
  * @returns {Array} Messages with the last user message potentially multimodal
  */
 function buildConversationMessages(messages, currentAttachments) {
-  const msgs = [...messages]
-
-  // Find the last user message
+  // The last user message gets this turn's files; earlier ones get the files they were sent with.
   let lastUserIdx = -1
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].role === 'user') { lastUserIdx = i; break }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') { lastUserIdx = i; break }
   }
+  const userIndexes = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []))
+  const imagesFrom = userIndexes.at(-IMAGE_REPLAY_MESSAGES) ?? 0
+  const msgs = messages.map((message, index) => {
+    if (!message.attachments) return message
+    const { attachments, ...rest } = message
+    if (index === lastUserIdx && currentAttachments?.length) return rest
+    const blocks = typeof rest.content === 'string' ? attachmentBlocks(attachments, { images: index >= imagesFrom }) : []
+    if (!blocks.length) return rest
+    return { ...rest, content: [...blocks, { type: 'text', text: rest.content }] }
+  })
   if (lastUserIdx === -1) return msgs
 
   const userMsg = msgs[lastUserIdx]
@@ -103,27 +112,8 @@ function buildConversationMessages(messages, currentAttachments) {
 
   const contentBlocks = []
 
-  // Add attachment content blocks before the user's text
-  if (currentAttachments && currentAttachments.length > 0) {
-    for (const att of currentAttachments) {
-      if (att.type === 'image' && att.base64 && att.mediaType) {
-        contentBlocks.push({
-          type: 'image',
-          source: { type: 'base64', media_type: att.mediaType, data: att.base64 }
-        })
-      } else if (att.type === 'text' && att.content) {
-        contentBlocks.push({
-          type: 'text',
-          text: `--- Attached file: ${att.name} (${att.path}) ---\n${att.content}\n--- End of ${att.name} ---`
-        })
-      } else if (att.type === 'folder') {
-        contentBlocks.push({
-          type: 'text',
-          text: `[Attached folder: ${att.path}] The user attached this folder for context. ${att.preview || ''}`
-        })
-      }
-    }
-  }
+  // Add attachment content blocks before the user's text. A message already carrying blocks keeps them.
+  contentBlocks.push(...(Array.isArray(userMsg.content) ? userMsg.content : attachmentBlocks(currentAttachments)))
 
   // Add the original user text
   if (textContent) {

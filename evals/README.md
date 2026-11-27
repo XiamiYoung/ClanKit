@@ -302,7 +302,7 @@ cd D:\workspace\ClankAI
 ```
 
 - 必须用 Electron 运行(不是 `node`),因为要读 ClanKit 的加密配置。
-- `--model` 不写时默认使用 `deepseek-v4.1-flash`(定义在 `run.cjs` 的 `DEFAULT_EVAL_MODEL`),provider 取自 `config.json`。该模型名必须在你的 provider 账号下可用。
+- `--model` 不写时默认使用 `deepseek-v4.1-flash-1017`(定义在 `run.cjs` 的 `DEFAULT_EVAL_MODEL`),provider 取自 `config.json`。该模型名必须在你的 provider 账号下可用。
 - `--items id1,id2` 只跑指定题;完整题库仍会上传。
 - 这会调用真实模型,产生费用;有 LLM 判官的 suite 还会额外调用判官模型。
 - 前提:`config.json` 里 `langfuse.enabled` 为 true,并有 baseUrl / publicKey / secretKey。
@@ -440,7 +440,7 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 先启动本机 Langfuse,再跑整套(跑完自动把结果下载进 `evals/suites/golden/data/`):
 
 ```bash
-node evals/run-suite.cjs golden after-fix --provider <ID> --model deepseek-v4.1-flash
+node evals/run-suite.cjs golden after-fix --provider <ID> --model deepseek-v4.1-flash-1017
 node evals/tools/report.cjs baseline
 node evals/tools/report.cjs after-fix baseline   # 与基线对比
 ```

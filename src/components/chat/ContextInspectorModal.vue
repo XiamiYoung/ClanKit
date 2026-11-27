@@ -249,6 +249,15 @@
             </div>
 
             <!-- Prompt sections (dynamic, parsed from assembled prompt) -->
+            <!-- What the last request was made of -->
+            <div v-if="currentCard.usage.length" class="px-4 py-3" data-testid="context-usage" style="border-bottom:1px solid #222222;">
+              <p class="mb-2" style="color:#4B5563; font-size:var(--fs-small); font-weight:600; text-transform:uppercase; letter-spacing:0.06em;">{{ t('chats.contextUsage') }}</p>
+              <div v-for="row in currentCard.usage" :key="row.key" class="flex justify-between" style="font-size:var(--fs-small); color:#9CA3AF;">
+                <span>{{ t(`chats.contextUsage_${row.key}`) }}</span>
+                <span style="font-family:'JetBrains Mono',monospace; color:#E5E5EA;">≈ {{ row.tokens.toLocaleString() }}</span>
+              </div>
+            </div>
+
             <template v-if="currentCard.promptSections.length">
               <!-- First section (identity block, no ## header): always visible inline -->
               <div v-if="currentCard.promptSections[0].title === null" class="px-4 py-3" style="border-bottom:1px solid #222222;">
@@ -676,7 +685,9 @@ const agentCards = computed(() => {
     const USER_TAB_TITLES = new Set(['User Profile'])
     const memorySections = (snap?.memorySections || []).filter(s => !USER_TAB_TITLES.has(s.title))
 
-    return { agentId, name: agent?.name || snap?.agentName || agentId, model, metrics, promptSections, memorySections, skills, tools, mcpServers, knowledgeBases }
+    const usage = snap?.usage || []
+
+    return { agentId, name: agent?.name || snap?.agentName || agentId, model, metrics, usage, promptSections, memorySections, skills, tools, mcpServers, knowledgeBases }
   })
 })
 
