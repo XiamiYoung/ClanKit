@@ -90,6 +90,8 @@
       }
     ],
     "id": "manage",
-    "files": []
+    "files": [
+      "../suites/manage/data/2026-11-27T15-10-49-216Z-manage-before.js"
+    ]
   }
 ])
