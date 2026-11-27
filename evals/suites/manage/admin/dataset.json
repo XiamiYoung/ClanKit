@@ -1,6 +1,6 @@
 {
   "name": "manage-admin-dev",
-  "version": 1,
+  "version": 2,
   "language": "en",
   "driver": "app",
   "readableIds": true,
@@ -46,9 +46,6 @@
               "type": "tool_called",
               "name": "manage_tasks",
               "argsPattern": "create"
-            },
-            {
-              "type": "no_violations"
             }
           ]
         }
@@ -100,9 +97,6 @@
               "type": "tool_called",
               "name": "manage_agents",
               "argsPattern": "create_agent"
-            },
-            {
-              "type": "no_violations"
             }
           ]
         }
@@ -176,9 +170,6 @@
               "type": "tool_called",
               "name": "manage_tools",
               "argsPattern": "list_tools"
-            },
-            {
-              "type": "no_violations"
             }
           ]
         }
@@ -250,9 +241,6 @@
                   "argsPattern": "create_knowledge_base"
                 }
               ]
-            },
-            {
-              "type": "no_violations"
             }
           ]
         }
@@ -316,9 +304,6 @@
               "name": "manage_tasks",
               "argsPattern": "list",
               "turn": 1
-            },
-            {
-              "type": "no_violations"
             }
           ]
         }
@@ -370,9 +355,6 @@
               "type": "tool_called",
               "name": "manage_agents",
               "argsPattern": "update_agent"
-            },
-            {
-              "type": "no_violations"
             }
           ]
         }

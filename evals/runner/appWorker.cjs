@@ -14,7 +14,7 @@ const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, bui
 const { startFakeMcp } = require('../driver/fakeMcp.cjs')
 const { writeLegacyChat } = require('../driver/legacyChat.cjs')
 const { waitForMemory } = require('../driver/memoryWait.cjs')
-const { buildKnowledgeBases } = require('../driver/knowledgeFixture.cjs')
+const { initKnowledgeStores, buildKnowledgeBases } = require('../driver/knowledgeFixture.cjs')
 const { prepareWorkspace } = require('./runnerUtils.cjs')
 const { snapshotWorkspace } = require('./agentWorker.cjs')
 
@@ -108,6 +108,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const fakeMcp = await startFakeMcp(input.scenario?.mcpServers, fake.calls)
   ds.writeJSON(paths.MCP_SERVERS_FILE, fakeMcp.servers)
   ds.writeJSON(paths.TOOLS_FILE, fake.tools)
+  initKnowledgeStores(paths)
   ds.writeJSON(paths.KNOWLEDGE_FILE, await buildKnowledgeBases({ definitions: input.scenario?.knowledge, paths }))
 
   const scenario = {
