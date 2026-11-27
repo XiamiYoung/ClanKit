@@ -1,0 +1,51 @@
+services:
+  langfuse-web:
+    environment: &code-eval-environment
+      LANGFUSE_CODE_EVAL_DISPATCHER: aws-lambda
+      LANGFUSE_CODE_EVAL_AWS_LAMBDA_ENDPOINT: http://code-eval-invoke:8080
+      LANGFUSE_CODE_EVAL_AWS_LAMBDA_NODE_FUNCTION_NAME: code-based-eval-executor-node
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local-eval-only
+      AWS_SECRET_ACCESS_KEY: local-eval-only
+      AWS_EC2_METADATA_DISABLED: 'true'
+      QUEUE_CONSUMER_CODE_EVAL_EXECUTION_QUEUE_IS_ENABLED: 'true'
+      LANGFUSE_CODE_EVAL_EXECUTION_WORKER_CONCURRENCY: '1'
+  langfuse-worker:
+    environment: *code-eval-environment
+  code-eval-invoke:
+    image: node:22-bookworm-slim
+    command: ['node', '/app/invoke-bridge.mjs']
+    volumes:
+      - ./lambda/invoke-bridge.mjs:/app/invoke-bridge.mjs:ro
+    networks: [default, code-eval-isolated]
+    depends_on: [code-eval-lambda]
+    restart: unless-stopped
+    read_only: true
+    user: '10001:10001'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: '2'}
+  code-eval-lambda:
+    build: ./lambda
+    image: clankit-langfuse-code-eval-lambda:4.78.0
+    networks: [code-eval-isolated]
+    restart: unless-stopped
+    read_only: true
+    user: '10001:10001'
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=64m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 96
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: '2'}
+networks:
+  code-eval-isolated:
+    internal: true

@@ -53,6 +53,7 @@ electron-compiled/
 # docs (local notes — not tracked, except README screenshots)
 docs/*
 !docs/screenshots/
+!docs/LANGFUSE.md
 
 # git worktrees (isolated workspaces)
 .worktrees/
@@ -93,3 +94,10 @@ __pycache__/
 
 .understand-anything/
 .understandignore
+
+# Local-only eval suite built from private docs: never commit
+evals/suites/tacdraw-local/
+
+# Eval run outputs; history records are committed
+evals/results/*
+!evals/results/history/

@@ -19,6 +19,7 @@ function _hasPlaintextSensitiveFields(rawCfg) {
     if (p?.apiKey && !safeStorageHelper.isEncrypted(p.apiKey)) return true
   }
   if (rawCfg.smtp?.pass && !safeStorageHelper.isEncrypted(rawCfg.smtp.pass)) return true
+  if (rawCfg.langfuse?.secretKey && !safeStorageHelper.isEncrypted(rawCfg.langfuse.secretKey)) return true
   return false
 }
 
@@ -203,6 +204,10 @@ function register({ DEFAULT_CONFIG }) {
         dangerBlockList: (savedSandbox.dangerBlockList && savedSandbox.dangerBlockList.length > 0) ? savedSandbox.dangerBlockList : DEFAULT_CONFIG.sandboxConfig.dangerBlockList,
       },
     }
+    if (result.langfuse && typeof result.langfuse === 'object') {
+      result.langfuse = { ...result.langfuse }
+      delete result.langfuse.secretKey
+    }
     logger.info('store:get-config', { providersCount: result.providers?.length || 0, hasOpenRouterKey: providers.some(pp => pp.type === 'openrouter' && pp.apiKey), defaultProvider: result.defaultProvider })
     return result
   })
@@ -215,6 +220,11 @@ function register({ DEFAULT_CONFIG }) {
       ...existing, ...config,
       providers: config.providers || existing.providers || [],
       smtp: { ...(existing.smtp || {}), ...(config.smtp || {}) },
+    }
+    if (existing.langfuse || config.langfuse) {
+      merged.langfuse = { ...(existing.langfuse || {}), ...(config.langfuse || {}) }
+      const secretKey = config.langfuse?.secretKey
+      if (!secretKey || secretKey === '[REDACTED]') merged.langfuse.secretKey = existing.langfuse?.secretKey
     }
     ds.writeJSON(p().CONFIG_FILE, merged)
     if (Array.isArray(config.providers)) {

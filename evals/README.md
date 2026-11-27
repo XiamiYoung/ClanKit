@@ -1,0 +1,398 @@
+# ClanKit Evals:Langfuse 评测架构与执行流程
+
+这份文档回答四个问题:**每个组件是什么、各自在哪里运行、一次评测里数据怎么流动、两种评分方式(代码 / LLM 判官)怎么协同。**
+
+## 1. 一句话概括
+
+> 你写**题库**(`dataset.json`)、**评分代码**(`evaluator.cjs`),需要时再写 **LLM 判官**(`llm-judges.cjs`)和 **Worker 钩子**(`worker.cjs`)。
+> **Runner** 把题库传给 Langfuse,启动真实 Agent 做题,Agent 的每一步被记成 **Trace**。
+> Langfuse 看到新结果后自动打分:规则题在 **Lambda** 里运行你的评分代码,LLM 题交给**判官模型**。分数都写回同一条 Trace。
+
+## 2. 架构总览:App、Eval、Langfuse 的关系
+
+```mermaid
+flowchart TB
+    subgraph PC["你的电脑 (Windows)"]
+        direction TB
+        subgraph APP["ClanKit 桌面 App (Electron)"]
+            UI["Vue 界面"]
+            IPC["agent:send-message<br/>electron/ipc/agent.js"]
+            AL["AgentLoop<br/>(withIsolatedAgentLoop)"]
+            OBS["loopObserver / tracing.js<br/>给 AgentLoop 装探头"]
+            RAG["knowledge.js<br/>queryRAG + 本地向量库"]
+            CFG[("config.json<br/>provider 密钥 / langfuse 配置")]
+            UI --> IPC --> AL
+            IPC -->|"检索 top 5"| RAG
+            AL --> OBS
+        end
+        subgraph EVAL["evals/ (只在评测时运行)"]
+            direction TB
+            RUN["Runner<br/>run.cjs"]
+            WRK["Worker 子进程<br/>agentWorker.cjs<br/>每道题一个"]
+            HOOK["suite 钩子<br/>worker.cjs"]
+            SUITE[("suites/名字/<br/>dataset.json<br/>evaluator.cjs<br/>llm-judges.cjs")]
+            TOOLS["tools/<br/>redact / snapshot-docs / evidence"]
+            RUN -->|"spawn"| WRK
+            WRK -->|"prepareRun / retrieveFor"| HOOK
+            RUN --- SUITE
+            HOOK -.->|"同一套代码"| RAG
+        end
+        WRK -->|"同一个 AgentLoop"| AL
+    end
+
+    subgraph DOCKER["Docker (WSL 里的 clankit-langfuse)"]
+        LF["Langfuse<br/>Dataset / Experiment / Trace / Score"]
+        LAM["Lambda 容器<br/>运行 evaluator.cjs"]
+        JUDGE["LLM 判官<br/>Langfuse 按提示词调模型"]
+        LF -->|"规则题"| LAM -->|"分数"| LF
+        LF -->|"LLM 题"| JUDGE -->|"分数"| LF
+    end
+
+    MODEL["模型 API<br/>(Anthropic / OpenAI 兼容 ...)"]
+
+    OBS -->|"OpenTelemetry trace<br/>已脱敏"| LF
+    RUN -->|"HTTP API: 题库 / 实验 / 分数"| LF
+    RUN -->|"读取"| CFG
+    AL -->|"调用"| MODEL
+    JUDGE -->|"调用 (只见脱敏后的文档)"| MODEL
+```
+
+怎么读这张图:
+
+- **评测和 App 共用同一个 AgentLoop 和同一套检索代码**。评测不是另写一个 Agent,而是用 `withIsolatedAgentLoop` 在隔离目录里跑产品里的真实引擎。所以评测结果反映的是产品行为。
+- **App 平时也会上报 Trace**:`runIsolatedAgentLoop.js` 调用 `enableLoopTracing`,只要 `config.json` 里 `langfuse.enabled` 为 true,正常聊天也会产生 `agent.run` Trace。评测 Trace 靠 session(`eval:<suite>/<时间>`)和 user(`clankit-eval`)与真实使用区分。
+- **Agent 在你的电脑上运行,打分在 Docker 里的 Langfuse 运行**。Langfuse 不会替你启动 Agent。
+- **判官会把问题、回复、检索到的文档片段发给判官模型的服务商**。所以私有文档必须先脱敏(`tools/redact.cjs`),且 suite 不要提交到 git(见 §8)。
+
+## 3. 组件总览
+
+| 组件 | 是什么 | 在哪里运行 | 谁写的 |
+|---|---|---|---|
+| **suite** | 一个题库文件夹:`dataset.json` + `evaluator.cjs`,可选 `llm-judges.cjs`、`worker.cjs`、`tools.cjs`、`policies/` | 只是文件 | 你 |
+| **Runner** (`runner/run.cjs`) | 总指挥:同步题库、启动实验、等结果、验证、写汇总分数 | 你的电脑(Electron 进程) | 通用 |
+| **Worker** (`runner/agentWorker.cjs`) | 做一道题:在隔离沙箱里跑真实 AgentLoop,支持多轮 | 你的电脑(Runner 启动的子进程) | 通用 |
+| **suite 钩子** (`suites/<名>/worker.cjs`) | 给 Worker 准备本 suite 特有的东西:知识库、检索、人设、假工具 | 在 Worker 进程里 | 你 |
+| **AgentLoop** | ClanKit 真实的 Agent 引擎 | 在 Worker 进程里 | 产品代码 |
+| **loopObserver** (`electron/agent/observability/`) | 给 AgentLoop 装探头,自动生成 Trace 节点 | 在 Worker / App 进程里 | 产品代码 |
+| **Langfuse** | 存放题库、实验、Trace、分数,并触发评分 | Docker | 现成服务 |
+| **Lambda** (`lambda/`) | 运行你的 `evaluator.cjs` 的容器 | Docker,和 Langfuse 同一套 | 现成的运行环境 |
+| **LLM 判官** (`llm-judges.cjs`) | 提示词 + 输出定义,由 Langfuse 调模型打分 | Langfuse 触发,模型在服务商那边 | 你 |
+| **tools/** | 通用工具:文档脱敏、快照、证据标注校验 | 你的电脑(离线脚本) | 通用 |
+
+## 4. 一次评测的总流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You as 你(终端)
+    participant R as Runner<br/>run.cjs
+    participant LF as Langfuse<br/>(API + 存储)
+    participant W as Worker 子进程<br/>agentWorker.cjs
+    participant A as AgentLoop<br/>+ loopObserver
+    participant M as 模型 API
+    participant L as Lambda<br/>(evaluator.cjs)
+    participant J as LLM 判官
+
+    You->>R: electron run.cjs <suite> [--items q01,q02]
+    R->>R: 1. 读 dataset.json / evaluator.cjs / llm-judges.cjs
+    opt suite 的 worker.cjs 定义了 prepareSuite
+        R->>W: 2b. --prepare:建一次共享数据(例如知识库)
+        W-->>R: sharedDataDir
+    end
+    R->>LF: 3. 同步 Dataset(题目 + 标准答案)
+    R->>LF: 4. 创建/更新 Evaluator、判官和各自的 Rule
+    R->>LF: 5. 开始 Experiment,创建根节点 experiment-item-run
+    loop 每道题(串行)
+        R->>W: 启动子进程(带 trace 位置、session、共享目录)
+        W->>W: prepareRun:检索 / 人设 / 工具
+        loop 每个用户轮次(多轮题可能有多轮)
+            W->>A: withIsolatedAgentLoop → run(消息, ragContext)
+            loop AgentLoop 的每一步
+                A->>M: 调用模型
+                M-->>A: 回复(可能要求调工具)
+                A-->>LF: GENERATION / TOOL 节点
+            end
+        end
+        W-->>R: result.json(回答、轮次、工具调用、检索结果)
+        R->>LF: 把结果作为根节点 output 提交
+    end
+    Note over LF,J: 以下由 Langfuse 异步完成
+    alt 题的 metadata.evaluator = code
+        LF->>L: 运行 evaluate(ctx)
+        L-->>LF: run_completed / tool_use_correct / decision_correct / ...
+    else metadata.evaluator = llm
+        LF->>J: 判官提示词 + 变量
+        J-->>LF: decision / facts / faithfulness
+    end
+    loop 每 1.5 秒,最多 90 次
+        R->>LF: 查 Trace 树和分数是否已入库
+    end
+    R->>LF: 7a. 写 0/1 的 decision_correct;把判官分数镜像成统一名字
+    R->>LF: 7b. 写整次运行的汇总分(例如 F1)
+    R-->>You: 8. 打印分数和链接,写 summary.json
+```
+
+## 5. 两条评分路径与统一分数名
+
+同一个题库里,每道题通过 `metadata.evaluator` 选择评分方式。
+
+```mermaid
+flowchart LR
+    ITEM["一道题的结果<br/>(根节点 output)"] --> SW{"metadata.evaluator"}
+    SW -->|"code"| CODE["Lambda 里运行 evaluator.cjs<br/>规则:正则、字符串、工具调用顺序、检索召回"]
+    SW -->|"llm"| LLM["LLM 判官 (llm-judges.cjs)<br/>decision 盲标 / facts / faithfulness"]
+
+    CODE --> S1["run_completed<br/>tool_use_correct<br/>decision_correct<br/>facts_covered<br/>retrieval_recall_at_3<br/>retrieval_rr"]
+    LLM --> S2["判官分数<br/>名字 = 判官名,Langfuse 决定,不可改"]
+
+    S2 -->|"Runner 镜像 (unifiedScoreName)"| U["decision_correct<br/>facts_covered<br/>faithfulness"]
+    S1 --> COL["同一列,可直接求平均<br/>comment 里写明 grader: code / llm"]
+    U --> COL
+    COL --> RUNSCORE["Runner 汇总:<br/>decision_macro_f1 等<br/>(写在 Experiment 上)"]
+```
+
+要点:
+
+- **规则分(code)** 便宜、确定,但只会匹配字符串和结构。适合"工具调用对不对、有没有越权、检索命中没有"。
+- **判官分(llm)** 能理解改写,但有随机性,也会错。适合"回复是否忠实于文档、事实是否覆盖"。
+- **decision 判官是盲标**:它看不到期望标签,只说出回复做了什么(`ANSWER` / `REFUSE` / `ESCALATE`)。Runner 再和期望标签比较,写成 0/1 分。这样判官不会被答案带偏。
+- **统一分数名**:Langfuse 把判官分数命名为判官的名字且不能改,所以 Runner 把数值再写一份到统一名字下(`decision_correct`、`facts_covered`、`faithfulness`),两种评分方式的结果落在同一列。
+- 可选分数(`optionalScoreNames`)只在适用的题上出现,不适用的题**不打 0**。
+- 判官分数只覆盖 `llm` 题。比如 `faithfulness` 不会出现在 `code` 题上,看平均值时要注意分母。
+
+## 6. Worker 内部:一道题怎么跑(含多轮)
+
+```mermaid
+flowchart TB
+    START["Worker 启动<br/>临时 appData + 工作区"] --> PREP["suite 钩子 prepareRun<br/>返回 configPatch / prompt / agentPrompts /<br/>ragContext / retrieveFor / tools / output"]
+    PREP --> TRACE["初始化 tracing<br/>接上 Runner 传来的 trace 位置和 session"]
+    TRACE --> PLAN["turnPlan:<br/>input.history 预置历史<br/>input.prompt + input.turns = 每个用户轮次"]
+    PLAN --> T0["轮次 0<br/>用钩子给的 ragContext"]
+    T0 --> LOOP0["新建 AgentLoop 运行"]
+    LOOP0 --> MORE{"还有后续轮次?"}
+    MORE -->|"是"| RET["retrieveFor(本轮用户消息)<br/>和 App 一样只用最后一条用户消息检索"]
+    RET --> LOOPN["新建 AgentLoop 运行<br/>带上之前所有轮次的问答"]
+    LOOPN --> MORE
+    MORE -->|"否 / 超时 / 达到迭代上限"| OUT["result.json"]
+    OUT --> FIELDS["response 最后一轮回复<br/>question 判官看到的完整对话<br/>turns 每轮 user / response / retrieval<br/>events 工具调用,带 turn 编号<br/>files 工作区文本文件"]
+```
+
+- 每个用户轮次新建一个 AgentLoop,和 App 对每条消息新建 loop 的做法一致。
+- 检索只用**最后一条用户消息**(和 App 的 `queryRagContext` 一致)。所以追问"那它多少钱?"这类省略主语的话,检索可能找不到内容。这正是多轮题要测的东西之一。
+- 检索指标(`retrieval_recall_at_3`、`retrieval_rr`)只看**最后一轮**的前 3 个结果,而 Agent 实际拿到的是前 5 个。
+
+## 7. 一次运行在 Langfuse 里留下什么
+
+一道题 = 一条 **Trace**,是一棵树:
+
+```
+experiment-item-run         ← Langfuse 实验 SDK 创建的根节点
+│                              output = Worker 返回的结果(评分代码读的就是它)
+│                              scores = Lambda 或判官写回的分数,以及 Runner 补写的分数
+└── agent.run  (AGENT)      ← loopObserver 包住 loop.run 创建(多轮题每轮一个)
+    ├── llm.request (GENERATION)   第 1 次模型调用(含 token 用量)
+    ├── <工具名> (TOOL)            工具调用
+    └── llm.request (GENERATION)   第 2 次模型调用
+```
+
+Agent 的节点为什么能挂到实验根节点下面?Runner 在启动 Worker 前,把"当前 Trace 位置"通过环境变量
+`CLANKIT_EVAL_TRACE_CONTEXT` 传给子进程,Worker 用它作为起点(OpenTelemetry 的上下文传播)。
+
+**Session**:一次实验运行 = 一个 Session(`eval:<suite>/<时间>`),同一次运行里所有题的 Trace 都归在里面,
+在 Langfuse 的 Sessions 页面能按"一次考试"查看。runner 用 `propagateAttributes` 在实验调用外层设置,
+Worker 是独立进程,所以通过环境变量 `CLANKIT_EVAL_TRACE_ATTRIBUTES` 再设置一次(Trace 上下文传播只带父子关系,不带 session)。
+**User**:所有评测 trace 的 userId 固定为 `clankit-eval`(`run.cjs` 的 `EVAL_USER_ID`),在 Langfuse 的 Users 页面里能和真实使用区分开;不要往里放个人信息。
+运行结束时会回查 Langfuse,确认 session 和 user 都已存储。
+**Tags 和 Version**:每条 Trace 的 tags 是 `eval`、`<suite 名>`,再加上题目 metadata 里的 `category:<类别>` 和 `grader:<code|llm>`;`version` 是这次运行的名字(`<suite>/<开始时间>`)。Langfuse 的分数没有 session,所以 Dashboard 里要按**分数视图的 "Trace Version"** 分组才能得到"每次运行一行",按 Session Id 分组会全部显示成 n/a。Trace 的 tags 取自根节点,所以 runner 是在实验根节点上直接设置的(`applyTraceTags`),只在子进程里设置不会生效。Dashboard 的 Tags 维度是整个 tag 组合,所以"按类别"的行是 类别 × 评分方式 的组合。
+
+**Dataset item id**:`dataset.json` 设 `"readableIds": true` 时,Langfuse 里的 item id 是 `<dataset名>-<题id>`(如 `my-suite-v1-q01`),按序排列;不设则是哈希,列表看起来是乱序。
+
+> AgentLoop 里 Trace 节点是怎么产生的,见 `electron/agent/observability/loopObserver.js`,配置见 `docs/LANGFUSE.md`。
+> 没开启 Langfuse 时这些"探头"一个都不会装,Agent 原样运行。
+
+## 8. 数据在各环节的形状(最重要的约定)
+
+```
+dataset.json 的一道题                  Worker 返回(= 根节点 output)           evaluator 收到的 ctx
+─────────────────────────             ──────────────────────────────         ─────────────────────────────
+id: "sum-to-file"                     itemId, outcome                         ctx.observation.input
+input.prompt: "写 result.txt..."      response  (最后一轮回复)                  ctx.observation.output  ← 左边这一列
+input.files: {…预置文件…}              question  (判官看到的完整对话)            ctx.experiment.itemExpectedOutput
+input.history / input.turns (多轮)    turns     (每轮 user/response/retrieval)  = dataset.json 的 expectedOutput
+expectedOutput: {…}                   events    (工具调用 + 结果,带 turn)       ctx.experiment.itemMetadata
+metadata: {evaluator: "code"|"llm"}   files     (工作区里的文本文件)             = dataset.json 的 metadata
+                                      retrieval / contextText (suite 钩子的 output)
+                                      error, traceId, durationMs
+```
+
+- **Worker 只收集证据,不打分。** 打分永远在 `evaluator.cjs` 或判官里。
+- **evaluator 不能读你电脑上的文件**(它在容器里),所以评分需要的东西必须放进 Worker 的返回值里。
+- `outcome` 取值:`completed` / `error` / `timeout` / `max_iterations` / `harness_error`(Worker 没跑起来)。
+- 发给 Langfuse 的 Trace 内容里,名为 `data` 的字符串字段会被脱敏,所以评分要读的结果别放在 `data` 键下。
+
+### 标准答案怎么写(检索类题库)
+
+- 用**证据片段**(`{doc, span}`)标注"这道题的答案在文档哪里",不要用 chunk 编号。chunk 编号会随分块参数变化,片段不会。
+- `tools/evidence.cjs` 用 App 同款分块逻辑(`MAX_CHUNK 1000`、`HARD_CHUNK_CAP 3000`、`OVERLAP 100`)校验每个片段能在文档里找到,且多文档题的片段落在不同 chunk。
+- 要证明"文档没写这件事",用 `absentTerms`:这些词在全部文档里都不能出现。
+- 检索评分看召回(`retrieval_recall_at_3`)和排名(`retrieval_rr`)。
+
+## 9. 目录结构
+
+```
+evals/
+  README.md               本文档
+  runner/                 通用代码,所有 suite 共用
+    run.cjs                 入口 + 总流程(从这里开始读)
+    suite.cjs               读取并校验一个 suite
+    datasetSync.cjs         把 dataset.json 上传到 Langfuse
+    evaluatorSource.cjs     把 evaluator.cjs 打包成 Langfuse 能存的单个脚本
+    managedEvaluation.cjs   在 Langfuse 创建 Evaluator、判官和 Rule;读回分数
+    agentWorker.cjs         子进程:在沙箱里跑一道题(含多轮),收集证据
+    verify.cjs              轮询 Langfuse,确认 Trace 树和分数都已入库
+    runnerUtils.cjs         启动子进程、路径安全检查等小工具
+    langfuse-smoke.cjs      选模型的逻辑 + 独立的链路冒烟测试
+  tools/                  离线通用工具(不属于任何一个 suite)
+    redact.cjs              文档脱敏规则 + 残留扫描
+    snapshot-docs.cjs       把源文档脱敏后复制成快照(目标目录必须被 git 忽略)
+    evidence.cjs            证据片段校验 + 召回 / 排名计算
+  suites/<名字>/          每个题库一个文件夹,只放它独有的东西
+    dataset.json            题目 + 标准答案            (必需)
+    evaluator.cjs           规则评分代码                (必需)
+    llm-judges.cjs          LLM 判官定义                (可选)
+    run-evaluator.cjs       整次运行的汇总分,如 F1      (可选)
+    worker.cjs              Worker 钩子:知识库、检索、工具  (可选)
+    agent-prompt.md         被测 Agent 的系统提示词       (可选)
+    tools.cjs               假工具(code 类型)          (可选)
+    policies/               知识库文档                   (可选)
+  lambda/                 托管评分的运行环境(见 lambda/README.md)
+  __tests__/              通用代码的测试
+```
+
+现有 suite:
+
+| suite | 用途 |
+|---|---|
+| `hello` | 最小例子:让 Agent 写文件,规则打分 |
+| `support` | 知识库客服:检索 + 回答,规则 + 判官,带 F1 |
+| `support-tools` | 给 Agent 假工具(代码工具),检查工具调用 |
+
+## 10. 怎么运行
+
+```powershell
+cd D:\workspace\ClankAI
+# 需要 Docker Desktop 已启动,且 http://localhost:3000 能打开
+& .\node_modules\electron\dist\electron.exe evals\runner\run.cjs hello
+& .\node_modules\electron\dist\electron.exe evals\runner\run.cjs support --items q01,q16   # 只跑几道题
+```
+
+- 必须用 Electron 运行(不是 `node`),因为要读 ClanKit 的加密配置。
+- `--model` 不写时默认使用 `deepseek-v4.1-flash`(定义在 `run.cjs` 的 `DEFAULT_EVAL_MODEL`),provider 取自 `config.json`。该模型名必须在你的 provider 账号下可用。
+- `--items id1,id2` 只跑指定题;完整题库仍会上传。
+- 这会调用真实模型,产生费用;有 LLM 判官的 suite 还会额外调用判官模型。
+- 前提:`config.json` 里 `langfuse.enabled` 为 true,并有 baseUrl / publicKey / secretKey。
+
+运行后终端会打印分数、Trace 链接和实验链接,并写入 `summary.json`(路径会打印)。
+每次运行的临时目录里,每道题有 `result.json` 和 worker 日志;**这些目录在系统临时文件夹里,会被清理,要长期保留的请自己复制**。
+
+## 11. 新增一个题库
+
+1. 新建 `evals/suites/<名字>/`(小写字母、数字、连字符)。
+2. 写 `dataset.json`:
+   ```json
+   {
+     "name": "my-suite-v1",
+     "version": 1,
+     "language": "en",
+     "readableIds": true,
+     "items": [
+       { "id": "case-1",
+         "input": { "prompt": "给 Agent 的任务", "files": { "data.csv": "预置文件内容" } },
+         "expectedOutput": { "任意": "你的标准答案" },
+         "metadata": { "evaluator": "code" } }
+     ]
+   }
+   ```
+   多轮题:`input.history` 是预置的历史消息,`input.prompt` 是第一个用户消息,`input.turns` 是后续用户消息。
+3. 写 `evaluator.cjs`:导出 `scoreNames`(每题都有的分数)、可选的 `optionalScoreNames`(只在部分题出现的分数)、可选的 `codeItemScoreNames`(只给 `code` 题打的分数),以及 `evaluate(ctx)`。参考 `suites/hello/evaluator.cjs`。
+4. 运行 `run.cjs <名字>`。不需要改 runner。
+5. (可选)**Worker 钩子** `worker.cjs`:`prepareSuite` 只跑一次,建共享数据(如知识库),返回 `{ sharedDataDir }`;`prepareRun` 每题运行,返回:
+   - `configPatch`:覆盖配置(如 `excludedToolNames`、`mode`)
+   - `prompt` / `agentPrompts`:用户消息与系统提示词
+   - `ragContext` / `retrieveFor(text)`:第一轮和后续轮的检索结果
+   - `tools`:用户工具(tools.json 格式,例如 `type: 'code'` 的 JavaScript 工具),并用 `configPatch.sandboxConfig.sandboxAllowList` 放行 `code_<id>`
+   - `allowAnyTool`:记录任何工具调用而不是越界就报错;其他权限请求仍会让评测报错终止
+   - `output`:合并进根节点 output 的额外证据(如检索结果)
+
+   完整例子:`suites/support/`(知识库 + 检索)、`suites/support-tools/`(两个假工具:查订单、退款)。代码工具是无状态的,"退款有没有执行"只能从记录下来的工具调用判断。
+6. (可选)**LLM 判官** `llm-judges.cjs`:导出 `judges`。每个判官有 `key`、`name`、`scoreName`、`prompt`、`variableMapping`、`outputDefinition`、`modelConfig`,可选 `unifiedScoreName`。Runner 每次运行都会把它同步到 Langfuse(内容不同就更新成新版本)。只对 `metadata.evaluator = "llm"` 的题生效。
+7. (可选)**整次运行的汇总分** `run-evaluator.cjs`:导出 `buildRunScores(pairs)`(见 `suites/support/`)。
+
+### 私有 / 敏感题库
+
+如果知识库文档含敏感内容:
+
+- 先用 `tools/snapshot-docs.cjs` 脱敏并复制成快照。它拒绝写入没被 git 忽略的目录,有残留就以退出码 1 失败。
+- 把整个 suite 目录加进 `.gitignore`,不要提交。
+- 记住判官和被测 Agent 都会把文档片段发给模型服务商,脱敏是必须的,不是可选的。
+- 脱敏规则是启发式的,**不能保证**没有漏网内容。发给服务商之前自己抽查快照。
+
+## 12. 版本、人工标注与汇总指标
+
+- **题库版本**:`dataset.json` 里的 `version` 加 git 历史。题目有不兼容改动(题意、标准答案变了)时,**换一个新的 dataset 名字**(`my-suite-v2`),不要原地覆盖。runner 会拒绝题目数量与 Langfuse 不一致的覆盖。
+- **Agent 版本**:不放在 suite 里。runner 每次运行自动把 git commit、未提交改动的哈希、模型、provider 记录到实验 metadata,用于对比两次运行。
+- **评分口径版本**:实验 metadata 里还有 `evaluatorVersion` 和 `judgeVersions`(各判官的版本)。这些变了,两次运行的分数就不可直接比较(例如改了召回的 K),画趋势图时要在这里断开。
+- **整次运行的汇总指标(已实现)**:Precision / Recall / F1 这类指标要所有题的结果,不能在单题 evaluator 里算。suite 里的 `run-evaluator.cjs` 导出 `buildRunScores`,Runner 在所有单题分数到齐后计算,写成实验级分数。托管打分是异步的,所以汇总只能在 Runner 端做,不能在 Lambda 里做。
+- **人工标注(约定,尚未实现)**:用 Langfuse 的 Annotation Queue,把 Trace 放进队列,人在网页上打分;人工分数和机器分数一样挂在 Trace 上。需要时在 suite 里加可选的 `rubric.json`。
+- **单次运行不是结论**:LLM 输出有随机性。要比较两个版本,需要重复运行,不能拿一次分数的差距下结论。
+
+## 13. 沙箱与安全
+
+Worker 对 Agent 做了这些限制(`agentWorker.cjs`):
+
+- 使用临时的 appData 目录,不碰你真实的聊天记录和记忆。
+- 默认只给 `file_operation` 工具,并且只允许操作工作区内的绝对路径;越界会直接报错终止。suite 钩子可以用 `allowAnyTool` 放宽为"只记录",并通过 `excludedToolNames` 收窄可用工具。
+- 文件写入类操作在沙箱内自动批准,不会卡在等人确认。
+- 代码工具(`code_<id>`)在 worker 线程里的 `vm` 沙箱运行,只做纯计算;出现任何没放行的权限请求,评测直接报错终止。
+- 凭据只在内存里使用,**不会写回 `config.json`**。
+- 发给 Langfuse 的 Trace 数据会脱敏 API Key,过长内容会被截断(`loopObserver.sanitize`)。**任务内容本身会被记录**,所以评测数据要用可以存进本地 Langfuse 的内容。
+
+## 14. 常见问题
+
+| 现象 | 原因与处理 |
+|---|---|
+| `Eval failed: Waiting for unique managed scores: ...` | 评分没产生。先看 `docker logs clankit-langfuse-langfuse-worker-1`。如果有 `ENOTFOUND code-eval-invoke`,说明桥接容器没在运行:`docker start clankit-langfuse-code-eval-invoke-1`。Docker Desktop 重启后这个容器偶尔会因为文件挂载没就绪而启动失败 |
+| LLM 题的判官分数一直等不到 | 判官在 Langfuse 里调模型。检查判官的 `modelConfig`(provider / model)在 Langfuse 里是否可用,以及 langfuse worker 日志 |
+| Agent 的 outcome 是 `error`,`result.json` 里是 `404 Model not exist` | 选中的模型名对该 provider 无效。用 `--provider` 和 `--model` 显式指定 |
+| `Tracing could not start` / `Langfuse is not enabled` | `config.json` 的 `langfuse` 配置缺失或 `enabled` 不是 true |
+| 改了 `evaluator.cjs` 但分数没变化 | Langfuse 里保存了 evaluator 的副本。Runner 发现内容不同时会更新成新版本并打印说明;若仍不对,到 Langfuse 网页确认当前版本 |
+| 改了 `llm-judges.cjs` 但判官行为没变 | 同上,运行时会打印 `updated from llm-judges.cjs`。已经跑完的旧分数不会重算 |
+| 想看 Worker 的详细日志 | 运行结束时打印了 Run directory,里面每道题有 `worker.stdout.log`、`worker.stderr.log`、`result.json` |
+| 判官分数和规则分数的平均对不上 | 分母不同:`faithfulness` 只有 `llm` 题;规则分数的 comment 里有 `grader: code`,判官镜像的有 `grader: llm` |
+
+## 15. 测试
+
+```powershell
+npx vitest run evals/__tests__
+node --test evals/lambda/invoke-bridge.test.mjs
+```
+
+`evals/lambda/invoke-bridge.test.mjs` 是 `node:test` 格式,vitest 加载不了,所以要单独用 `node --test` 运行;
+如果你用 `npm test -- evals/` 一起跑,会看到这个文件加载失败,这是已知情况,不是新问题。
+
+单元测试覆盖:suite 校验、evaluator 打包后的行为、Langfuse evaluator / 判官 / rule 的创建与读分、Trace 树校验、统一分数名镜像、多轮消息拼装、证据校验、文档脱敏与快照。
+真实链路(Agent + Langfuse + Lambda + 判官)用 `run.cjs hello` 或 `run.cjs support` 验证。
+suite 自己的测试放在 `suites/<名>/__tests__/`。
+
+## 计划中的评测:skill 加载方式
+
+当前 `load_skill` 每次调用都会重新返回 skill 全文(`agentLoop.js` 三处分支,不去重),提示里还要求"匹配就必须先调用"。
+计划改为"只加载一次,已加载则不再返回全文;不存在/丢失(如上下文压缩后)再加载",并用一个评测 suite 对比改动前后。
+
+可直接用的埋点数据(`loopObserver.js`):
+- TOOL 节点名 `skill:<id>`,`metadata.skillId` / `metadata.reason`
+- agent 根节点 `metadata.skillsAvailable` / `skillsLoaded` / `skillCallCount` / `skillsPreloaded`
+- 重复加载次数 = `skillCallCount` - `skillsLoaded` 去重后的数量
+
+评测要点:同一任务多轮触发同一 skill,断言重复加载次数、最终任务正确性、token 用量(基线 vs 改动后)。
+注意:当前 worker 的 `enabledSkills` 传的是空数组,suite 需要先支持注入 skill。

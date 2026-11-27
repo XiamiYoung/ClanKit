@@ -1187,6 +1187,7 @@ ipcMain.handle('agent:run-additional', async (event, {
     loopConfig.chatId              = chatId
     _attachContextDeps(loopConfig, groupCfg)
     loopConfig.mode                = meta.mode || 'chat'
+    loopConfig.chatTitle = meta.chatTitle || null
     loopConfig.chatWorkingPath     = meta.chatWorkingPath || null
     loopConfig.aiDocEnabled          = meta.aiDocEnabled !== false
     loopConfig.modeTransitionPending = meta.modeTransitionPending || null
@@ -2848,6 +2849,7 @@ ipcMain.handle('agent:send-message', async (event, {
       if (targetChatMeta.effort) loopConfig.effort = targetChatMeta.effort
       loopConfig.smtpConfig = fullCfg.smtp || null
       loopConfig.mode = targetChatMeta.mode || 'chat'
+      loopConfig.chatTitle = targetChatMeta.chatTitle || null
       loopConfig.chatWorkingPath = targetChatMeta.chatWorkingPath || null
       loopConfig.aiDocEnabled = targetChatMeta.aiDocEnabled !== false
       loopConfig.modeTransitionPending = targetChatMeta.modeTransitionPending || null

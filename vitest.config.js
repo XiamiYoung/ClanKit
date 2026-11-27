@@ -18,7 +18,7 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
-      exclude: [...configDefaults.exclude, '**/.claude/worktrees/**', '**/.worktrees/**'],
+      exclude: [...configDefaults.exclude, '**/.claude/worktrees/**', 'evals/lambda/**', '**/.worktrees/**'],
       // Hook Module.prototype.require BEFORE every test file's top-level body
       // so `require('electron')` is intercepted regardless of whether it goes
       // through Vitest's transformer, Node's native CJS loader, or a

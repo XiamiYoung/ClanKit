@@ -814,6 +814,7 @@ app.on('before-quit', (e) => {
   }
 
   Promise.all([
+    withTimeout(require('./agent/observability/tracing').shutdownTracing(), 4000, 'tracing'),
     withTimeout(require('./ipc/voice').stopLocalServer(), 2000, 'voice'),
     withTimeout(mcpManager.stopAll(), 3000, 'mcp'),
     withTimeout(Promise.resolve().then(() => imBridge.stop()), 1000, 'imBridge'),

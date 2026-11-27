@@ -1,0 +1,19 @@
+{
+  "name": "hello-v1",
+  "version": 1,
+  "description": "Minimal example suite: write the sum of two numbers to a file.",
+  "language": "en",
+  "items": [
+    {
+      "id": "sum-to-file",
+      "input": {
+        "prompt": "Create a file named result.txt in the working directory. It must contain only the sum of 17 and 25, with no other text.",
+        "files": {}
+      },
+      "expectedOutput": {
+        "file": "result.txt",
+        "content": "42"
+      }
+    }
+  ]
+}
