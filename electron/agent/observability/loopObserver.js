@@ -34,8 +34,15 @@ function sanitize(value, secrets = [], seen = new WeakSet(), key = '') {
 // Telemetry must never change the result or cause agent work to run twice.
 function safely(fn) { try { return fn() } catch { return undefined } }
 
+// Optional local copy of every model request (used by the eval driver). Receives sanitized data only.
+let generationSink = null
+function setGenerationSink(fn) { generationSink = fn || null }
+
 function collectResponse(state, response, provider) {
   if (provider === 'openai') {
+    // Cached input is reported separately so usage totals sent to Langfuse stay unchanged.
+    const cached = response.usage?.prompt_tokens_details?.cached_tokens ?? response.usage?.prompt_cache_hit_tokens
+    if (Number.isFinite(cached)) state.cachedInput = cached
     if (response.usage) state.usage = {
       input: response.usage.prompt_tokens,
       output: response.usage.completion_tokens,
@@ -131,9 +138,11 @@ function wrapModelMethod(target, method, provider) {
     const run = runs.getStore()
     if (!run) return original.apply(this, args)
     const params = args[0] || {}
+    const startedAt = Date.now()
+    const input = safely(() => sanitize(params, run.secrets))
     const generation = safely(() => run.root.startObservation('llm.request', {
       model: params.model,
-      input: sanitize(params, run.secrets),
+      input,
       metadata: { provider, attempt: ++run.attempt },
     }, { asType: 'generation' }))
     if (!generation) return original.apply(this, args)
@@ -150,6 +159,11 @@ function wrapModelMethod(target, method, provider) {
           cache_read_input_tokens: state.usage.cache_read_input_tokens,
           cache_creation_input_tokens: state.usage.cache_creation_input_tokens,
         } : state.usage
+        safely(() => generationSink?.({
+          provider, model: params.model, input, usage, startedAt, durationMs: Date.now() - startedAt,
+          cachedInput: state.cachedInput ?? usage.cache_read_input_tokens ?? null,
+          error: error ? sanitize(error.message || String(error), run.secrets) : null,
+        }))
         generation.update({
           output: sanitize(buildGenerationOutput(state, provider), run.secrets),
           usageDetails: Object.fromEntries(Object.entries(usage).filter(([, v]) => Number.isFinite(v))),
@@ -314,4 +328,4 @@ function instrumentLoop(loop, metadata = {}) {
   }
 }
 
-module.exports = { instrumentLoop, sanitize, buildGenerationOutput, buildTraceAttributes }
+module.exports = { instrumentLoop, sanitize, buildGenerationOutput, buildTraceAttributes, setGenerationSink }

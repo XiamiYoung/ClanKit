@@ -299,3 +299,32 @@ describe('trace attributes', () => {
     expect(String(root.attributes['langfuse.trace.tags'])).toContain('agent:Clank')
   })
 })
+
+describe('generation sink', () => {
+  const create = async () => ({ choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 20, completion_tokens: 4, prompt_cache_hit_tokens: 8 } })
+  const call = async function () {
+    await this.anthropicClient.getClient().chat.completions.create({ model: 'test-model', messages: [{ role: 'user', content: 'hi' }] })
+    return 'ok'
+  }
+
+  it('receives model input and usage', async () => {
+    const records = []
+    observer.setGenerationSink(record => records.push(record))
+    const loop = fixture(create, call)
+    observer.instrumentLoop(loop, {})
+    await loop.run([], [], [], () => {})
+    observer.setGenerationSink(null)
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({ provider: 'openai', model: 'test-model', usage: { input: 20, output: 4 }, cachedInput: 8, error: null })
+    expect(records[0].input.messages[0].content).toBe('hi')
+    expect(records[0].durationMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('a throwing sink does not change the model result', async () => {
+    observer.setGenerationSink(() => { throw new Error('sink broke') })
+    const loop = fixture(create, call)
+    observer.instrumentLoop(loop, {})
+    await expect(loop.run([], [], [], () => {})).resolves.toBe('ok')
+    observer.setGenerationSink(null)
+  })
+})

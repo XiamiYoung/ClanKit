@@ -44,4 +44,6 @@ async function shutdownTracing() {
   try { await sdk?.shutdown() } catch { logger.warn('[tracing] trace shutdown failed') }
 }
 
-module.exports = { initializeTracing, enableLoopTracing, flushTracing, shutdownTracing }
+function setGenerationSink(fn) { require('./loopObserver').setGenerationSink(fn) }
+
+module.exports = { initializeTracing, enableLoopTracing, flushTracing, shutdownTracing, setGenerationSink }
