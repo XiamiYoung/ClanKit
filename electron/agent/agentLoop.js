@@ -30,6 +30,7 @@ const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunne
 // Extracted modules
 const spb = require('./systemPromptBuilder')
 const { recentUserTexts } = require('./replyLanguage')
+const { measureContext } = require('./contextBreakdown')
 const mc  = require('./messageConverter')
 const te  = require('./toolExecutor')
 const { STREAM_OUTPUT_CAP_BYTES, RUNAWAY_TRUNCATE_TAIL_BYTES, shouldAbortRunaway, buildAbortedMessageText } = require('./runawayCap')
@@ -1219,6 +1220,7 @@ class AgentLoop {
 
         this.contextSnapshot = {
           systemPrompt,
+          usage: measureContext({ systemPrompt, tools: allTools, messages: conversationMessages }),
           systemPromptCore: spb.stripInfraFromPrompt(systemPrompt),
           memorySections: _memorySections,
           agents: {
