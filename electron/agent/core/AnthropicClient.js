@@ -2,6 +2,7 @@
  * AnthropicClient — singleton wrapper around the Anthropic SDK.
  * Handles client construction, model resolution, and token counting.
  */
+const { estimateTokens } = require('./tokenEstimate')
 const Anthropic = require('@anthropic-ai/sdk')
 const { logger } = require('../../logger')
 
@@ -146,7 +147,7 @@ class AnthropicClient {
       // Fallback: rough estimate ~4 chars per token
       logger.warn('Token count API failed, using estimate', err.message)
       const text = JSON.stringify(messages) + (system || '')
-      return Math.ceil(text.length / 4)
+      return estimateTokens(text)
     }
   }
 }

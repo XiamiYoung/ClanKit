@@ -5,6 +5,15 @@
  * utility model; the result is merged into the stored running summary.
  */
 
+const { createHash } = require('crypto')
+
+/** Identifies the turns a summary was made from, so an edit or deletion is noticed. */
+function _digest(msgs) {
+  const text = content => typeof content === 'string' ? content
+    : (Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => b.text) : [])
+  return createHash('sha1').update(JSON.stringify(msgs.map(m => [m.role, text(m.content)]))).digest('hex')
+}
+
 function _renderForSummary(msgs) {
   return msgs.map(m => {
     const who = m.role === 'user' ? (m.agentName ? m.agentName : 'User') : (m.agentName || 'Assistant')
@@ -23,10 +32,13 @@ async function ensureSummary({ chatId, agentKey, evicted, chatStore, utilityMode
   // prefix of the conversation, so evicted.slice(priorCount) is exactly the
   // turns evicted since the last summary.
   const prior = chatStore.getRunningSummary(chatId, agentKey) // { text, uptoCount } | null
-  const priorText = typeof prior?.text === 'string' ? prior.text.trim() : ''
-  const priorCount = priorText ? prior?.uptoCount || 0 : 0
-
   const all = evicted || []
+  const storedCount = prior?.uptoCount || 0
+  // Summaries saved before digests existed are trusted as long as the history has not become shorter.
+  const current = storedCount <= all.length && (!prior?.digest || prior.digest === _digest(all.slice(0, storedCount)))
+  const priorText = current && typeof prior?.text === 'string' ? prior.text.trim() : ''
+  const priorCount = priorText ? storedCount : 0
+
   const fresh = all.slice(priorCount)
   if (fresh.length === 0) {
     return { strategy: 'text', summaryBlock: priorText }
@@ -48,7 +60,7 @@ async function ensureSummary({ chatId, agentKey, evicted, chatStore, utilityMode
     return { strategy: 'text', summaryBlock: priorText, unsummarized: fresh }
   }
 
-  chatStore.saveRunningSummary(chatId, agentKey, { text: summaryBlock, uptoCount: all.length })
+  chatStore.saveRunningSummary(chatId, agentKey, { text: summaryBlock, uptoCount: all.length, digest: _digest(all) })
   return { strategy: 'text', summaryBlock }
 }
 

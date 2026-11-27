@@ -28,6 +28,8 @@ const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
 const { HistoryIndex } = require('../memory/HistoryIndex')
 const { accumulateUsage } = require('./store')
+const { utilityUsage } = require('../agent/core/utilityUsage')
+const { buildExtractionInput } = require('../agent/core/memoryWindow')
 const { getInstance: getChatStore } = require('../chat/ChatStore')
 const { queryRAG } = require('./knowledge')
 const { createChunkAccumulator } = require('../agent/chunkAccumulator')
@@ -192,7 +194,7 @@ function readMemoryFileSync(agentId, agentType) {
  * Medium-confidence (0.5–0.8): stored as pending facts for conversational confirmation.
  * Low-confidence (<0.5): discarded (filtered out in MemoryExtractor).
  */
-async function runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants) {
+async function runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants, sinceCount = 0) {
   try {
     // Use the globally configured utility model — supports all providers.
     const um = config.utilityModel
@@ -222,24 +224,9 @@ async function runMemoryExtraction(event, chatId, messages, config, agentPrompts
       providerType: um.provider,
     })
 
-    // Extract last user message + last assistant response
-    const reversed = [...messages].reverse()
-    const lastUser = reversed.find(m => m.role === 'user')
-    const lastAssistant = reversed.find(m => m.role === 'assistant')
-    if (!lastUser || !lastAssistant) {
-      logger.debug('[Memory] skip: no user+assistant pair', { chatId })
-      return
-    }
-
-    const lastUserText = typeof lastUser.content === 'string'
-      ? lastUser.content
-      : (Array.isArray(lastUser.content) ? lastUser.content.filter(b => b.type === 'text').map(b => b.text).join(' ') : '')
-    const lastAssistantText = typeof lastAssistant.content === 'string'
-      ? lastAssistant.content
-      : (Array.isArray(lastAssistant.content) ? lastAssistant.content.filter(b => b.type === 'text').map(b => b.text).join(' ') : '')
-
-    if (!lastUserText.trim() || !lastAssistantText.trim()) {
-      logger.debug('[Memory] skip: empty text', { chatId })
+    const { user: userText, assistant: assistantText } = buildExtractionInput(messages, sinceCount)
+    if (!userText || !assistantText) {
+      logger.debug('[Memory] skip: no user+assistant text', { chatId })
       return
     }
 
@@ -260,8 +247,8 @@ async function runMemoryExtraction(event, chatId, messages, config, agentPrompts
     const systemMemoryContent = readMemoryFileSync(systemAgentId, 'system')
 
     const suggestions = await extractor.extract({
-      lastUserMessage: lastUserText,
-      lastAssistantMessage: lastAssistantText,
+      lastUserMessage: userText,
+      lastAssistantMessage: assistantText,
       userMemoryContent,
       systemMemoryContent,
       userAgentId,
@@ -492,7 +479,9 @@ function _fallbackContextWindow(modelId, providerType) {
 
 // One-shot utility-model text caller for self-built summarization. Mirrors the
 // agent:enhance-prompt resolution. Returns async ({ system, prompt }) => string.
-function _buildUtilityModelCaller(config) {
+function _buildUtilityModelCaller(config, chatId) {
+  // Summaries cost tokens too, so they count toward the chat that asked for them.
+  const record = response => { accumulateUsage(chatId, utilityUsage(response)).catch(() => {}) }
   return async ({ system, prompt }) => {
     let um = (config.utilityModel?.provider && config.utilityModel?.model) ? config.utilityModel : null
     if (!um) {
@@ -510,6 +499,7 @@ function _buildUtilityModelCaller(config) {
       const { GoogleGenAI } = require('@google/genai')
       const gc = new GoogleGenAI({ apiKey: pc.apiKey })
       const resp = await gc.models.generateContent({ model: um.model, contents: `${system}\n\n${prompt}` })
+      record(resp)
       return resp.candidates?.[0]?.content?.parts?.[0]?.text || ''
     }
     const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter'
@@ -524,11 +514,13 @@ function _buildUtilityModelCaller(config) {
         model: um.model, ...oai.tokenLimit(maxTokens),
         messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       })
+      record(r)
       return r.choices?.[0]?.message?.content || ''
     }
     const { AnthropicClient } = require('../agent/core/AnthropicClient')
     const client = new AnthropicClient({ apiKey: pc.apiKey, baseURL: pc.baseURL.replace(/\/+$/, ''), customModel: um.model, _scenario: 'context-summary' }).getClient()
     const r = await client.messages.create({ model: um.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: prompt }] })
+    record(r)
     return r.content.filter(b => b.type === 'text').map(b => b.text).join('')
   }
 }
@@ -556,7 +548,7 @@ function _buildPersistLearnedWindow(providerType) {
 function _attachContextDeps(loopConfig, fullConfig) {
   try {
     loopConfig.chatStore = getChatStore(ds.paths().DATA_DIR)
-    loopConfig.utilityModelCaller = _buildUtilityModelCaller(fullConfig)
+    loopConfig.utilityModelCaller = _buildUtilityModelCaller(fullConfig, loopConfig.chatId)
     const pType = loopConfig.provider?.type || loopConfig._resolvedProvider
       || loopConfig.defaultProvider || fullConfig.defaultProvider
     loopConfig.persistLearnedWindow = _buildPersistLearnedWindow(pType)
@@ -1085,7 +1077,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
       if (messages.length - prevCount >= 10) {
         lastExtractedMsgCount.set(chatId, messages.length)
         const groupParticipants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-        runMemoryExtraction(event, chatId, messages, config, agentRuns[0].agentPrompts || agentPrompts, groupParticipants)
+        runMemoryExtraction(event, chatId, messages, config, agentRuns[0].agentPrompts || agentPrompts, groupParticipants, prevCount)
       }
     }
 
@@ -1187,7 +1179,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
       const singleParticipants = agentPrompts?.systemAgentId
         ? [{ id: agentPrompts.systemAgentId, name: agentPrompts.groupChatContext?.agentName || 'Assistant', type: 'system' }]
         : null
-      runMemoryExtraction(event, chatId, messages, config, agentPrompts, singleParticipants)
+      runMemoryExtraction(event, chatId, messages, config, agentPrompts, singleParticipants, prevCount)
     }
     return { success: true, result }
   } catch (err) {
@@ -1504,7 +1496,7 @@ ipcMain.handle('agent:compact', (event, chatId) => {
 
 ipcMain.handle('agent:compact-standalone', async (event, { chatId, messages, config, enabledAgents, enabledSkills }) => {
   logger.agent('Standalone compaction requested', { chatId, msgCount: messages?.length })
-  const loopConfig = { ...config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR, dataPath: ds.paths().DATA_DIR }
+  const loopConfig = { ...config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR, dataPath: ds.paths().DATA_DIR, chatId }
   // Non-Anthropic compaction summarizes via the utility model — attach it.
   _attachContextDeps(loopConfig, config)
   // Registration key: synthetic prefix so this standalone-compaction loop
@@ -3356,7 +3348,7 @@ ipcMain.handle('agent:send-message', async (event, {
         if ((messages || []).length - prevCount >= 10) {
           lastExtractedMsgCount.set(chatId, (messages || []).length)
           const participants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-          runMemoryExtraction(event, chatId, messages || [], fullCfg, agentRuns[0].agentPrompts || {}, participants)
+          runMemoryExtraction(event, chatId, trackMessages, fullCfg, agentRuns[0].agentPrompts || {}, participants, prevCount)
         }
 
         if (!event.sender.isDestroyed()) {
@@ -3477,7 +3469,7 @@ ipcMain.handle('agent:send-message', async (event, {
       if ((messages || []).length - prevCount >= 10 && agentRuns.length > 0) {
         lastExtractedMsgCount.set(chatId, (messages || []).length)
         const groupParticipants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-        runMemoryExtraction(event, chatId, messages || [], fullCfg, agentRuns[0].agentPrompts || {}, groupParticipants)
+        runMemoryExtraction(event, chatId, trackMessages, fullCfg, agentRuns[0].agentPrompts || {}, groupParticipants, prevCount)
       }
 
       if (!event.sender.isDestroyed()) {

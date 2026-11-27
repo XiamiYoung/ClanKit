@@ -571,6 +571,14 @@ describe('useSendMessage', () => {
 import { buildToolLog } from '../useSendMessage'
 
 describe('buildToolLog', () => {
+  it('keeps the start and the end of a long output and says how much is left out', () => {
+    const log = buildToolLog([{ name: 'x', input: {}, output: 'HEAD' + 'a'.repeat(3000) + 'TAIL' }])
+    expect(log).toContain('HEAD')
+    expect(log).toContain('TAIL')
+    expect(log).toContain('[truncated: 2208 chars omitted]')
+    expect(log.length).toBeLessThan(1000)
+  })
+
   it('returns empty string for empty/null segments', () => {
     expect(buildToolLog(null)).toBe('')
     expect(buildToolLog([])).toBe('')

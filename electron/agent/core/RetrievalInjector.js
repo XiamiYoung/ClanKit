@@ -10,6 +10,7 @@
  * Messages at the assembler are stripped to { role, content } (no ids), so the
  * verbatim-window dedup is by normalized content, not id.
  */
+const { estimateTokens } = require('./tokenEstimate')
 
 const FTS_LIMIT = 12
 const MAX_TERMS = 24
@@ -66,7 +67,7 @@ async function retrieve({ chatId, query, excludeContents, budget, chatStore }) {
   for (const m of relevant) {
     const who = m.role === 'user' ? (m.agentName || 'User') : (m.agentName || 'Assistant')
     const line = `${who}: ${m.content}`
-    const lineTokens = Math.ceil(line.length / 4)
+    const lineTokens = estimateTokens(line)
     if (usedTokens + lineTokens > budget) break
     lines.push(line)
     usedTokens += lineTokens

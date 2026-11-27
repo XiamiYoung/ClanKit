@@ -8,6 +8,8 @@
  */
 const SPLIT = { verbatim: 0.50, summary: 0.25, retrieval: 0.15, headroom: 0.10 }
 const FALLBACK_DEFAULT = 128000
+// A very large window is room to work in, not history to resend on every request.
+const CAPS = { verbatim: 120000, summary: 16000, retrieval: 20000 }
 
 // modelId -> learned ceiling (tokens). Module-level: shared across the session.
 const _learned = new Map()
@@ -35,9 +37,9 @@ function resolveBudget({ modelId, providerType, modelContextWindow }) {
   }
   return {
     window, source,
-    verbatimBudget:   Math.round(window * SPLIT.verbatim),
-    summaryReserve:   Math.round(window * SPLIT.summary),
-    retrievalReserve: Math.round(window * SPLIT.retrieval),
+    verbatimBudget:   Math.min(Math.round(window * SPLIT.verbatim), CAPS.verbatim),
+    summaryReserve:   Math.min(Math.round(window * SPLIT.summary), CAPS.summary),
+    retrievalReserve: Math.min(Math.round(window * SPLIT.retrieval), CAPS.retrieval),
     headroom:         Math.round(window * SPLIT.headroom),
   }
 }
