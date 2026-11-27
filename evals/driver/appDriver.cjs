@@ -41,8 +41,13 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
   const agentIds = scenario.chat.agentIds
   const isGroup = scenario.chat.type === 'group'
   if (isGroup !== agentIds.length > 1) throw new Error(`Chat type "${scenario.chat.type}" does not match ${agentIds.length} agent(s)`)
+  // As in the app, system banners are shown but not stored.
+  const save = messages => {
+    const stored = messages.filter(message => message.role !== 'system')
+    if (stored.length) onTurnSaved?.(stored)
+  }
   const transcript = createTranscript(seedMessages(scenario.history, agentIds[0]))
-  if (transcript.messages.length) onTurnSaved?.([...transcript.messages])
+  if (transcript.messages.length) save([...transcript.messages])
   const events = []
   const turns = []
   const violations = []
@@ -55,7 +60,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     if (step?.compact) {
       const before = transcript.messages.length
       await compact({ invoke, builders, transcript, chat, agentIds, scenario, compactConfig, events, turnIndex: turnIndex + 1 })
-      onTurnSaved?.(transcript.messages.slice(before))
+      save(transcript.messages.slice(before))
       continue
     }
     turnIndex++
@@ -131,7 +136,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       response: replies.map(message => message.content).filter(Boolean).join('\n\n'),
       replies: replies.filter(message => message.content).map(message => ({ agentId: message.agentId, content: message.content })),
     })
-    onTurnSaved?.(transcript.messages.slice(first))
+    save(transcript.messages.slice(first))
     outcome = result.outcome
     error = result.error
     if (outcome !== 'completed') break // later turns would build on a broken reply

@@ -64,7 +64,11 @@ describe('group chats and preset history', () => {
 
   it('compacts each agent and sends the summary afterwards', async () => {
     const { invoke, calls } = fakeInvoke([...reply('a', 'after'), done()])
-    const result = await run(invoke, { history: [{ role: 'user', content: 'old' }], userTurns: [{ compact: true }, 'question'] }, { compactConfig: agentId => ({ agentId }) })
+    const saved = []
+    const result = await run(invoke, { history: [{ role: 'user', content: 'old' }], userTurns: [{ compact: true }, 'question'] }, { compactConfig: agentId => ({ agentId }), onTurnSaved: messages => saved.push(...messages) })
+    // The banner stays in memory only; the chat database holds user and assistant rows.
+    expect(saved.map(m => m.role).filter(role => role === 'system')).toEqual([])
+    expect(saved.map(m => m.content)).toContain('SUMMARY')
     const compactions = calls.filter(c => c.channel === 'agent:compact-standalone')
     expect(compactions.map(c => c.payload.config.agentId)).toEqual(['a', 'b'])
     expect(calls.at(-1).payload.messages.map(m => m.content)).toContain('SUMMARY')
