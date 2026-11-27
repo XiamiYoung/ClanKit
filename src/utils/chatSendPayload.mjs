@@ -28,6 +28,8 @@ export function buildToolLog(toolSegs) {
  * from previous agents.
  */
 export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
+  // A turn that ended in an error may have been rejected because of its files: do not send them again.
+  const failed = new Set(messages.filter((m, i) => m.role === 'user' && messages[i + 1]?.isError))
   return messages
     .filter(m => {
       if (m.role === 'user') return !!m.content
@@ -53,9 +55,18 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
         // slice from it (sliceFromLastCompaction). Without this the markers
         // arrive as plain {role,content} and compaction never reduces context.
         ...(m.compaction ? { compaction: true, _compactionAgentId: m._compactionAgentId ?? null } : {}),
+        // Files travel with the message they were sent with, so later turns still see them.
+        ...(m.role === 'user' && m.attachments?.length && !failed.has(m) ? { attachments: m.attachments } : {}),
       }
     })
     .filter(m => !!m.content)
+}
+
+/** What a stored user message keeps of its files: no raw bytes, but the preview and any text. */
+export function buildAttachmentMeta(attachments) {
+  return attachments.map(({ id, name, type, path, size, preview, mediaType, content }) => ({
+    id, name, type, path, size, preview, mediaType, ...(type === 'text' ? { content } : {}),
+  }))
 }
 
 /** History sent to agent:compact-standalone for one agent. */

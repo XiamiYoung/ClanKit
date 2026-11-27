@@ -709,9 +709,9 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
         }
         if (m.role === 'user' && msgUsrId && msgUsrId !== currentUsrId) {
           const prev = agentsById[msgUsrId]
-          return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}` }
+          return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
         }
-        return { role: m.role, content: m.content }
+        return { role: m.role, content: m.content, ..._files(m) }
       })
 
     // Structural safeguard: append one-turn constraint to last user message (group only)
@@ -738,6 +738,27 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
       messages:     agentMessages,
     }
   }).filter(Boolean)
+}
+
+/** The files a user message was sent with travel with it, so later turns still see them. */
+const _files = m => (m.role === 'user' && m.attachments?.length ? { attachments: m.attachments } : {})
+
+/**
+ * Show a participant's last reply to the next speaker as the message it has to answer. The reply is
+ * moved into a user message, not repeated, followed by the turn-passing rule and any round guidance.
+ * Returns that message's text, or null when the history already ends with a user message.
+ */
+function _handOver(messages, agentName, otherNames, guidance = '') {
+  const last = messages[messages.length - 1]
+  if (!last) return null
+  const note = guidance ? `\n\n${guidance}` : ''
+  if (last.role !== 'assistant') {
+    messages[messages.length - 1] = { ...last, content: `${last.content}${note}` }
+    return null
+  }
+  const content = `${last.content}\n\n[${agentName}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]${note}`
+  messages[messages.length - 1] = { role: 'user', content }
+  return content
 }
 
 /**
@@ -772,7 +793,7 @@ function _buildIdentityAwareMessages(rawMessages, currentSysId, currentUsrId, ag
         content = `[Previous User]: ${content}`
       }
     }
-    const result = { role: m.role, content }
+    const result = { role: m.role, content, ..._files(m) }
     return result
   })
 }
@@ -1945,8 +1966,8 @@ If you use tools to read other files, use absolute paths. The current file's pat
     }
     if (knowledgeConfig?.knowledgeBases && Object.keys(knowledgeConfig.knowledgeBases).length > 0) {
       try {
-        const lastUserMsg = [...chatMessages].reverse().find(m => m.role === 'user')
-        const queryText = typeof lastUserMsg?.content === 'string' ? lastUserMsg.content : ''
+        // Search with the question itself; the latest chat message also carries the file text.
+        const queryText = typeof messages[lastUserIdx]?.content === 'string' ? messages[lastUserIdx].content : ''
         if (queryText.trim()) {
           const enabledKbIds = Object.entries(knowledgeConfig.knowledgeBases || {})
             .filter(([, cfg]) => cfg.enabled !== false)
@@ -2894,9 +2915,7 @@ ipcMain.handle('agent:send-message', async (event, {
               const kCfg = { ...run.knowledgeConfig }
               const fileCfg = ds.readJSON(ds.paths().KNOWLEDGE_FILE, {})
               if (!kCfg.knowledgeBases || Object.keys(kCfg.knowledgeBases).length === 0) kCfg.knowledgeBases = fileCfg.knowledgeBases || {}
-              const lastUserMsg = [...baseMessages].reverse().find(m => m.role === 'user')
-              const queryText = typeof lastUserMsg?.content === 'string' ? lastUserMsg.content
-                : (Array.isArray(lastUserMsg?.content) ? lastUserMsg.content.filter(b => b.type === 'text').map(b => b.text).join(' ') : '')
+              const queryText = userTexts[0] || ''
               if (!queryText.trim()) return null
               const enabledKbIds = Object.entries(kCfg.knowledgeBases || {}).filter(([, c]) => c.enabled !== false).map(([kbId]) => kbId)
               if (enabledKbIds.length === 0) return null
@@ -3026,9 +3045,9 @@ ipcMain.handle('agent:send-message', async (event, {
         }
         if (m.role === 'user' && m.userAgentId && m.userAgentId !== currentUserAgentId) {
           const previousUser = agentsById[m.userAgentId]
-          return { role: 'user', content: `[${previousUser?.name || 'Previous User'}]: ${m.content}` }
+          return { role: 'user', content: `[${previousUser?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
         }
-        return { role: m.role, content: m.content }
+        return { role: m.role, content: m.content, ..._files(m) }
       })
 
     return messages
@@ -3088,25 +3107,18 @@ ipcMain.handle('agent:send-message', async (event, {
 
       const seqApiMessages = buildGroupApiMessages(pid, trackMessages, groupAgents, allData.agents, allLoadedSkills)
 
-      if (iterationCount >= 2 && seqApiMessages.length > 0) {
-        const originalPrompt = trackMessages.find(m => m.role === 'user')?.content?.slice(0, 500) || ''
-        let guidance
+      let guidance = ''
+      if (iterationCount >= 2) {
+        const originalPrompt = (userTexts[0] || '').slice(0, 500)
         if (iterationCount >= MAX_ITERATIONS - 2) {
           guidance = [`[WRAP-UP — Round ${iterationCount + 1}/${MAX_ITERATIONS}]`, `Original request: "${originalPrompt}"`, `You are approaching the collaboration limit.`, `Provide your FINAL answer or summary now.`, `Only @mention another agent if there is a critical unresolved blocker — otherwise END without @mention.`, `If you are reviewing work and there are no concrete remaining issues, explicitly say it is approved / complete and STOP without any @mention.`, `Do NOT introduce new topics or expand scope.`].join('\n')
         } else {
           guidance = [`[CHECKPOINT — Round ${iterationCount + 1}/${MAX_ITERATIONS}]`, `Original request: "${originalPrompt}"`, `Evaluate: is the original task complete?`, `If YES — provide final summary, end WITHOUT @mention.`, `If you are reviewing work and there are no concrete remaining issues, explicitly say it is approved / complete and STOP without any @mention.`, `If something specific remains, OR you are sending the work back to the previous speaker for rework / a follow-up — state what and @mention the relevant agent for ONLY that item. Phrases like "go fix it", "tell me when done", "let me know" without an explicit @mention silently end the conversation even though you expect a reply.`, `Do NOT expand scope beyond the original request.`, `Do NOT keep the loop alive with polite follow-ups, generic questions, or "anything else" style prompts.`].join('\n')
         }
-        seqApiMessages[seqApiMessages.length - 1].content += `\n\n${guidance}`
       }
 
       const otherNames = groupAgents.filter(a => a.id !== pid).map(a => `@${a.name}`).join(' or ')
-      if (seqApiMessages.length > 0 && seqApiMessages[seqApiMessages.length - 1].role === 'assistant') {
-        const lastMsg = seqApiMessages[seqApiMessages.length - 1]
-        seqApiMessages.push({
-          role: 'user',
-          content: `${lastMsg.content}\n\n[${agent.name}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]`
-        })
-      }
+      _handOver(seqApiMessages, agent.name, otherNames, guidance)
 
       const roundRuns = _buildAgentRuns([pid], groupIdsArr, fullCfg, seqApiMessages, targetChatMeta, allData)
       _injectSkillsIntoRuns(roundRuns, allLoadedSkills)
@@ -3379,21 +3391,9 @@ ipcMain.handle('agent:send-message', async (event, {
           // explicit @mention" — they self-impose a "wait quietly" rule and the
           // chain dies silently.
           const seqAgent = groupAgents.find(a => a.id === run.agentId)
-          let handoffMessage = null
-          if (seqAgent && seqApiMessages.length > 0 && seqApiMessages[seqApiMessages.length - 1].role === 'assistant') {
-            const otherNames = groupAgents.filter(a => a.id !== run.agentId).map(a => `@${a.name}`).join(' or ')
-            const lastMsg = seqApiMessages[seqApiMessages.length - 1]
-            seqApiMessages.push({
-              role: 'user',
-              content: `${lastMsg.content}\n\n[${seqAgent.name}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]`
-            })
-            handoffMessage = seqApiMessages[seqApiMessages.length - 1].content
-          }
-          const nextPrompts = { ...run.agentPrompts }
-          if (nextPrompts.assignedTask && handoffMessage) {
-            nextPrompts.assignedTask = `${nextPrompts.assignedTask}\n\n${handoffMessage}`
-          }
-          const nextRun = { ...run, messages: seqApiMessages, agentPrompts: nextPrompts }
+          if (seqAgent) _handOver(seqApiMessages, seqAgent.name, groupAgents.filter(a => a.id !== run.agentId).map(a => `@${a.name}`).join(' or '))
+
+          const nextRun = { ...run, messages: seqApiMessages }
           _injectSkillsIntoRuns([nextRun], allLoadedSkills)
           const [result] = await runGroupRound([nextRun], seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
           if (result.success) successful.add(run.agentId)

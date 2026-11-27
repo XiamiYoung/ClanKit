@@ -110,10 +110,10 @@ it.each([[false, false], [true, false], [false, true]])('enforces reversed group
   expect(JSON.stringify(seen[1].messages)).toContain('result-from-a')
   expect(JSON.stringify(seen[2].messages)).toContain('result-from-b')
   expect(seen[1].assignedTask).toContain('Use Alice result')
-  expect(seen[1].assignedTask).toContain('result-from-a')
-  expect(seen[1].assignedTask).toContain('Write ONLY')
+  expect(seen[1].messages.at(-1).content).toContain('result-from-a')
+  expect(seen[1].messages.at(-1).content).toContain('Write ONLY')
   expect(seen[2].assignedTask).toContain('Use Bob result')
-  expect(seen[2].assignedTask).toContain('result-from-b')
+  expect(seen[2].messages.at(-1).content).toContain('result-from-b')
   expect(JSON.stringify(seen[1].messages)).not.toContain('Jira instructions')
 
   const singleCompleted = new Promise(resolve => { finish = resolve })

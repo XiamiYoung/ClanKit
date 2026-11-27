@@ -97,7 +97,7 @@ function resolveMaxOutputTokens({ configuredMax, defaultMax }) {
 //                          this iteration so iter N+2 can read it.
 // The dual messages markers fix the iter1→iter2 cache miss seen with a single
 // trailing marker (previous marker disappears when new messages are appended).
-function applyAnthropicPromptCaching({ systemPrompt, messages, tools }) {
+function applyAnthropicPromptCaching({ systemPrompt, stableChars, messages, tools }) {
   const EPH = { type: 'ephemeral' }
 
   // Add cache_control to the last content block of a message.
@@ -122,7 +122,11 @@ function applyAnthropicPromptCaching({ systemPrompt, messages, tools }) {
   //    Empty/falsy system stays falsy so the upstream omits the field.
   let system
   if (systemPrompt && String(systemPrompt).length > 0) {
-    system = [{ type: 'text', text: String(systemPrompt), cache_control: EPH }]
+    // With a stable length, the breakpoint sits there so changing text after it keeps the prefix cached.
+    const text = String(systemPrompt)
+    const split = stableChars > 0 && stableChars < text.length ? stableChars : text.length
+    system = [{ type: 'text', text: text.slice(0, split), cache_control: EPH }]
+    if (split < text.length) system.push({ type: 'text', text: text.slice(split) })
   } else {
     system = systemPrompt
   }
@@ -797,6 +801,9 @@ class AgentLoop {
     this.ragContext = ragContext || null
 
     // ── Load memory before building system prompt ──
+    // What the user typed, newest first: the language rule and retrieval read this, never the handoff
+    // text or task notes that also travel as user messages.
+    const userTexts = agentPrompts?.userTexts || recentUserTexts(messages)
     const userAgentId = agentPrompts?.userAgentId
     const systemAgentId = agentPrompts?.systemAgentId
     // ── Load user profile ──
@@ -816,16 +823,8 @@ class AgentLoop {
     let relevantUserMemory = null
     let relevantSystemMemory = null
     try {
-      const lastUserText = (() => {
-        const lu = [...messages].reverse().find(m => m.role === 'user')
-        if (!lu) return null
-        if (typeof lu.content === 'string') return lu.content
-        if (Array.isArray(lu.content)) {
-          return lu.content.filter(b => b.type === 'text').map(b => b.text).join(' ')
-        }
-        return null
-      })()
-      if (lastUserText && lastUserText.trim()) {
+      const lastUserText = userTexts[0] || ''
+      if (lastUserText.trim()) {
         const { resolveMemoryContentForPrompt } = require('./systemPromptBuilder')
         const [u, s] = await Promise.all([
           userAgentId ? resolveMemoryContentForPrompt(userAgentId, 'users', lastUserText) : null,
@@ -841,7 +840,7 @@ class AgentLoop {
 
     let systemPrompt = this.buildSystemPrompt(
       enabledAgents, enabledSkills,
-      { ...agentPrompts, userTexts: agentPrompts?.userTexts || recentUserTexts(messages) },
+      { ...agentPrompts, userTexts },
       { userMd, relevantUserMemory, relevantSystemMemory },
       this.ragContext
     )
@@ -849,21 +848,28 @@ class AgentLoop {
     // Reply Bank few-shot injection — gated to roleplay mode (see _maybeInjectReplyBank).
     systemPrompt = await _maybeInjectReplyBank(
       agentPrompts?.systemAgentId,
-      messages,
+      [{ role: 'user', content: userTexts[0] || '' }],
       this._mode,
       systemPrompt
     )
 
-    // If a per-agent assigned task was dispatched, replace the last user message
-    // with just that task so the LLM never sees other agents' task sections.
+    const volatileAt = systemPrompt.indexOf(spb.VOLATILE_MARK)
+    const stableChars = volatileAt > 0 ? volatileAt : null
+    systemPrompt = systemPrompt.replace(spb.VOLATILE_MARK, '')
+
+    // A dispatched task is added after the last user message, so the user's own words and the
+    // constraints in them stay visible.
     let effectiveMessages = messages
     if (agentPrompts?.assignedTask) {
       const lastUserIdx = [...messages].reverse().findIndex(m => m.role === 'user')
       if (lastUserIdx !== -1) {
         const realIdx = messages.length - 1 - lastUserIdx
-        effectiveMessages = messages.map((m, i) =>
-          i === realIdx ? { ...m, content: agentPrompts.assignedTask } : m
-        )
+        const note = `[Your assigned part of this request. Do only this part; other participants handle the rest.]\n${agentPrompts.assignedTask}`
+        effectiveMessages = messages.map((m, i) => {
+          if (i !== realIdx) return m
+          const content = Array.isArray(m.content) ? [...m.content, { type: 'text', text: note }] : `${m.content}\n\n${note}`
+          return { ...m, content }
+        })
       }
     }
 
@@ -1171,6 +1177,7 @@ class AgentLoop {
         if (!this.isOpenAI && !this.isGoogle) {
           const cached = applyAnthropicPromptCaching({
             systemPrompt,
+            stableChars,
             messages: conversationMessages,
             tools: allTools,
           })
@@ -1390,8 +1397,8 @@ class AgentLoop {
           const geminiModelLower = (model || '').toLowerCase()
           const geminiImageCapable = geminiModelLower.includes('image')
 
-          // Convert tool definitions to Gemini functionDeclarations format
-          const geminiFunctionDeclarations = allToolsAnthropic.map(t => ({
+          // Gemini functionDeclarations, rebuilt every round: tools loaded during the turn join them
+          const geminiDeclarations = () => allToolsAnthropic.map(t => ({
             name: t.name,
             description: t.description || '',
             parametersJsonSchema: t.input_schema || { type: 'object', properties: {} }
@@ -1402,8 +1409,7 @@ class AgentLoop {
             generateConfig.config.responseModalities = ['TEXT', 'IMAGE']
             logger.agent('Gemini image-capable model detected', { model })
           }
-          if (geminiFunctionDeclarations.length > 0) {
-            generateConfig.config.tools = [{ functionDeclarations: geminiFunctionDeclarations }]
+          if (allToolsAnthropic.length > 0) {
             // Apply tool_choice from provider settings (Google/Gemini format)
             if (this.toolChoice === 'required' || this.toolChoice === 'any') {
               generateConfig.config.toolConfig = { functionCallingConfig: { mode: 'ANY' } }
@@ -1419,6 +1425,7 @@ class AgentLoop {
 
           while (!this.stopped && geminiToolRound < MAX_GEMINI_TOOL_ROUNDS) {
             geminiToolRound++
+            if (allToolsAnthropic.length > 0) generateConfig.config.tools = [{ functionDeclarations: geminiDeclarations() }]
             let geminiResponse
             try {
               geminiResponse = await gc.models.generateContent(generateConfig)

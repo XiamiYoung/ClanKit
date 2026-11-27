@@ -217,6 +217,9 @@ function readFileIfExists(filePath) {
 
 // ── System Prompt Builder ────────────────────────────────────────────────────
 
+// Boundary between the cacheable part of the system prompt and the rest. Removed before sending.
+const VOLATILE_MARK = '\n<!--volatile-->'
+
 /**
  * Build the system prompt string for an agent.
  *
@@ -537,6 +540,14 @@ ${skillsRule}`
     }
   }
 
+  if (effectiveName) {
+    system += `\n\n## MEMORY RECALL\nFor anything about earlier conversations, dates or past topics, search first with \`search_chat_history\` (keyword query and/or dateFrom/dateTo as YYYY-MM-DD), then put the facts in your own words without pasting the raw results.`
+  }
+
+  // Everything above stays the same from one request to the next and is cached as a prefix. What
+  // follows changes with the message or the day.
+  system += VOLATILE_MARK
+
   // ── Memory context injection ──
   const { userMd, relevantUserMemory, relevantSystemMemory } = memoryContext
   if (userMd) system += `\n\n## User Profile\n${prepareMemoryContent(userMd)}`
@@ -547,10 +558,6 @@ ${skillsRule}`
 
   // Current date — essential for LLMs to interpret relative dates ("去年", "last month", etc.)
   system += `\n\nCURRENT DATE: ${new Date().toISOString().slice(0, 10)}`
-
-  if (effectiveName) {
-    system += `\n\n## MEMORY RECALL\nFor anything about earlier conversations, dates or past topics, search first with \`search_chat_history\` (keyword query and/or dateFrom/dateTo as YYYY-MM-DD), then put the facts in your own words without pasting the raw results.`
-  }
 
   // ── RAG / Knowledge Context injection ──
   // ragContext is a plain array of { id, score, text, documentName } from queryRagContext()
@@ -648,4 +655,4 @@ async function resolveMemoryContentForPrompt(agentId, agentType, query) {
   }
 }
 
-module.exports = { buildSystemPrompt, stripInfraFromPrompt, readMemoryFile, readSpeechDna, prepareMemoryContent, prepareMemoryContentSmart, retrieveTopKMemoryContent, resolveMemoryContentForPrompt, extractKeySections, readFileIfExists, MEMORY_KEY_SECTIONS }
+module.exports = { VOLATILE_MARK, buildSystemPrompt, stripInfraFromPrompt, readMemoryFile, readSpeechDna, prepareMemoryContent, prepareMemoryContentSmart, retrieveTopKMemoryContent, resolveMemoryContentForPrompt, extractKeySections, readFileIfExists, MEMORY_KEY_SECTIONS }
