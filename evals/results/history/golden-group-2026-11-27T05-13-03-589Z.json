@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "runName": "golden-group/2026-11-27T05:13:03.589Z",
+  "startedAt": "2026-11-27T05:13:03.589Z",
+  "suite": "golden-group",
+  "datasetName": "golden-group-dev",
+  "datasetVersion": 1,
+  "full": true,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=602b33b1398aa169",
+  "versions": {
+    "gitCommit": "9d0941918c713a71303fa8900458eaab25ef1518",
+    "dirtyDiffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "5818075c-0946-4f2d-a13e-5b197e8f88f9",
+    "model": "deepseek-v4.1-flash",
+    "evaluatorVersion": 1,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "G07",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1
+      },
+      "efficiency": {
+        "calls": 3,
+        "inputTokens": 38168,
+        "outputTokens": 799,
+        "cacheReadTokens": 19968,
+        "cacheWriteTokens": null,
+        "systemChars": 69104,
+        "toolsChars": 76083,
+        "durationMs": 14102
+      },
+      "traceUrl": "http://localhost:3000/trace/af531750d93e04db6995383f6b528db7"
+    },
+    {
+      "id": "G06",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 12581,
+        "outputTokens": 259,
+        "cacheReadTokens": 3712,
+        "cacheWriteTokens": null,
+        "systemChars": 22981,
+        "toolsChars": 25361,
+        "durationMs": 4836
+      },
+      "traceUrl": "http://localhost:3000/trace/59c285a5c7d49283618839ff44641fc4"
+    },
+    {
+      "id": "G03",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "tool_use_correct": 1
+      },
+      "efficiency": {
+        "calls": 14,
+        "inputTokens": 190820,
+        "outputTokens": 6179,
+        "cacheReadTokens": 163072,
+        "cacheWriteTokens": null,
+        "systemChars": 322245,
+        "toolsChars": 355054,
+        "durationMs": 79989
+      },
+      "traceUrl": "http://localhost:3000/trace/1b3792130e8cf01ff38b7dcc87730af4"
+    }
+  ]
+}
