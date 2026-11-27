@@ -28,8 +28,7 @@ export function buildToolLog(toolSegs) {
  * from previous agents.
  */
 export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
-  // A turn that ended in an error may have been rejected because of its files: do not send them again.
-  const failed = new Set(messages.filter((m, i) => m.role === 'user' && messages[i + 1]?.isError))
+  const rejected = rejectedFileMessages(messages)
   return messages
     .filter(m => {
       if (m.role === 'user') return !!m.content
@@ -56,10 +55,25 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
         // arrive as plain {role,content} and compaction never reduces context.
         ...(m.compaction ? { compaction: true, _compactionAgentId: m._compactionAgentId ?? null } : {}),
         // Files travel with the message they were sent with, so later turns still see them.
-        ...(m.role === 'user' && m.attachments?.length && !failed.has(m) ? { attachments: m.attachments } : {}),
+        ...(m.role === 'user' && m.attachments?.length && !rejected.has(m) ? { attachments: m.attachments } : {}),
       }
     })
     .filter(m => !!m.content)
+}
+
+// A provider turning down the file itself, as opposed to a network or server failure.
+// Same rule as electron/agent/historyAttachments.js (this module must not import anything).
+const REJECTED_FILE = /image|vision|multi-?modal|media.?type/i
+
+/** User messages whose files the model refused: sending them again would fail every later turn. */
+function rejectedFileMessages(messages) {
+  const rejected = new Set()
+  let asked = null
+  for (const m of messages) {
+    if (m.role === 'user') asked = m
+    else if (asked && m.isError && REJECTED_FILE.test(m.errorDetail || m.content || '')) rejected.add(asked)
+  }
+  return rejected
 }
 
 /** What a stored user message keeps of its files: no raw bytes, but the preview and any text. */

@@ -28,11 +28,22 @@ function _imageData(att) {
 
 const _missing = att => ({ type: 'text', text: `[Attached file ${att.name} is no longer available]` })
 
+// Images are sent again only with the most recent user messages; older ones are named instead.
+const IMAGE_REPLAY_MESSAGES = 3
+
+// A provider turning down the file itself, as opposed to a network or server failure.
+const REJECTED_FILE = /image|vision|multi-?modal|media.?type/i
+
+/** True when this error reply means the model refused the files of the message before it. */
+const isFileRejection = reply => !!reply?.isError && REJECTED_FILE.test(reply.errorDetail || reply.content || '')
+
 /** `path` attachments add nothing: their path is already part of the message text. */
-function attachmentBlocks(attachments) {
+function attachmentBlocks(attachments, { images = true } = {}) {
   const blocks = []
   for (const att of attachments || []) {
-    if (att.type === 'image') {
+    if (att.type === 'image' && !images) {
+      blocks.push({ type: 'text', text: `[Image: ${att.name}]` })
+    } else if (att.type === 'image') {
       const image = _imageData(att)
       blocks.push(image ? { type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } } : _missing(att))
     } else if (att.type === 'text') {
@@ -47,4 +58,4 @@ function attachmentBlocks(attachments) {
   return blocks
 }
 
-module.exports = { attachmentBlocks }
+module.exports = { attachmentBlocks, isFileRejection, IMAGE_REPLAY_MESSAGES }

@@ -67,3 +67,27 @@ describe('attachments of earlier messages', () => {
     expect(tokens).toBeGreaterThan(1000)
   })
 })
+
+describe('how long an image is sent again', () => {
+  const image = name => [{ type: 'image', name, preview: 'data:image/png;base64,QUJD' }]
+  const chat = [
+    { role: 'user', content: 'one', attachments: image('one.png') },
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'two', attachments: image('two.png') },
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'three' },
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'four' },
+  ]
+
+  it('covers the last three user messages and names older images', () => {
+    const out = buildConversationMessages(chat)
+    expect(out[0].content).toEqual([{ type: 'text', text: '[Image: one.png]' }, { type: 'text', text: 'one' }])
+    expect(out[2].content[0].type).toBe('image')
+  })
+
+  it('keeps the text of older text files', () => {
+    const older = [{ role: 'user', content: 'zero', attachments: [{ type: 'text', name: 'n.txt', content: 'old body' }] }, ...chat]
+    expect(buildConversationMessages(older)[0].content[0].text).toContain('old body')
+  })
+})

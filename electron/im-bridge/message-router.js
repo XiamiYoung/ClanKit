@@ -5,6 +5,7 @@ const { AgentLoop } = require('../agent/agentLoop')
 const { withIsolatedAgentLoop } = require('../agent/runIsolatedAgentLoop')
 
 const ds = require('../lib/dataStore')
+const { isFileRejection } = require('../agent/historyAttachments')
 const { normalizeLoopConfig } = require('../ipc/agentRuntimeUtils')
 const ipcAgent = require('../ipc/agent')
 
@@ -20,12 +21,20 @@ function _chatStore() { return getChatStore(ds.paths().DATA_DIR) }
 
 function loadMessages(chatId) {
   const msgs = _chatStore().getMessages(chatId)
+  // Files the model refused are not sent again
+  const rejected = new Set()
+  let asked = null
+  for (const m of msgs) {
+    if (m.role === 'user') asked = m
+    else if (asked && isFileRejection(m)) rejected.add(asked)
+  }
   return msgs
     .filter(m => m.role === 'user' || (m.role === 'assistant' && !m.streaming && m.content))
     .map(m => ({
       role: m.role, content: m.content || '[Image]',
       // Needed to label other speakers and to start at the last compaction checkpoint
       agentId: m.agentId || null, userAgentId: m.userAgentId || null,
+      ...(m.attachments && !rejected.has(m) ? { attachments: m.attachments } : {}),
       ...(m.compaction ? { compaction: true, _compactionAgentId: m._compactionAgentId ?? null } : {}),
     }))
 }

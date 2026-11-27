@@ -113,3 +113,15 @@ it('gives an agent with nothing assigned no skills, MCP servers, tools or knowle
   }
 })
 
+it('replays a stored image in a messaging chat, unless the model rejected it', async () => {
+  const attachments = [{ type: 'image', name: 'p.png', preview: 'data:image/png;base64,QUJD' }]
+  for (const [errorDetail, kept] of [['fetch failed', true], ['400 image input is not supported', false]]) {
+    history = [
+      { role: 'user', content: 'see this', attachments },
+      { role: 'assistant', content: '', isError: true, errorDetail },
+      { role: 'user', content: 'and now?' },
+    ]
+    await router.routeMessage({ chatId: 'c1', userText: 'and now?', sendToIM: async () => {}, notifyRenderer: () => {} })
+    expect(seen.messages.some(m => m.attachments)).toBe(kept)
+  }
+})

@@ -113,3 +113,24 @@ describe('attachments of a failed turn', () => {
     expect(out[0]).not.toHaveProperty('attachments')
   })
 })
+
+describe('attachments after an error', () => {
+  const attachments = [{ name: 'p.png', type: 'image', preview: 'data:image/png;base64,QUJD' }]
+  const turn = errorDetail => buildApiHistory([
+    { role: 'user', content: 'see', attachments },
+    { role: 'assistant', content: '', segments: [{ type: 'text', content: '' }], isError: true, errorDetail },
+    { role: 'user', content: 'again' },
+  ])[0]
+
+  it('are sent again after a network or server error', () => {
+    for (const detail of ['fetch failed: ECONNRESET', '429 rate limit exceeded', 'Request timed out']) {
+      expect(turn(detail).attachments).toEqual(attachments)
+    }
+  })
+
+  it('are dropped once the model rejects the image', () => {
+    for (const detail of ['400 This model does not support image input', 'Invalid value: image_url is not supported', '400 multimodal content is not allowed']) {
+      expect(turn(detail)).not.toHaveProperty('attachments')
+    }
+  })
+})

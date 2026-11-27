@@ -5,7 +5,7 @@
  * thin wrapper methods.
  */
 const { logger } = require('../logger')
-const { attachmentBlocks } = require('./historyAttachments')
+const { attachmentBlocks, IMAGE_REPLAY_MESSAGES } = require('./historyAttachments')
 
 // ── Tool result helpers ──────────────────────────────────────────────────────
 
@@ -88,11 +88,13 @@ function buildConversationMessages(messages, currentAttachments) {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'user') { lastUserIdx = i; break }
   }
+  const userIndexes = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []))
+  const imagesFrom = userIndexes.at(-IMAGE_REPLAY_MESSAGES) ?? 0
   const msgs = messages.map((message, index) => {
     if (!message.attachments) return message
     const { attachments, ...rest } = message
     if (index === lastUserIdx && currentAttachments?.length) return rest
-    const blocks = typeof rest.content === 'string' ? attachmentBlocks(attachments) : []
+    const blocks = typeof rest.content === 'string' ? attachmentBlocks(attachments, { images: index >= imagesFrom }) : []
     if (!blocks.length) return rest
     return { ...rest, content: [...blocks, { type: 'text', text: rest.content }] }
   })
