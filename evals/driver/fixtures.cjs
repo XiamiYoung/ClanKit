@@ -127,7 +127,7 @@ function buildJudgeContext({ today = '', instructions = '', files = {}, history 
   return [
     section('Current date known to the assistant', today ? [today] : []),
     section('Agent instructions', instructions ? [instructions] : []),
-    section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name}\n${clip(content)}`)),
+    section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name} (${Buffer.byteLength(String(content))} B)\n${clip(content)}`)),
     section('Earlier conversation', facts.map(message => `${message.role}: ${clip(message.content, 2000)}`)),
     section(`Earlier small talk (${smallTalk.length / 2} side-topic exchanges repeating these sentences)`, sentences),
     section('Attached files', attachments.map(item => `### ${item.name}\n${clip(item.content)}`)),

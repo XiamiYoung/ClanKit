@@ -142,6 +142,8 @@ describe('fixtures', () => {
       events: [{ type: 'tool_result', name: 'file_operation', result: 'TOOL-OUT' }],
     })
     for (const part of ['FILE-DATA', 'HISTORY', 'ATTACHED', 'TOOL-OUT', 'ASK']) expect(text).toContain(part)
+    // The assistant is told each file's size by the working folder listing, so the judge must know it too.
+    expect(text).toContain('### a.csv (9 B)')
     expect(text).not.toContain('final')
     const filler = fillerMessages({ turns: 4, chars: 100 })
     const withFiller = buildJudgeContext({ history: filler })
