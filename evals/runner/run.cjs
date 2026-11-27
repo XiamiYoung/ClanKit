@@ -472,6 +472,10 @@ async function main() {
         versions: { ...describeCodeVersion(), batch: process.env.CLANKIT_EVAL_BATCH || null, provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver, excludedTools: EXCLUDED_TOOLS },
       })
       console.log(`History record: ${writeHistoryRecord(record, path.join(results, 'history'))}`)
+      // Local only: the report reads the grader comments from here.
+      const runs = path.join(results, 'runs', fileStamp(record.startedAt))
+      fs.mkdirSync(runs, { recursive: true })
+      fs.copyFileSync(path.join(runDirectory, 'summary.json'), path.join(runs, 'summary.json'))
       for (const { itemId } of items) {
         const requests = path.join(runDirectory, itemId, 'requests.json')
         if (!fs.existsSync(requests)) continue

@@ -1,0 +1,332 @@
+{
+  "schema": 1,
+  "runName": "golden-agentic/2026-11-27T06:02:48.100Z",
+  "startedAt": "2026-11-27T06:02:48.100Z",
+  "suite": "golden-agentic",
+  "datasetName": "golden-agentic-dev",
+  "datasetVersion": 1,
+  "full": true,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=416e6381678bcdf3",
+  "versions": {
+    "gitCommit": "d823f3175e62df97c32d2b91d1dbf2cccb4f09eb",
+    "dirtyDiffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "batch": "baseline",
+    "provider": "5818075c-0946-4f2d-a13e-5b197e8f88f9",
+    "model": "deepseek-v4.1-flash",
+    "evaluatorVersion": 4,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "P13",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "constraints_pass": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": 24738,
+        "outputTokens": 337,
+        "cacheReadTokens": 14592,
+        "cacheWriteTokens": null,
+        "systemChars": 42632,
+        "toolsChars": 49846,
+        "durationMs": 10195
+      },
+      "traceUrl": "http://localhost:3000/trace/bb3fd1153aaa339b0ae3691646a3deed"
+    },
+    {
+      "id": "P12",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "constraints_pass": 1
+      },
+      "efficiency": {
+        "calls": 4,
+        "inputTokens": 52061,
+        "outputTokens": 1544,
+        "cacheReadTokens": 40704,
+        "cacheWriteTokens": null,
+        "systemChars": 83744,
+        "toolsChars": 98516,
+        "durationMs": 19488
+      },
+      "traceUrl": "http://localhost:3000/trace/31a2be65caf67cd3c85958661e651a39"
+    },
+    {
+      "id": "P11",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "tool_use_correct",
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1,
+        "tool_use_correct": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 20,
+        "inputTokens": 279354,
+        "outputTokens": 2175,
+        "cacheReadTokens": 265216,
+        "cacheWriteTokens": null,
+        "systemChars": 425280,
+        "toolsChars": 498220,
+        "durationMs": 48542
+      },
+      "traceUrl": "http://localhost:3000/trace/88cbc283c8b8f19ee5379d4a2bac960c"
+    },
+    {
+      "id": "P10",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1,
+        "task_correct_code": 1,
+        "LLM judge: golden task_correct": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 8,
+        "inputTokens": 100866,
+        "outputTokens": 989,
+        "cacheReadTokens": 81792,
+        "cacheWriteTokens": null,
+        "systemChars": 165520,
+        "toolsChars": 197032,
+        "durationMs": 18660
+      },
+      "traceUrl": "http://localhost:3000/trace/e41549509f8f312ce4fbc93e61009234"
+    },
+    {
+      "id": "P08",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": true,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "faithfulness"
+      ],
+      "scores": {
+        "task_correct": 1,
+        "run_completed": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": 24550,
+        "outputTokens": 647,
+        "cacheReadTokens": 14464,
+        "cacheWriteTokens": null,
+        "systemChars": 41488,
+        "toolsChars": 49258,
+        "durationMs": 11155
+      },
+      "traceUrl": "http://localhost:3000/trace/a5fd1e8af92a6b2eaba7edee039a50a2"
+    },
+    {
+      "id": "P07",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct",
+        "faithfulness"
+      ],
+      "scores": {
+        "tool_use_correct": 1,
+        "task_correct_code": 1,
+        "run_completed": 1,
+        "LLM judge: golden faithfulness": 1,
+        "LLM judge: golden task_correct": 1,
+        "faithfulness": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": 24832,
+        "outputTokens": 590,
+        "cacheReadTokens": 14592,
+        "cacheWriteTokens": null,
+        "systemChars": 42452,
+        "toolsChars": 50064,
+        "durationMs": 7946
+      },
+      "traceUrl": "http://localhost:3000/trace/253d774e42f6907b1a4866fbbb76cfc7"
+    },
+    {
+      "id": "P06",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "faithfulness"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 8,
+        "inputTokens": 103803,
+        "outputTokens": 1961,
+        "cacheReadTokens": 91904,
+        "cacheWriteTokens": null,
+        "systemChars": 165568,
+        "toolsChars": 197032,
+        "durationMs": 35568
+      },
+      "traceUrl": "http://localhost:3000/trace/9c11bf65231fae7c1f07cd40283bac28"
+    },
+    {
+      "id": "P04",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct",
+        "faithfulness"
+      ],
+      "scores": {
+        "tool_use_correct": 1,
+        "task_correct": 1,
+        "run_completed": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 3,
+        "inputTokens": 37486,
+        "outputTokens": 837,
+        "cacheReadTokens": 26880,
+        "cacheWriteTokens": null,
+        "systemChars": 62271,
+        "toolsChars": 73887,
+        "durationMs": 10695
+      },
+      "traceUrl": "http://localhost:3000/trace/238f4dda8e6eb4013daf8d206eb911ba"
+    },
+    {
+      "id": "P02",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "constraints_pass": 1
+      },
+      "efficiency": {
+        "calls": 4,
+        "inputTokens": 50052,
+        "outputTokens": 826,
+        "cacheReadTokens": 39424,
+        "cacheWriteTokens": null,
+        "systemChars": 82776,
+        "toolsChars": 98516,
+        "durationMs": 11676
+      },
+      "traceUrl": "http://localhost:3000/trace/b190c37c29a5654e16626d1cfbc8ad88"
+    },
+    {
+      "id": "P01",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "faithfulness"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 5,
+        "inputTokens": 64830,
+        "outputTokens": 1451,
+        "cacheReadTokens": 53120,
+        "cacheWriteTokens": null,
+        "systemChars": 104040,
+        "toolsChars": 123145,
+        "durationMs": 22202
+      },
+      "traceUrl": "http://localhost:3000/trace/fa8ddbe72d38656cd5bc220472436515"
+    }
+  ]
+}

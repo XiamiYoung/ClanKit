@@ -1,0 +1,233 @@
+{
+  "schema": 1,
+  "runName": "golden-history/2026-11-27T05:55:14.944Z",
+  "startedAt": "2026-11-27T05:55:14.944Z",
+  "suite": "golden-history",
+  "datasetName": "golden-history-dev",
+  "datasetVersion": 1,
+  "full": true,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=83bec52d515a998c",
+  "versions": {
+    "gitCommit": "d823f3175e62df97c32d2b91d1dbf2cccb4f09eb",
+    "dirtyDiffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "batch": "baseline",
+    "provider": "5818075c-0946-4f2d-a13e-5b197e8f88f9",
+    "model": "deepseek-v4.1-flash",
+    "evaluatorVersion": 4,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "H13",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": "H5 (H1 is Anthropic only)",
+      "dimensions": [
+        "task_correct",
+        "context_recall"
+      ],
+      "scores": {
+        "task_correct": 1,
+        "context_recall": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 57631,
+        "outputTokens": 25,
+        "cacheReadTokens": 3200,
+        "cacheWriteTokens": null,
+        "systemChars": 15722,
+        "toolsChars": 25361,
+        "durationMs": 6467
+      },
+      "traceUrl": "http://localhost:3000/trace/ed39419b49788e6be0c61c898eb5ec4e"
+    },
+    {
+      "id": "H10",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": "H7",
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "tool_use_correct": 0
+      },
+      "efficiency": {
+        "calls": 5,
+        "inputTokens": 73084,
+        "outputTokens": 2103,
+        "cacheReadTokens": 52864,
+        "cacheWriteTokens": null,
+        "systemChars": 104620,
+        "toolsChars": 123145,
+        "durationMs": 26478
+      },
+      "traceUrl": "http://localhost:3000/trace/d687535a7dc6437cdcb392ef7792a5ad"
+    },
+    {
+      "id": "H09",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": "short-history",
+      "dimensions": [
+        "task_correct",
+        "context_recall",
+        "tool_use_correct"
+      ],
+      "scores": {
+        "task_correct": 0,
+        "run_completed": 1,
+        "tool_use_correct": 0,
+        "context_recall": 0
+      },
+      "efficiency": {
+        "calls": 3,
+        "inputTokens": 43134,
+        "outputTokens": 663,
+        "cacheReadTokens": 26240,
+        "cacheWriteTokens": null,
+        "systemChars": 61971,
+        "toolsChars": 73887,
+        "durationMs": 12536
+      },
+      "traceUrl": "http://localhost:3000/trace/7d30c2a0a78be4d9720c55514e696b37"
+    },
+    {
+      "id": "H07",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "tool_use_correct",
+        "context_recall"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "tool_use_correct": 0,
+        "context_recall": 1
+      },
+      "efficiency": {
+        "calls": 4,
+        "inputTokens": 48866,
+        "outputTokens": 468,
+        "cacheReadTokens": 38656,
+        "cacheWriteTokens": null,
+        "systemChars": 82792,
+        "toolsChars": 98516,
+        "durationMs": 19809
+      },
+      "traceUrl": "http://localhost:3000/trace/f8ae3bf7341b9114b2bd6efc5fbaddb2"
+    },
+    {
+      "id": "H06",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": "H3",
+      "dimensions": [
+        "context_recall",
+        "faithfulness"
+      ],
+      "scores": {
+        "context_recall": 0,
+        "run_completed": 1,
+        "LLM judge: golden faithfulness": 0,
+        "faithfulness": 0
+      },
+      "efficiency": {
+        "calls": 5,
+        "inputTokens": 61680,
+        "outputTokens": 1039,
+        "cacheReadTokens": 51712,
+        "cacheWriteTokens": null,
+        "systemChars": 105020,
+        "toolsChars": 126805,
+        "durationMs": 23175
+      },
+      "traceUrl": "http://localhost:3000/trace/41beb91b501405e933bf62440c230adf"
+    },
+    {
+      "id": "H02",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": "H2",
+      "dimensions": [
+        "context_recall",
+        "faithfulness"
+      ],
+      "scores": {
+        "run_completed": 1,
+        "context_recall": 1,
+        "LLM judge: golden faithfulness": 0,
+        "faithfulness": 0
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": 24927,
+        "outputTokens": 671,
+        "cacheReadTokens": 15360,
+        "cacheWriteTokens": null,
+        "systemChars": 42008,
+        "toolsChars": 50722,
+        "durationMs": 7493
+      },
+      "traceUrl": "http://localhost:3000/trace/f78ac5c995aa01ce8d5541de7e893ecc"
+    },
+    {
+      "id": "H01",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": "H1",
+      "dimensions": [
+        "task_correct",
+        "context_recall"
+      ],
+      "scores": {
+        "context_recall": 1,
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 25885,
+        "outputTokens": 59,
+        "cacheReadTokens": 3200,
+        "cacheWriteTokens": null,
+        "systemChars": 21004,
+        "toolsChars": 25361,
+        "durationMs": 2736
+      },
+      "traceUrl": "http://localhost:3000/trace/8b67bb1e0d591b5cf24bc0e893ca3cd9"
+    }
+  ]
+}

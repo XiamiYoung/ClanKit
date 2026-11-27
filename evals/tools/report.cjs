@@ -77,7 +77,7 @@ function renderReport(records, batch, baseline, reasons = {}) {
     summary.criticalFailures.map(item => `- ${item.id}${item.knownGap ? ` (known gap ${item.knownGap})` : ''}`).join('\n') || 'None.',
     '## Failures and reasons',
     table(['Item', 'Dimension', 'Known gap', 'Reason', 'Trace'], summary.items.flatMap(item => item.dimensions.filter(d => !value(item, d))
-      .map(d => [item.id, d, item.knownGap || '', oneLine(reasons[item.id]?.[d] || (item.graded === false ? 'not graded' : `outcome=${item.outcome}`)), item.traceUrl || '']))),
+      .map(d => [item.id, d, item.knownGap || '', oneLine(reasons[item.id]?.[d] || reasons[item.id]?.[`${d}_code`] || (item.graded === false ? 'not graded' : `outcome=${item.outcome}`)), item.traceUrl || '']))),
     '## All items',
     table(['Item', 'Outcome', ...DIMENSIONS, 'Known gap'], summary.items.map(item => [item.id, item.graded === false ? 'not graded' : item.outcome, ...DIMENSIONS.map(d => mark(item, d)), item.knownGap || ''])),
     '## Efficiency (agent model requests)',
