@@ -616,7 +616,10 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
     // or Anthropic's activeModel fallback) rather than agent.modelId alone.
     const finalModel = agentCfg.customModel || resolvedModel || _inferAnthropicModel(agentCfg)
     const ctxWindows = targetChatMeta.modelContextWindows
-    if (finalModel && ctxWindows?.[finalModel]) {
+    const providerEntry = (baseCfg.providers || []).find(p => p.type === effectiveProvider || p.id === effectiveProvider)
+    if (providerEntry?.type === 'openai_chatgpt') {
+      agentCfg.modelContextWindow = targetChatMeta.chatgptContextWindows?.[providerEntry.id]?.[finalModel] || null
+    } else if (finalModel && ctxWindows?.[finalModel]) {
       agentCfg.modelContextWindow = ctxWindows[finalModel]
     } else if (finalModel && !agentCfg.modelContextWindow) {
       agentCfg.modelContextWindow = _fallbackContextWindow(finalModel, effectiveProvider)

@@ -72,6 +72,18 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('useChunkHandler', () => {
+  it('records a completed manual summary as a checkpoint for its agent only', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', {
+      type: 'compaction_applied', kind: 'manual', agentId: 'a1',
+      summary: 'Keep the original decision.', tokensBefore: 500, tokensAfter: 10,
+    })
+    const messages = mockChatsStore.chats[0].messages
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'system'])
+    expect(messages.every(message => message.compaction && message._compactionAgentId === 'a1')).toBe(true)
+    expect(messages[1]).toMatchObject({ hidden: true, content: 'Keep the original decision.' })
+  })
+
   // ─── 1. agent_start creates a streaming placeholder ──────────────────────
   describe('agent_start chunk', () => {
     it('creates a streaming message placeholder with correct agentId and agentName', () => {

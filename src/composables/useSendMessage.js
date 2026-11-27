@@ -499,7 +499,8 @@ export function useSendMessage({
           systemAgentId: isGroup ? null : (activeSystemAgentIds.value[0] || targetChat.systemAgentId || null),
           groupAudienceMode: targetChat.groupAudienceMode || 'auto',
           groupAudienceAgentIds: JSON.parse(JSON.stringify(targetChat.groupAudienceAgentIds || [])),
-          modelContextWindows: modelsStore.getAllContextWindows(),
+          modelContextWindows: modelsStore.getAllContextWindows({ excludeChatgptPlan: true }),
+          chatgptContextWindows: modelsStore.getChatgptContextWindows?.(),
           chatType: targetChat.type || 'chat',
           analysisTargetAgentId: targetChat.analysisTargetAgentId || null,
           effort: targetChat.effort || null,
@@ -771,7 +772,8 @@ export function useSendMessage({
         systemAgentId: isGroup ? null : (activeSystemAgentIds.value[0] || targetChat.systemAgentId || null),
         groupAudienceMode: targetChat.groupAudienceMode || 'auto',
         groupAudienceAgentIds: JSON.parse(JSON.stringify(targetChat.groupAudienceAgentIds || [])),
-        modelContextWindows: modelsStore.getAllContextWindows(),
+        modelContextWindows: modelsStore.getAllContextWindows({ excludeChatgptPlan: true }),
+        chatgptContextWindows: modelsStore.getChatgptContextWindows?.(),
         chatType: targetChat.type || 'chat',
         analysisTargetAgentId: targetChat.analysisTargetAgentId || null,
         effort: targetChat.effort || null,
@@ -811,11 +813,16 @@ export function useSendMessage({
       .map(m => ({ role: m.role, content: m.content }))
 
     const raw = configStore.config
-    const chatProvider = agent?.providerId || 'anthropic'
+    const override = targetChat.agentModelOverrides?.[agentId]
+    const effectiveProvider = override?.provider || agent?.providerId || raw.defaultProvider
+    const provider = (raw.providers || []).find(p => p.id === effectiveProvider || p.type === effectiveProvider)
+    const chatgptPlan = provider?.type === 'openai_chatgpt'
+    const chatProvider = chatgptPlan ? effectiveProvider : agent?.providerId || 'anthropic'
     const cfg = { ...raw }
     applyProviderCredsToConfig(cfg, chatProvider)
-    const resolvedModel = agent?.modelId || null
+    const resolvedModel = chatgptPlan ? override?.model || agent?.modelId || provider.model : agent?.modelId || null
     if (resolvedModel) cfg.customModel = resolvedModel
+    if (chatgptPlan) cfg.modelContextWindow = modelsStore.getChatgptContextWindows()[provider.id]?.[resolvedModel] || null
 
     try {
       const res = await window.electronAPI.compactContextStandalone({

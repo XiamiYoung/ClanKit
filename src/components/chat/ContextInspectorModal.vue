@@ -338,7 +338,7 @@
             <div class="px-4 py-3">
               <p class="mb-2" style="color:#4B5563; font-size:var(--fs-small); font-weight:600; text-transform:uppercase; letter-spacing:0.06em;">{{ t('chats.ragLabel') }} ({{ currentCard.knowledgeBases.length }})</p>
               <div v-if="currentCard.knowledgeBases.length" class="flex flex-wrap gap-1.5">
-                <span v-for="kb in currentCard.knowledgeBases" :key="kb" class="px-2 py-0.5 rounded text-xs" style="background:#1E1E1E; color:#9CA3AF; border:1px solid #2A2A2A;">{{ kb }}</span>
+                <span v-for="kb in currentCard.knowledgeBases" :key="kb.id" class="px-2 py-0.5 rounded text-xs" style="background:#1E1E1E; color:#9CA3AF; border:1px solid #2A2A2A;">{{ kb.name || t('chats.ragUnavailable') }}</span>
               </div>
               <span v-else style="color:#374151; font-size:var(--fs-small);">—</span>
             </div>
@@ -424,6 +424,7 @@ import { useAgentsStore } from '../../stores/agents'
 import { useSkillsStore } from '../../stores/skills'
 import { useToolsStore }  from '../../stores/tools'
 import { useMcpStore }    from '../../stores/mcp'
+import { useKnowledgeStore } from '../../stores/knowledge'
 import { useModelsStore } from '../../stores/models'
 import { useI18n }        from '../../i18n/useI18n'
 
@@ -443,6 +444,7 @@ const agentsStore = useAgentsStore()
 const skillsStore = useSkillsStore()
 const toolsStore  = useToolsStore()
 const mcpStore    = useMcpStore()
+const knowledgeStore = useKnowledgeStore()
 const modelsStore = useModelsStore()
 const { t }       = useI18n()
 
@@ -518,13 +520,23 @@ function parsePromptSections(prompt) {
 // Context window size for the current chat's agent(s), derived from cached provider models.
 // For single-agent chats we take the one agent's model; for groups we take the max.
 const derivedMaxTokens = computed(() => {
-  const ctxMap = modelsStore.getAllContextWindows() || {}
+  const ctxMap = modelsStore.getAllContextWindows({ excludeChatgptPlan: true }) || {}
+  const planWindows = modelsStore.getChatgptContextWindows?.()
+  const chat = chatsStore.activeChat
   const ids = chatAgentIds.value
   let best = 0
   for (const agentId of ids) {
     const agent = agentsStore.getAgentById(agentId)
-    const modelId = agent?.modelId || chatsStore.activeChat?.model
-    if (modelId && ctxMap[modelId]) best = Math.max(best, ctxMap[modelId])
+    const override = chat?.agentModelOverrides?.[agentId]
+    const providerId = override?.provider || agent?.providerId || configStore.config.defaultProvider
+    const provider = configStore.config.providers?.find(p => p.id === providerId || p.type === providerId)
+    if (provider?.type === 'openai_chatgpt') {
+      const modelId = override?.model || agent?.modelId || provider.model
+      best = Math.max(best, planWindows?.[provider.id]?.[modelId] || 0)
+    } else {
+      const modelId = agent?.modelId || chat?.model
+      if (modelId && ctxMap[modelId]) best = Math.max(best, ctxMap[modelId])
+    }
   }
   return best || null
 })
@@ -645,7 +657,10 @@ const agentCards = computed(() => {
     const mcpServers = (agent?.requiredMcpServerIds || [])
       .map(id => mcpStore.servers.find(s => s.id === id)).filter(Boolean)
       .map(s => ({ id: s.id, name: s.name }))
-    const knowledgeBases = agent?.requiredKnowledgeBaseIds || []
+    const knowledgeBases = (agent?.requiredKnowledgeBaseIds || []).map(id => ({
+      id,
+      name: knowledgeStore.knowledgeBases.find(kb => kb.id === id)?.name,
+    }))
 
     const chat  = chatsStore.activeChat
     const model = snap?.model || agent?.modelId || chat?.model || ''

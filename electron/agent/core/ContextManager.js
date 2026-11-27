@@ -199,7 +199,7 @@ class ContextManager {
    * When the window is unknown this is a no-op unless forced by a caller
    * (reactive compaction passes estimatedTokens=Infinity to bypass the guard).
    */
-  localTrim(messages, estimatedTokens) {
+  localTrim(messages, estimatedTokens, preserveTurns = false) {
     if (this.hasKnownContext && estimatedTokens < this.compactTrigger) return messages
     if (messages.length <= 4) return messages
 
@@ -210,11 +210,16 @@ class ContextManager {
 
     // Keep first message (usually the first user message) and last 60% of messages
     const keepCount = Math.max(4, Math.floor(messages.length * 0.6))
+    let firstKept = messages.length - keepCount
+    if (preserveTurns) {
+      while (firstKept > 0 && messages[firstKept].role !== 'user') firstKept--
+      if (firstKept === 0) return messages
+    }
     const trimmed = [
       // Insert a summary marker
       { role: 'user', content: '[Earlier conversation was trimmed to fit context window]' },
       { role: 'assistant', content: 'Understood. I have the recent context and will continue from here.' },
-      ...messages.slice(-keepCount)
+      ...messages.slice(firstKept)
     ]
 
     logger.agent('ContextManager: trimmed', {

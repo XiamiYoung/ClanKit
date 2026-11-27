@@ -708,7 +708,7 @@
               <div class="flex items-center justify-between mt-1.5 px-1">
                 <!-- Permission Mode Selector & Status (left) -->
                 <div class="flex items-center gap-1.5">
-                  <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.unavailable')" :aria-label="t('chatgpt.viewUsage')" @click="openChatgptUsage">?</button>
+                  <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.viewUsageInBrowser')" :aria-label="t('chatgpt.viewUsageInBrowser')" @click="openChatgptUsage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8v-6"/></svg></button>
                   <!-- Permission Mode Label & Selector -->
                   <div class="flex items-center gap-1">
                     <label class="text-xs font-medium" style="color:#6B7280; white-space:nowrap;">
@@ -1578,9 +1578,17 @@ const activeModelContextUnknown = computed(() => {
   const chat = chatsStore.activeChat
   if (!chat) return false
   const agentId = chat.groupAgentIds?.[0] || chat.systemAgentId || agentsStore.defaultSystemAgent?.id
-  const modelId = agentsStore.getAgentById(agentId)?.modelId
+  const agent = agentsStore.getAgentById(agentId)
+  const override = chat.agentModelOverrides?.[agentId]
+  const providerId = override?.provider || agent?.providerId || configStore.config.defaultProvider
+  const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
+  if (provider?.type === 'openai_chatgpt') {
+    const model = override?.model || agent?.modelId || provider.model
+    return !!model && !modelsStore.getChatgptContextWindows?.()?.[provider.id]?.[model]
+  }
+  const modelId = agent?.modelId
   if (!modelId) return false
-  return modelsStore.getContextSource(modelId) === null
+  return modelsStore.getContextSource(modelId, { excludeChatgptPlan: true }) === null
 })
 const activeSystemAgentIds = computed(() => {
   const chat = chatsStore.activeChat
@@ -1838,8 +1846,10 @@ const _agentUsesAnthropic = (agentId) => {
 }
 const hasChatgptPlanAgent = computed(() => activeSystemAgentIds.value.some(id => {
   const agent = agentsStore.getAgentById(id)
-  const providerId = agent?.providerId || configStore.config.defaultProvider
-  return configStore.config.providers?.some(provider => (provider.id === providerId || provider.type === providerId) && provider.type === 'openai_chatgpt')
+  if (!agent) return false
+  const providerId = chatsStore.activeChat?.agentModelOverrides?.[id]?.provider || agent.providerId || configStore.config.defaultProvider
+  const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
+  return provider?.type === 'openai_chatgpt'
 }))
 function openChatgptUsage() { window.electronAPI?.openExternal('https://chatgpt.com/#settings/Usage') }
 
@@ -2405,6 +2415,8 @@ defineExpose({ chatSidebarCollapsed, chatHeaderRef })
 </script>
 
 <style scoped>
+.chatgpt-usage-indicator { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-full); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.chatgpt-usage-indicator:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 /* ══════════════════════════════════════════════════════════════════════════
    CHATS PAGE — Premium Minimalist iOS-inspired Design

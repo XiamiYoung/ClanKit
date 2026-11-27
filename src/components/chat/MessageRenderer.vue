@@ -347,6 +347,17 @@
 
     </template>
 
+      <figure v-for="artifact in svgArtifacts" :key="artifact.path" class="svg-artifact">
+        <img v-if="artifact.preview" :src="artifact.preview" :alt="artifact.name" class="svg-artifact-preview" />
+        <figcaption class="svg-artifact-caption">
+          <span>{{ artifact.name }}</span>
+          <AppButton v-if="canOpenSvgFile()" size="compact" type="button" @click.stop="openSvgFile(artifact.path)">
+            {{ t('common.openFile') }}
+          </AppButton>
+        </figcaption>
+        <p v-if="svgOpenError === artifact.path" role="alert">{{ t('common.svgOpenFailed') }}</p>
+      </figure>
+
       <!-- 3D models detected in assistant message -->
       <BabylonViewer v-for="url in modelUrls" :key="url" :src="url" />
 
@@ -444,6 +455,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import PermissionPrompt from './PermissionPrompt.vue'
 import PlanCard from './PlanCard.vue'
+import AppButton from '../common/AppButton.vue'
 import { useRouter } from 'vue-router'
 import { useChatsStore } from '../../stores/chats'
 import { useConfigStore } from '../../stores/config'
@@ -475,6 +487,49 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['quote-image', 'delete-message', 'view-blob'])
+
+const svgOpenError = ref('')
+const svgArtifacts = computed(() => {
+  if (props.message.role !== 'assistant') return []
+  const files = new Map()
+  for (const segment of props.message.segments || []) {
+    if (segment.type !== 'tool' || segment.name !== 'file_operation' ||
+        segment.input?.operation !== 'write' || segment.isError || !segment.output) continue
+    let result = segment.output
+    if (typeof result === 'string') {
+      try { result = JSON.parse(result) } catch { continue }
+    }
+    const path = result?.path
+    if (result?.isError || typeof path !== 'string' || result.text !== 'Written: ' + path ||
+        !/^(?:[a-z]:[\\/]|\/)/i.test(path) || !/\.svg$/i.test(path)) continue
+    const name = path.split(/[\\/]/).at(-1)
+    const content = segment.input.content
+    let preview = ''
+    if (typeof content === 'string') {
+      const root = new DOMParser().parseFromString(content, 'image/svg+xml').documentElement
+      if (root.localName === 'svg' && root.namespaceURI === 'http://www.w3.org/2000/svg') {
+        // Image mode isolates the SVG from the application's document.
+        preview = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(content.toWellFormed())
+      }
+    }
+    files.set(path, { name, path, preview })
+  }
+  return [...files.values()]
+})
+
+function canOpenSvgFile() {
+  return !!window.electronAPI?.openFile
+}
+
+async function openSvgFile(path) {
+  svgOpenError.value = ''
+  try {
+    const result = await window.electronAPI.openFile(path)
+    if (!result?.success) svgOpenError.value = path
+  } catch {
+    svgOpenError.value = path
+  }
+}
 
 // Split message.content into text/blob segments using {{BLOB:id}} markers.
 // Skip text fragments that are nothing but whitespace + ZWSP — the input
@@ -796,7 +851,21 @@ function renderMarkdown(text) {
     stripped = stripped.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').trim()
     const withRecommendButtons = expandRecommendAgentTags(stripped)
     const clean = stripBase64(withRecommendButtons)
-    const raw = marked.parse(clean, { breaks: true, gfm: true })
+    let raw = marked.parse(clean, { breaks: true, gfm: true })
+    if (svgArtifacts.value.length && raw.includes('<img')) {
+      // Match local paths before DOMPurify removes drive-letter image sources.
+      const template = document.createElement('template')
+      template.innerHTML = raw
+      for (const img of template.content.querySelectorAll('img[src]')) {
+        let source = img.getAttribute('src')
+        try { source = decodeURIComponent(source) } catch { continue }
+        source = source.replace(/\\/g, '/').replace(/^\.\//, '')
+        if (svgArtifacts.value.some(file => source === file.name || source === file.path.replace(/\\/g, '/'))) {
+          img.remove()
+        }
+      }
+      raw = template.innerHTML
+    }
     const sanitized = DOMPurify.sanitize(raw)
     // Highlight @mentions using exact agent names from the store.
     // Sorted longest-first so "Yeo Bo Jun" matches before "Bo Jun" if both exist.
@@ -1429,6 +1498,33 @@ function diffMarker(type) {
 </script>
 
 <style scoped>
+.svg-artifact {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.75rem 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+.svg-artifact-preview {
+  display: block;
+  width: min(24rem, 100%);
+  max-height: 24rem;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+.svg-artifact-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0.25rem 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
+}
 /* ── Code block copy button ────────────────────────────────────────────────── */
 :deep(.code-block-wrap) {
   position: relative;

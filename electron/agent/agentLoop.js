@@ -507,7 +507,9 @@ class AgentLoop {
     // so the conversation genuinely shrinks — Claude Code / Codex semantics.
     if (this.isOpenAI || this.isGoogle) {
       let summary = ''
-      if (typeof this.config.utilityModelCaller === 'function') {
+      if (this.anthropicClient.isChatgptPlan) {
+        summary = await this._summarizeChatgptContext(messages)
+      } else if (typeof this.config.utilityModelCaller === 'function') {
         try {
           summary = await this.config.utilityModelCaller({
             system: COMPACT_SUMMARY_SYSTEM,
@@ -1308,7 +1310,7 @@ class AgentLoop {
             this.contextManager.compactionCount++
           } else {
             createParams.messages = this.contextManager.localTrim(
-              createParams.messages, this.contextManager.inputTokens
+              createParams.messages, this.contextManager.inputTokens, this.anthropicClient.isChatgptPlan
             )
             conversationMessages.length = 0
             conversationMessages.push(...createParams.messages)
@@ -1318,7 +1320,7 @@ class AgentLoop {
         }
 
         // ── Manual compaction request from UI ──
-        if (this._compactionRequested) {
+        if (this._compactionRequested && !this.anthropicClient.isChatgptPlan) {
           this._compactionRequested = false
           if (!this.isOpenAI) {
             logger.agent('Manual compaction requested', { inputTokens: this.contextManager.inputTokens })
@@ -1348,7 +1350,8 @@ class AgentLoop {
         if (this.isOpenAI && this.contextManager.shouldCompact()) {
           createParams.messages = this.contextManager.localTrim(
             createParams.messages,
-            this.contextManager.inputTokens
+            this.contextManager.inputTokens,
+            this.anthropicClient.isChatgptPlan
           )
           conversationMessages.length = 0
           conversationMessages.push(...createParams.messages)
@@ -1592,6 +1595,10 @@ class AgentLoop {
             messages: openaiMessages,
             stream: true,
           }
+          if (this.anthropicClient.isChatgptPlan && this.toolChoice !== 'none' &&
+              !this.config.exclusiveTools && !this.config.excludedToolNames?.includes('web_search')) {
+            openaiParams.webSearch = true
+          }
           if (allTools.length > 0) {
             openaiParams.tools = allTools
             // Apply effective tool_choice (OpenAI format).
@@ -1628,12 +1635,24 @@ class AgentLoop {
           } catch (streamErr) {
             // ── Smart retry logic for recoverable errors ──
             let retried = false
+            if (this.anthropicClient.isChatgptPlan &&
+                (streamErr.code === 'context_length_exceeded' || streamErr.message?.includes('context_length_exceeded'))) {
+              const tokenEstimate = Math.ceil(JSON.stringify(openaiMessages).length / 4)
+              const reportedLimit = Number(streamErr.message?.match(/maximum context length is (\d+)/)?.[1])
+              const limit = Math.min(reportedLimit || ctxWindow || tokenEstimate, tokenEstimate)
+              const trimmed = this._trimMessagesToFit(openaiMessages, tokenEstimate, limit, true)
+              if (!trimmed || !ctxErrorDetector.canReactiveCompact(this.config.chatId)) throw streamErr
+              stream = await client.chat.completions.create({ ...openaiParams, messages: trimmed }, { signal: this._abortController.signal })
+              conversationMessages.splice(0, conversationMessages.length, ...trimmed.filter(message => message.role !== 'system'))
+              this._emitOverflowRecoveryBanner(onChunk, tokenEstimate, limit)
+              retried = true
+            }
 
             // 0. tool_choice='required' rejected by provider → retry with auto.
             //    Triggers when the OpenAI-compat backend either doesn't implement
             //    tool_choice or rejects 'required' specifically. The error text
             //    varies wildly by vendor; we match on common substrings + 4xx.
-            const toolChoiceRejected = openaiParams.tool_choice === 'required' && (
+            const toolChoiceRejected = !retried && openaiParams.tool_choice === 'required' && (
               streamErr.status === 400 ||
               streamErr.message?.includes('tool_choice') ||
               streamErr.message?.includes('Invalid value') ||
@@ -1914,6 +1933,12 @@ class AgentLoop {
 
             const delta = choice.delta || {}
             if (Array.isArray(delta.provider_items)) streamedProviderItems = delta.provider_items
+            if (this.anthropicClient.isChatgptPlan && delta.web_search_call) {
+              const search = delta.web_search_call
+              const name = 'web_search'
+              onChunk({ type: 'tool_call', name, toolCallId: search.id, input: search.action?.query ? { query: search.action.query } : {} })
+              onChunk({ type: 'tool_result', name, toolCallId: search.id, result: search.status === 'completed' ? 'Web search completed' : { isError: true, text: 'Web search did not complete' } })
+            }
 
             // Capture DeepSeek reasoning_content (thinking mode)
             if (delta.reasoning_content) {
@@ -2887,6 +2912,27 @@ class AgentLoop {
         onChunk({ type: 'text', text: '\n\n[Reached maximum iteration limit]' })
       }
 
+      if (this.anthropicClient.isChatgptPlan && this._compactionRequested && !this.stopped) {
+        this._compactionRequested = false
+        const tokensBefore = this.contextManager.effectiveInputTokens
+        try {
+          const summary = await this._summarizeChatgptContext(conversationMessages)
+          if (!this.stopped) {
+            this.contextManager.inputTokens = estimateTokens(summary)
+            this.contextManager.compactionCount++
+            onChunk({
+              type: 'compaction_applied', kind: 'manual', summary,
+              tokensBefore, tokensAfter: this.contextManager.inputTokens,
+            })
+          }
+        } catch (err) {
+          if (!this.stopped) {
+            logger.warn('ChatGPT Plan compaction failed', err.message)
+            onChunk({ type: 'compaction', message: err.message })
+          }
+        }
+      }
+
       // Final context metrics
       onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
 
@@ -2999,8 +3045,8 @@ class AgentLoop {
    * Keeps the system message (first) + most recent messages.
    * Uses rough char/4 estimation for token count.
    */
-  _trimMessagesToFit(messages, currentTokens, contextLimit) {
-    if (messages.length <= 2) return messages
+  _trimMessagesToFit(messages, currentTokens, contextLimit, preserveTurns = false) {
+    if (messages.length <= 2) return preserveTurns ? null : messages
     const target = Math.floor(contextLimit * 0.70)
     // Keep first message (system prompt) and progressively drop oldest non-system messages
     const first = messages[0]?.role === 'system' ? [messages[0]] : []
@@ -3014,10 +3060,30 @@ class AgentLoop {
       est += msgTokens
       kept.unshift(rest[i])
     }
+    if (preserveTurns) {
+      const firstUser = kept.findIndex(message => message.role === 'user')
+      if (firstUser < 0 || kept.length === rest.length && firstUser === 0) return null
+      kept.splice(0, firstUser)
+    }
     // Prepend trim marker after system message
     const marker = { role: 'user', content: '[Earlier conversation was trimmed to fit context window]' }
     const markerReply = { role: 'assistant', content: 'Understood. Continuing with recent context.' }
     return [...first, marker, markerReply, ...kept]
+  }
+
+  async _summarizeChatgptContext(messages) {
+    const response = await this.anthropicClient.getClient().chat.completions.create({
+      model: this.anthropicClient.resolveModel(),
+      messages: [
+        { role: 'system', content: COMPACT_SUMMARY_SYSTEM },
+        { role: 'user', content: _renderConversationForCompact(messages) },
+      ],
+    }, { signal: this._abortController?.signal })
+    const summary = response.choices?.[0]?.message?.content?.trim()
+    if (!summary || response.choices[0].finish_reason !== 'stop') {
+      throw new Error('ChatGPT Plan did not return a complete context summary')
+    }
+    return summary
   }
 
   /**

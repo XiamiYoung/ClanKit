@@ -620,6 +620,18 @@ export function useChunkHandler({
       // so the banner can tell the user which agent got compacted.
       dbg(`compaction_applied: kind=${chunk.kind || 'auto'}${chunk.agentName ? ' agent=' + chunk.agentName : ''}`, 'warn')
       if (targetChat?.messages) {
+        if (chunk.kind === 'manual' && chunk.summary) {
+          const checkpoint = {
+            timestamp: Date.now(),
+            compaction: true,
+            hidden: true,
+            _compactionAgentId: chunk.agentId || null,
+          }
+          targetChat.messages.push(
+            { ...checkpoint, id: uuidv4(), role: 'user', content: '[Context compaction requested]' },
+            { ...checkpoint, id: uuidv4(), role: 'assistant', content: chunk.summary }
+          )
+        }
         targetChat.messages.push({
           id: uuidv4(),
           role: 'system',
@@ -627,6 +639,7 @@ export function useChunkHandler({
           createdAt: Date.now(),
           compaction: true,
           compactionKind: chunk.kind || 'auto',
+          ...(chunk.summary ? { _compactionAgentId: chunk.agentId || null } : {}),
           agentId:   chunk.agentId   || null,
           agentName: chunk.agentName || null,
           tokensBefore: chunk.tokensBefore || 0,

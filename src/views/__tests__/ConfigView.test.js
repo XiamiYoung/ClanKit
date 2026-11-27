@@ -11,7 +11,7 @@ vi.mock('../../stores/config', () => ({
     config: {
       language: 'en',
       dataPath: '/mock/data/path',
-      providers: [{ id: 'p1', name: 'OpenAI', type: 'openai', apiKey: 'sk-xxx', baseURL: 'https://api.example.com' }],
+      providers: [{ id: 'p1', name: 'OpenAI', type: 'openai', apiKey: 'sk-xxx', baseURL: 'https://api.example.com' }, { id: 'p2', name: 'ChatGPT Plan', type: 'openai_chatgpt', apiKey: '', baseURL: 'https://api.example.com', settings: {} }],
       defaultProvider: 'p1',
       defaultModel: 'gpt-4',
     },
@@ -23,6 +23,7 @@ vi.mock('../../stores/models', () => ({
   useModelsStore: () => ({
     models: [],
     fetchModels: vi.fn(),
+    getModelsForProvider: () => [],
   }),
 }))
 vi.mock('../../stores/knowledge', () => ({
@@ -87,5 +88,15 @@ describe('ConfigView', () => {
     expect(wrapper.find('.config-body').exists()).toBe(true)
     expect(wrapper.find('.config-subnav').exists()).toBe(true)
     expect(wrapper.find('.config-content').exists()).toBe(true)
+  })
+
+  it('offers no web search option for the ChatGPT plan provider', async () => {
+    const wrapper = shallowMount(ConfigView)
+    wrapper.vm.activeTopTab = 'ai'
+    wrapper.vm.activeSubTab = 'models'
+    wrapper.vm.modelsLeftNav = 'p2'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('config.credentials')
+    expect(wrapper.text()).not.toContain('chatgpt.webSearch')
   })
 })

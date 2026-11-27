@@ -338,10 +338,11 @@ export const useModelsStore = defineStore('models', () => {
 
   /** Returns { modelId: context_length } for all cached models.
    * User overrides in provider.modelSettings[modelId].contextWindow always win. */
-  function getAllContextWindows() {
+  function getAllContextWindows({ excludeChatgptPlan = false } = {}) {
     const map = {}
     // All cached provider instances
     for (const entry of Object.values(providerModels.value)) {
+      if (excludeChatgptPlan && entry.type === 'openai_chatgpt') continue
       for (const m of entry.models || []) {
         if (m.id && m.context_length) map[m.id] = m.context_length
       }
@@ -352,6 +353,7 @@ export const useModelsStore = defineStore('models', () => {
     }
     // Apply user overrides from config.providers[].modelSettings.<modelId>.contextWindow
     for (const provider of (configStore.config.providers || [])) {
+      if (excludeChatgptPlan && provider.type === 'openai_chatgpt') continue
       const settings = provider.modelSettings || {}
       for (const [modelId, s] of Object.entries(settings)) {
         if (s?.contextWindow && Number(s.contextWindow) > 0) {
@@ -362,19 +364,36 @@ export const useModelsStore = defineStore('models', () => {
     return map
   }
 
+  function getChatgptContextWindows() {
+    const windows = {}
+    for (const provider of configStore.config.providers || []) {
+      if (provider.type !== 'openai_chatgpt') continue
+      const entries = Object.fromEntries(getModelsForProvider(provider.id)
+        .filter(model => model.context_length > 0)
+        .map(model => [model.id, Number(model.context_length)]))
+      for (const [model, settings] of Object.entries(provider.modelSettings || {})) {
+        if (Number(settings?.contextWindow) > 0) entries[model] = Number(settings.contextWindow)
+      }
+      windows[provider.id] = entries
+    }
+    return windows
+  }
+
   /** Returns the source of context_length for a given modelId:
    *  'override' (user-set in config), 'api' (provider API), 'catalog' (litellm enrichment),
    *  or null when the model's window is unknown.
    *  Used by the chat UI to show a red "!" badge next to the compact button. */
-  function getContextSource(modelId) {
+  function getContextSource(modelId, { excludeChatgptPlan = false } = {}) {
     if (!modelId) return null
     // 1. User override always wins
     for (const provider of (configStore.config.providers || [])) {
+      if (excludeChatgptPlan && provider.type === 'openai_chatgpt') continue
       const s = provider.modelSettings?.[modelId]
       if (s?.contextWindow && Number(s.contextWindow) > 0) return 'override'
     }
     // 2. Cached provider entries — contextSource was tagged at enrich time ('api' or 'catalog')
     for (const entry of Object.values(providerModels.value)) {
+      if (excludeChatgptPlan && entry.type === 'openai_chatgpt') continue
       for (const m of (entry.models || [])) {
         if (m.id === modelId && m.context_length) return m.contextSource || 'api'
       }
@@ -413,6 +432,7 @@ export const useModelsStore = defineStore('models', () => {
     isCached,
     hasMissingContext,
     getAllContextWindows,
+    getChatgptContextWindows,
     getContextSource,
     getAllMaxOutputTokens,
   }

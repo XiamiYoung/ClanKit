@@ -7,7 +7,7 @@
  * to stub child components (BabylonViewer, PermissionPrompt, PlanCard).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { shallowMount } from '@vue/test-utils'
+import { shallowMount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -20,9 +20,17 @@ vi.mock('marked', () => ({
     use: vi.fn(),
   },
 }))
-vi.mock('dompurify', () => ({
-  default: { sanitize: (html) => html },
-}))
+const sanitizerState = vi.hoisted(() => ({ useRealSanitizer: false }))
+vi.mock('dompurify', async (importOriginal) => {
+  const { default: createDOMPurify } = await importOriginal()
+  return {
+    default: {
+      sanitize: (html) => sanitizerState.useRealSanitizer
+        ? createDOMPurify(document.defaultView).sanitize(html)
+        : html,
+    },
+  }
+})
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
@@ -100,6 +108,7 @@ function mountMsg(message, extraProps = {}) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  sanitizerState.useRealSanitizer = false
   mockState.docPath = ''
   mockState.probeCache = {}
   focusEnterWithSpy.mockClear()
@@ -108,6 +117,36 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('MessageRenderer', () => {
+  it('previews a saved SVG and opens the resolved path even with the diff collapsed', async () => {
+    sanitizerState.useRealSanitizer = true
+    const path = 'D:\\chat\\golden-puppy.svg'
+    const content = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>'
+    const wrapper = mountMsg({
+      role: 'assistant',
+      segments: [
+        { type: 'tool', name: 'file_operation', input: { operation: 'write', path: 'golden-puppy.svg', content },
+          output: JSON.stringify({ path, text: 'Written: ' + path }) },
+        { type: 'text', content: '<img src="D:/chat/golden-puppy.svg" alt="Golden puppy">' },
+      ],
+    })
+    const preview = wrapper.get('.svg-artifact-preview')
+    expect(decodeURIComponent(preview.attributes('src'))).toBe('data:image/svg+xml;charset=utf-8,' + content)
+    expect(wrapper.findAll('img')).toHaveLength(1)
+    expect(wrapper.find('.tool-file-header-done').exists()).toBe(false)
+    window.electronAPI.openFile.mockResolvedValueOnce({ success: true })
+    wrapper.get('.svg-artifact app-button-stub').element.dispatchEvent(new Event('click'))
+    await flushPromises()
+    expect(window.electronAPI.openFile).toHaveBeenCalledWith(path)
+  })
+
+  it('does not present an SVG artifact when saving failed', () => {
+    const wrapper = mountMsg({
+      role: 'assistant',
+      segments: [{ type: 'tool', name: 'file_operation', input: { operation: 'write', path: 'drawing.svg' },
+        output: JSON.stringify({ path: '/chat/drawing.svg', text: 'Error: Access denied', isError: true }) }],
+    })
+    expect(wrapper.find('.svg-artifact').exists()).toBe(false)
+  })
 
   // 1. Streaming with empty content — wavebar should show
   it('shows wavebar when streaming with empty content', () => {
