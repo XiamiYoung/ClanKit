@@ -251,9 +251,10 @@ async function main() {
     const { provider, model } = pickModel(config, args)
     const item = suite.dataset.items.find(candidate => candidate.id === args.worker)
     if (!item) throw new Error(`Item "${args.worker}" not found in suite "${suite.name}"`)
-    await require('./agentWorker.cjs').runAgentWorker({
-      app, originalConfig: config, provider, model, suite, item, directory: path.join(args['run-dir'], item.id),
-    })
+    const worker = suite.dataset.driver === 'app'
+      ? require('./appWorker.cjs').runAppWorker
+      : require('./agentWorker.cjs').runAgentWorker
+    await worker({ app, originalConfig: config, provider, model, suite, item, directory: path.join(args['run-dir'], item.id) })
     return
   }
 

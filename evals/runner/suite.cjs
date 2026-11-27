@@ -13,6 +13,7 @@ const path = require('path')
 
 const SUITES_DIR = path.join(__dirname, '..', 'suites')
 const SUITE_NAME = /^[a-z0-9][a-z0-9-]*$/
+const DRIVERS = ['agent-loop', 'app']
 
 const DEFAULT_BUDGETS = {
   agentTimeoutMs: 90000, // the agent loop is stopped after this long
@@ -29,6 +30,9 @@ function validateDataset(suiteName, dataset) {
   if (typeof dataset.name !== 'string' || !dataset.name.trim()) fail(suiteName, 'dataset.name is required (this is the dataset name inside Langfuse)')
   if (!Number.isInteger(dataset.version) || dataset.version < 1) fail(suiteName, 'dataset.version must be a positive integer')
   if (!Array.isArray(dataset.items) || dataset.items.length === 0) fail(suiteName, 'dataset.items must be a non-empty array')
+
+  // "agent-loop" calls AgentLoop directly; "app" goes through the production send path.
+  if (dataset.driver !== undefined && !DRIVERS.includes(dataset.driver)) fail(suiteName, `dataset.driver must be one of ${DRIVERS.join(', ')}`)
 
   const seen = new Set()
   for (const item of dataset.items) {
