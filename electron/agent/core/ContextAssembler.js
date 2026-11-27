@@ -2,8 +2,7 @@
  * ContextAssembler — composition root for pre-call history assembly.
  * Replaces the bare sliceToLastNTurns call in agentLoop.js.
  *
- * Pipeline: resolveBudget → windowHistory → (ensureSummary ∥ retrieve) →
- *           [summaryBlock?, retrievalBlock?, ...kept].
+ * Pipeline: resolveBudget → windowHistory → ensureSummary → retrieve.
  * Fast path: when nothing is evicted, return messages unchanged.
  */
 const { resolveBudget } = require('./BudgetResolver')
@@ -38,26 +37,43 @@ async function assemble({
     return { messages: kept, budget, summaryStrategy: null }
   }
 
-  // Messages at this layer have no stable ids, so dedup retrieval against the
-  // verbatim window by normalized content instead.
-  const keptContents = new Set(kept.map(m => normalizeContent(m.content)))
-  const query = _lastUserText(messages)
-
-  const [summary, retrieval] = await Promise.all([
-    ensureSummary({ chatId, agentKey, providerType, evicted, chatStore, utilityModelCaller }),
-    retrieve({ chatId, query, excludeContents: keptContents, budget: budget.retrievalReserve, chatStore }),
-  ])
-
+  const summary = await ensureSummary({ chatId, agentKey, evicted, chatStore, utilityModelCaller })
   const prefix = []
-  if (summary.strategy === 'text' && summary.summaryBlock) {
+  if (summary.summaryBlock) {
     prefix.push(_contextMessage('Summary of earlier conversation', summary.summaryBlock))
   }
+
+  let verbatim = kept
+  if (summary.unsummarized?.length) {
+    const notice = _contextMessage('History incomplete', 'Some earlier turns were omitted.')
+    const historyBudget = budget.verbatimBudget + budget.summaryReserve
+    const summaryTokens = prefix.reduce((tokens, msg) => tokens + estimateTokens(msg), 0)
+    const history = [...summary.unsummarized, ...kept]
+    const available = historyBudget - summaryTokens
+    const fallback = windowHistory(history, available, { estimateTokens })
+    if (fallback.evicted.length > 0) {
+      // Keep the recent window unchanged if it already consumes the budget.
+      const recentTokens = kept.reduce((tokens, msg) => tokens + estimateTokens(msg), 0)
+      const budgetWithNotice = Math.max(recentTokens, available - estimateTokens(notice))
+      verbatim = windowHistory(history, budgetWithNotice, { estimateTokens }).kept
+      prefix.push(notice)
+    } else {
+      verbatim = fallback.kept
+    }
+  }
+
+  // Messages at this layer have no stable ids, so dedup retrieval against the
+  // final verbatim window by normalized content instead.
+  const keptContents = new Set(verbatim.map(m => normalizeContent(m.content)))
+  const retrieval = await retrieve({
+    chatId, query: _lastUserText(messages), excludeContents: keptContents, budget: budget.retrievalReserve, chatStore,
+  })
   if (retrieval.retrievalBlock) {
     prefix.push(_contextMessage('Relevant earlier messages', retrieval.retrievalBlock))
   }
 
   return {
-    messages: [...prefix, ...kept],
+    messages: [...prefix, ...verbatim],
     budget,
     summaryStrategy: summary.strategy,
   }
