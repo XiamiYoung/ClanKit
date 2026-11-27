@@ -388,6 +388,10 @@ class AgentLoop {
    * decision: 'allow_chat' | 'allow_global' | 'reject'
    * pattern:  the command string to add to the allow list
    */
+  isAwaitingPermission(blockId) {
+    return this._pendingPermissions.has(blockId)
+  }
+
   resolvePermission(blockId, decision, pattern) {
     const resolve = this._pendingPermissions.get(blockId)
     if (!resolve) {

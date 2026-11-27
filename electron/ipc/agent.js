@@ -1402,16 +1402,11 @@ ipcMain.handle('agent:get-running', () => {
 })
 
 ipcMain.handle('agent:permission-response', (event, chatId, { blockId, decision, pattern }) => {
-  // Try exact chatId match first, then chatId:agentId prefix
-  let loop = activeLoops.get(chatId)
+  // Several agents of a group chat can run at once: the answer belongs to the one waiting on this request
+  const loop = [...activeLoops]
+    .find(([key, l]) => (key === chatId || key.startsWith(chatId + ':')) && l.isAwaitingPermission(blockId))?.[1]
   if (!loop) {
-    // Check group agent loops
-    for (const [key, l] of activeLoops) {
-      if (key.startsWith(chatId + ':')) { loop = l; break }
-    }
-  }
-  if (!loop) {
-    logger.warn('agent:permission-response: no active loop for chatId', chatId)
+    logger.warn('agent:permission-response: no loop is waiting on this request', chatId, blockId)
     return { success: false, error: 'No active loop' }
   }
   loop.resolvePermission(blockId, decision, pattern)
