@@ -1,6 +1,8 @@
 // electron/im-bridge/adapters/feishu.js
 'use strict'
 
+const { isSenderAllowed } = require('../senderAccess')
+
 let _client   = null
 let _wsClient = null
 let _running  = false
@@ -36,7 +38,7 @@ function start(opts, onMessage) {
         const chatId = msg.chat_id || senderId
 
         const allowed = opts.allowedUsers
-        if (allowed?.length > 0 && !allowed.includes(senderId)) return
+        if (!isSenderAllowed(allowed, senderId)) return
 
         onMessage(chatId, senderId, text)
       } catch (err) {

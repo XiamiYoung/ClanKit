@@ -3,6 +3,7 @@
 
 const fs     = require('fs')
 const QRCode = require('qrcode')
+const { isSenderAllowed } = require('../senderAccess')
 
 // Mutable module-level callbacks — updated by start() without recreating the socket
 let _onMessage = () => {}
@@ -104,8 +105,7 @@ async function _createSocket() {
         // Only process self-messages (fromMe) - skip messages from other people
         if (!fromMe) continue
 
-        const allowed = _opts.allowedUsers || []
-        if (allowed.length > 0 && !allowed.includes(username) && !allowed.includes(chatId.split('@')[0])) continue
+        if (!isSenderAllowed(_opts.allowedUsers, username, chatId.split('@')[0])) continue
 
         // Voice / audio message
         const audioMsg = msg.message?.audioMessage

@@ -99,3 +99,17 @@ it('gives a scheduled step the assigned capabilities', async () => {
   expect(seen.messages).toEqual([{ role: 'user', content: 'summarise open tickets' }])
   expect(seen.prompts.userAgentId).toBe('__task_user__')
 })
+
+it('gives an agent with nothing assigned no skills, MCP servers, tools or knowledge', async () => {
+  const bare = { id: 'a1', name: 'Ada', prompt: 'You are Ada.' }
+  for (const groupIds of [[], ['a1', 'a2']]) {
+    const context = await require('../agent').buildExternalContext({
+      agent: bare, groupIds, messages: [{ role: 'user', content: 'tickets?' }], userId: '__im_user__', config: ds.readJSON('config', {}),
+    })
+    expect(context.mcpServers).toEqual([])
+    expect(context.httpTools).toEqual([])
+    expect(context.ragContext).toBeNull()
+    expect(context.enabledSkills.map(s => s.id)).not.toContain('jira')
+  }
+})
+

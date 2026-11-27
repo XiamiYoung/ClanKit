@@ -3,6 +3,7 @@
 
 const fs   = require('fs')
 const path = require('path')
+const { isSenderAllowed } = require('../senderAccess')
 
 const GRAPH_BASE    = 'https://graph.microsoft.com/v1.0'
 const LOGIN_BASE    = 'https://login.microsoftonline.com'
@@ -291,12 +292,7 @@ async function _poll() {
         if (_text && _consumeSentContent(_text)) continue
 
         // Access control (only in non-selfOnly mode)
-        if (!_opts.selfOnly) {
-          const allowed = _opts.allowedUsers
-          if (allowed && allowed.length > 0) {
-            if (!allowed.includes(senderId) && !allowed.includes(senderName)) continue
-          }
-        }
+        if (!_opts.selfOnly && !isSenderAllowed(_opts.allowedUsers, senderId, senderName)) continue
 
         const text = _text
         if (!text) continue

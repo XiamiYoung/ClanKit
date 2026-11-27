@@ -376,7 +376,7 @@ function _classifyError(err) {
 // ── Provider credential helpers (mirrors useAgentCollaboration.js) ─────────────
 
 function _filterByRequired(items, requiredIds) {
-  if (!requiredIds || requiredIds.length === 0) return items
+  if (!requiredIds || requiredIds.length === 0) return []
   return (items || []).filter(item => requiredIds.includes(item.id))
 }
 
@@ -718,14 +718,12 @@ async function retrieveKnowledge(knowledgeConfig, query) {
  */
 async function buildExternalContext({ agent, groupIds = [], messages, userId, config }) {
   const { loadSkillPrompts } = require('./skills')
-  // As in the chat window: a single agent with no assigned skills gets only the always-on ones.
-  const wantsSkills = groupIds.length > 1 || agent.requiredSkillIds?.length > 0
   const allData = {
     agents: normalizeAgents(ds.readAgentsCompat()),
     mcpServers: normalizeMcpServers(ds.readJSON(ds.paths().MCP_SERVERS_FILE, [])),
     tools: normalizeTools(ds.readJSON(ds.paths().TOOLS_FILE, {})),
     knowledgeCfg: ds.readJSON(ds.paths().KNOWLEDGE_FILE, {}),
-    enabledSkills: wantsSkills ? await loadSkillPrompts(config.skillsPath || '') : [],
+    enabledSkills: await loadSkillPrompts(config.skillsPath || ''),
   }
   const context = _buildAgentContext(agent, groupIds, messages, { externalUserId: userId }, allData)
   const ragContext = await retrieveKnowledge(context.knowledgeConfig, recentUserTexts(messages)[0])

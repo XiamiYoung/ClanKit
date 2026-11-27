@@ -10,6 +10,7 @@ const feishu           = require('./adapters/feishu')
 const teams            = require('./adapters/teams')
 
 const ds = require('../lib/dataStore')
+const { isSenderAllowed } = require('./senderAccess')
 let _mainWindow = null
 let _config     = {}  // full config from config.json
 
@@ -209,7 +210,7 @@ function _startTelegram() {
     cfg.botToken,
     (chatId, username, text) => {
       const allowed = cfg.allowedUsers
-      if (allowed && allowed.length > 0 && !allowed.includes(username) && !allowed.includes(chatId)) {
+      if (!isSenderAllowed(allowed, username, chatId)) {
         telegram.sendMessage(chatId, 'Access denied.')
         return
       }
@@ -220,7 +221,7 @@ function _startTelegram() {
     },
     async (chatId, username, fileId) => {
       const allowed = cfg.allowedUsers
-      if (allowed && allowed.length > 0 && !allowed.includes(username) && !allowed.includes(chatId)) {
+      if (!isSenderAllowed(allowed, username, chatId)) {
         telegram.sendMessage(chatId, 'Access denied.')
         return
       }
@@ -259,14 +260,14 @@ function _startTelegram() {
     },
     (chatId, username, cbQueryId, data) => {
       const allowed = cfg.allowedUsers
-      if (allowed && allowed.length > 0 && !allowed.includes(username) && !allowed.includes(chatId)) {
+      if (!isSenderAllowed(allowed, username, chatId)) {
         return  // silently ignore unauthorized callback taps
       }
       handleCallbackQuery('telegram', chatId, cbQueryId, data)
     },
     async (chatId, username, buffer, caption) => {
       const allowed = cfg.allowedUsers
-      if (allowed && allowed.length > 0 && !allowed.includes(username) && !allowed.includes(chatId)) {
+      if (!isSenderAllowed(allowed, username, chatId)) {
         telegram.sendMessage(chatId, 'Access denied.')
         return
       }
