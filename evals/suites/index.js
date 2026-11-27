@@ -61,7 +61,8 @@
     "files": [
       "../suites/golden/data/2026-11-27T09-55-21-944Z-baseline.js",
       "../suites/golden/data/2026-11-27T09-55-25-464Z-baseline-2.js",
-      "../suites/golden/data/2026-11-27T11-54-58-600Z-baseline-3.js"
+      "../suites/golden/data/2026-11-27T11-54-58-600Z-baseline-3.js",
+      "../suites/golden/data/2026-11-27T14-19-02-179Z-phase-1.js"
     ]
   }
 ])
