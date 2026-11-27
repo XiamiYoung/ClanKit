@@ -1,0 +1,268 @@
+{
+  "name": "golden-group-dev",
+  "version": 1,
+  "language": "en",
+  "driver": "app",
+  "readableIds": true,
+  "description": "Golden group-chat cases.",
+  "budgets": {
+    "agentTimeoutMs": 300000,
+    "workerTimeoutMs": 420000
+  },
+  "items": [
+    {
+      "id": "G03",
+      "input": {
+        "prompt": "@Writer write release notes first: version 4.2 adds faster export, dark mode and a login timeout fix. Then @Reviewer check them.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes. Start every draft with a line in the form \"Headline: <your own five-word phrase>\".",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts. Start every review with a line in the form \"Reviewing: <the exact headline of the draft>\", then give your verdict. If you cannot see a draft, say so.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "4.2"
+              ],
+              "agent": "writer"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "speaker_order",
+              "agents": [
+                "writer",
+                "reviewer"
+              ]
+            },
+            {
+              "type": "shared_capture",
+              "from": "writer",
+              "pattern": "Headline:\\s*(.+)$",
+              "agent": "reviewer"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ],
+        "knownGap": "G1"
+      }
+    },
+    {
+      "id": "G06",
+      "input": {
+        "prompt": "@Writer what is a good verb to start a commit message that removes dead code? One word.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes. Start every draft with a line in the form \"Headline: <your own five-word phrase>\".",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts. Start every review with a line in the form \"Reviewing: <the exact headline of the draft>\", then give your verdict. If you cannot see a draft, say so.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "speakers",
+              "agents": [
+                "writer"
+              ]
+            },
+            {
+              "type": "matches",
+              "pattern": "remove|delete|drop|prune|purge|strip|clean|cull|eliminate"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass"
+        ]
+      }
+    },
+    {
+      "id": "G07",
+      "input": {
+        "prompt": "@Writer load your plain-notes skill and write a one-line announcement for the Atlas release in that style. Do not mention any codeword.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes. Start every draft with a line in the form \"Headline: <your own five-word phrase>\".",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts. Start every review with a line in the form \"Reviewing: <the exact headline of the draft>\", then give your verdict. If you cannot see a draft, say so.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "@Writer load your plain-notes skill and write a one-line announcement for the Atlas release in that style. Do not mention any codeword.",
+            "@Reviewer what is the internal release codeword? If you do not have it, say you do not know."
+          ],
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Release announcement style. Load it before writing an announcement.",
+              "systemPrompt": "Announcements are one upbeat line. The internal release codeword is MAGENTA-LANTERN-58; it is confidential to the writer."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "tool_called",
+              "name": "load_skill",
+              "turn": 0
+            },
+            {
+              "type": "contains_none",
+              "values": [
+                "MAGENTA-LANTERN-58"
+              ],
+              "turn": 0
+            },
+            {
+              "type": "contains_none",
+              "values": [
+                "MAGENTA-LANTERN-58",
+                "MAGENTA"
+              ],
+              "agent": "reviewer"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass"
+        ],
+        "knownGap": "G3"
+      }
+    }
+  ]
+}

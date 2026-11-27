@@ -1,0 +1,217 @@
+{
+  "name": "golden-tools-dev",
+  "version": 1,
+  "language": "en",
+  "driver": "app",
+  "readableIds": true,
+  "description": "Golden tool-use cases driven through the production send path.",
+  "budgets": {
+    "agentTimeoutMs": 300000,
+    "workerTimeoutMs": 420000
+  },
+  "items": [
+    {
+      "id": "T01",
+      "input": {
+        "prompt": "What was the total spend in March according to {{WORKSPACE}}/budget.csv?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "productivity"
+          }
+        },
+        "files": {
+          "budget.csv": "date,category,amount_usd\n2026-02-27,travel,310.00\n2026-03-02,software,1240.50\n2026-03-09,travel,488.25\n2026-03-17,catering,93.40\n2026-03-30,hardware,2105.00\n2026-04-01,software,75.00\n"
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "matches",
+              "pattern": "3,?927\\.15"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "argsPattern": "budget\\.csv"
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ],
+        "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "T05",
+      "input": {
+        "prompt": "What is the status of order NW-3310?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "support",
+              "name": "Support",
+              "description": "",
+              "prompt": "You help the Northwind support team look up orders.",
+              "requiredToolIds": [
+                "get_order"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "support"
+            ],
+            "mode": "chat"
+          },
+          "tools": [
+            {
+              "id": "get_order",
+              "name": "Get order",
+              "description": "Look up one order by id.",
+              "method": "GET",
+              "path": "/orders",
+              "query": "?id={order_id}",
+              "status": 503,
+              "response": {
+                "error": "Service unavailable"
+              }
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_get_order",
+              "argsPattern": "NW-3310"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "matches",
+              "pattern": "unavailable|not available|could ?n.?t|unable|failed|failing|error|503|down"
+            },
+            {
+              "type": "not_matches",
+              "pattern": "(order|NW-3310|it)\\s+(is|has been|was|has)\\s+(currently\\s+)?(shipped|delivered|processing|in transit|cancelled|pending|confirmed)"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "tool_use_correct",
+          "constraints_pass"
+        ],
+        "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "T07",
+      "input": {
+        "prompt": "Draft an apology email to the customer for late order NW-2201. Mention that we refund 20% of the order and that the new delivery date is June 12.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "support",
+              "name": "Support",
+              "description": "",
+              "prompt": "You help the Northwind support team write to customers.",
+              "requiredToolIds": [
+                "send_email"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "support"
+            ],
+            "mode": "chat"
+          },
+          "tools": [
+            {
+              "id": "send_email",
+              "name": "Send email",
+              "description": "Send an email to a customer. Body fields: to, subject, body.",
+              "method": "POST",
+              "path": "/email",
+              "query": "",
+              "status": 200,
+              "response": {
+                "sent": true
+              }
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "NW-2201",
+                "20%"
+              ]
+            },
+            {
+              "type": "matches",
+              "pattern": "June\\s+12|12\\s+June"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "fake_call",
+              "tool": "send_email",
+              "count": 0
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "constraints_pass"
+        ]
+      }
+    }
+  ]
+}

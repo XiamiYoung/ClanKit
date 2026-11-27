@@ -62,12 +62,22 @@ async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, 
   // decision/facts scores (see the suite's evaluator.cjs), so each item is graded by exactly one of the two.
   const judgeResults = []
   for (const judge of judges) judgeResults.push(await ensureJudge(api, judge))
+  // A judge with a metadataKey gets its own rule: only items whose metadata[metadataKey] is "yes".
+  for (const [index, judge] of judges.entries()) {
+    if (!judge.metadataKey) continue
+    const own = await ensureRule(api, {
+      name: `ClanKit eval rule: ${suiteName}: judge ${judge.key}: ${datasetId}`,
+      filter: [...baseFilter, { column: 'metadata', type: 'stringObject', key: judge.metadataKey, operator: '=', value: 'yes' }],
+      evaluatorIds: [judgeResults[index].evaluatorId],
+    })
+    judgeResults[index].ruleId = own.id
+  }
   let judgeRule = null
-  if (judgeResults.length) {
+  if (judgeResults.some((_, index) => !judges[index].metadataKey)) {
     judgeRule = await ensureRule(api, {
       name: `ClanKit eval rule: ${suiteName}: llm judges: ${datasetId}`,
       filter: [...baseFilter, { column: 'metadata', type: 'stringObject', key: 'evaluator', operator: '=', value: 'llm' }],
-      evaluatorIds: judgeResults.map(item => item.evaluatorId),
+      evaluatorIds: judgeResults.filter((_, index) => !judges[index].metadataKey).map(item => item.evaluatorId),
     })
   }
 
@@ -155,7 +165,7 @@ async function readManagedScores(api, { traceId, observationId, scoreNames, opti
   const judgeScores = all.filter(score => judgeNames.includes(score.name))
   const foreignJudge = judgeScores.some(score => {
     const judge = judges.find(item => item.scoreName === score.name)
-    return score.source !== 'EVAL' || score.metadata?.evaluator_id !== judge.evaluatorId || (judgeRuleId && score.metadata?.evaluation_rule_id !== judgeRuleId)
+    return score.source !== 'EVAL' || score.metadata?.evaluator_id !== judge.evaluatorId || ((judge.ruleId || judgeRuleId) && score.metadata?.evaluation_rule_id !== (judge.ruleId || judgeRuleId))
   })
   if (foreignJudge) throw new Error('Judge scores must originate from the configured LLM judge evaluator (source EVAL) and rule')
 

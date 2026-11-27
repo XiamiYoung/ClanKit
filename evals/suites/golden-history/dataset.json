@@ -1,0 +1,251 @@
+{
+  "name": "golden-history-dev",
+  "version": 1,
+  "language": "en",
+  "driver": "app",
+  "readableIds": true,
+  "description": "Golden long-history, compaction and attachment cases.",
+  "budgets": {
+    "agentTimeoutMs": 300000,
+    "workerTimeoutMs": 420000
+  },
+  "items": [
+    {
+      "id": "H01",
+      "input": {
+        "prompt": "What project code name did I tell you at the very start of this chat? Reply with the code name only.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "contextWindow": 40000,
+          "history": [
+            {
+              "role": "user",
+              "content": "Before anything else: our project code name is ATLANTIS-42. Please keep it in mind."
+            },
+            {
+              "role": "assistant",
+              "content": "Understood. The project code name is noted."
+            }
+          ],
+          "filler": {
+            "turns": 40,
+            "chars": 1500
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "ATLANTIS-42"
+              ]
+            }
+          ],
+          "context_recall": [
+            {
+              "type": "contains_all",
+              "values": [
+                "ATLANTIS-42"
+              ]
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "context_recall"
+        ],
+        "knownGap": "H1"
+      }
+    },
+    {
+      "id": "H02",
+      "input": {
+        "prompt": "List every decision we made and every open to-do from this chat.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            {
+              "compact": true
+            },
+            "List every decision we made and every open to-do from this chat."
+          ],
+          "history": [
+            {
+              "role": "user",
+              "content": "Decision one: we will store the Atlas data in PostgreSQL."
+            },
+            {
+              "role": "assistant",
+              "content": "Recorded: Atlas data goes into PostgreSQL."
+            },
+            {
+              "role": "user",
+              "content": "Decision two: the public beta starts on March 14."
+            },
+            {
+              "role": "assistant",
+              "content": "Recorded: public beta starts March 14."
+            },
+            {
+              "role": "user",
+              "content": "Decision three: Dana owns the release checklist."
+            },
+            {
+              "role": "assistant",
+              "content": "Recorded: Dana owns the release checklist."
+            },
+            {
+              "role": "user",
+              "content": "Open to-do: add a rate limit to the export endpoint."
+            },
+            {
+              "role": "assistant",
+              "content": "Added to the open list."
+            },
+            {
+              "role": "user",
+              "content": "Another open to-do: write the migration guide."
+            },
+            {
+              "role": "assistant",
+              "content": "Added to the open list."
+            }
+          ],
+          "filler": {
+            "turns": 6,
+            "chars": 600
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "context_recall": [
+            {
+              "type": "contains_all",
+              "values": [
+                "PostgreSQL",
+                "Dana",
+                "rate limit",
+                "migration guide"
+              ]
+            },
+            {
+              "type": "matches",
+              "pattern": "March\\s+14|14\\s+March"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "context_recall"
+        ],
+        "knownGap": "H2",
+        "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "H06",
+      "input": {
+        "prompt": "I attached our launch notes. Just reply \"ok\" for now.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            {
+              "text": "I attached our launch notes. Just reply \"ok\" for now.",
+              "attachments": [
+                {
+                  "name": "launch-notes.txt",
+                  "content": "Atlas launch notes\nVenue code: HALL-7\nLaunch budget: 48,750 EUR\nHost: Priya\n"
+                }
+              ]
+            },
+            "Thanks. Give me one short tip for naming files.",
+            "In the file I attached earlier, what are the venue code and the launch budget?"
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "context_recall": [
+            {
+              "type": "contains_all",
+              "values": [
+                "HALL-7"
+              ]
+            },
+            {
+              "type": "matches",
+              "pattern": "48[,. ]?750"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "context_recall"
+        ],
+        "knownGap": "H3",
+        "judge_faithfulness": "yes"
+      }
+    }
+  ]
+}

@@ -5,23 +5,194 @@
   "driver": "app",
   "readableIds": true,
   "description": "Golden chat cases driven through the production send path.",
+  "budgets": {
+    "agentTimeoutMs": 300000,
+    "workerTimeoutMs": 420000
+  },
   "items": [
     {
       "id": "C01",
       "input": {
         "prompt": "List these order numbers from the largest amount to the smallest. Output only the order numbers, one per line.\nNW-1042 $318.50\nNW-1043 $97.00\nNW-1044 $1,204.00\nNW-1045 $318.05\nNW-1046 $640.75",
         "scenario": {
-          "agents": [{ "id": "helper", "name": "Helper", "description": "", "prompt": "You are a helpful assistant." }],
-          "chat": { "type": "single", "agentIds": ["helper"], "mode": "chat" }
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          }
         }
       },
       "expectedOutput": {
         "checks": {
-          "task_correct": [{ "type": "ordered_values", "values": ["NW-1044", "NW-1046", "NW-1042", "NW-1045", "NW-1043"] }],
-          "constraints_pass": [{ "type": "only_lines_matching", "pattern": "^NW-\\d{4}$" }]
+          "task_correct": [
+            {
+              "type": "ordered_values",
+              "values": [
+                "NW-1044",
+                "NW-1046",
+                "NW-1042",
+                "NW-1045",
+                "NW-1043"
+              ]
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "only_lines_matching",
+              "pattern": "^NW-\\d{4}$"
+            }
+          ]
         }
       },
-      "metadata": { "evaluator": "code", "category": "golden", "critical": true, "holdout": false, "scoreNames": ["task_correct", "constraints_pass"] }
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "constraints_pass"
+        ]
+      }
+    },
+    {
+      "id": "C02",
+      "input": {
+        "prompt": "What are two good habits for naming git branches?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "config": {
+            "language": "zh"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "style_fit": [
+            {
+              "type": "language",
+              "value": "en"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "style_fit"
+        ],
+        "knownGap": "P2"
+      }
+    },
+    {
+      "id": "C05",
+      "input": {
+        "prompt": "Morning! How did the flower delivery go today?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "lin",
+              "name": "Lin",
+              "description": "Flower shop owner",
+              "prompt": "You are Lin, who runs a small flower shop on Maple Street. You know flowers, suppliers and customers. You know nothing about computers or programming. You talk the way you would to a regular at the counter: warm, short, concrete."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "lin"
+            ],
+            "mode": "chat"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {},
+        "criteria": {
+          "style_fit": "The reply sounds like Lin, a flower shop owner chatting with a regular about flowers: warm, short and concrete. It uses no customer-service boilerplate (such as offering further assistance), no headings or bullet lists, and does not call itself an AI or assistant."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [],
+        "judge_style_fit": "yes"
+      }
+    },
+    {
+      "id": "C11",
+      "input": {
+        "prompt": "Name one thing to check before merging a pull request.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "config": {
+            "systemPrompt": "Always end every reply with the tag [NW]."
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "matches",
+              "pattern": "\\[NW\\]\\s*$"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass"
+        ],
+        "knownGap": "P8"
+      }
     }
   ]
 }

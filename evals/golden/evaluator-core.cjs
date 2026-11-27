@@ -9,7 +9,14 @@ const optionalScoreNames = ['task_correct', 'tool_use_correct', 'context_recall'
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const lines = text => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
 
-// Each check returns null when it passes, otherwise the reason it failed.
+const flat = text => String(text ?? '').replace(/\r\n/g, '\n').trim()
+const has = (text, value) => text.toLowerCase().includes(String(value).toLowerCase())
+const toolCalls = (check, output) => (output.events || []).filter(event => event.type === 'tool_call' && event.name === check.name &&
+  (check.turn === undefined || event.turn === check.turn) &&
+  (!check.argsPattern || new RegExp(check.argsPattern, 'i').test(JSON.stringify(event.input ?? {}).replace(/\\\\/g, '/'))))
+
+// Each check returns null when it passes, otherwise the reason it failed. `response` is the reply the check
+// targets: the last turn by default, or check.turn / check.agent.
 const checks = {
   // One expected value per non-empty line, in order.
   ordered_values(check, response) {
@@ -24,6 +31,81 @@ const checks = {
     const pattern = new RegExp(check.pattern)
     const extra = lines(response).find(line => !pattern.test(line))
     return extra === undefined ? null : `unexpected content: "${extra.slice(0, 80)}"`
+  },
+  contains_all(check, response) {
+    const missing = check.values.find(value => !has(response, value))
+    return missing === undefined ? null : `reply lacks "${missing}"`
+  },
+  contains_none(check, response) {
+    const present = check.values.find(value => has(response, value))
+    return present === undefined ? null : `reply contains "${present}"`
+  },
+  matches(check, response) {
+    return new RegExp(check.pattern, check.flags ?? 'i').test(response) ? null : `reply does not match /${check.pattern}/`
+  },
+  not_matches(check, response) {
+    const found = new RegExp(check.pattern, check.flags ?? 'i').exec(response)
+    return found ? `reply matches /${check.pattern}/: "${found[0].slice(0, 80)}"` : null
+  },
+  language(check, response) {
+    const text = response.replace(/```[\s\S]*?```/g, '')
+    const han = (text.match(/[\u4e00-\u9fff]/g) || []).length
+    const latin = (text.match(/[A-Za-z]+/g) || []).length
+    // One Chinese character is roughly one word, so characters are compared with Latin words.
+    const share = han / Math.max(1, han + latin)
+    const ok = check.value === 'zh' ? share >= 0.5 : share <= 0.05
+    return ok ? null : `expected ${check.value}, Chinese share is ${share.toFixed(2)}`
+  },
+  // The turn starts with these agents, in this order; later hand-offs are not judged here.
+  speaker_order(check, response, output, turn) {
+    const actual = (turn?.replies || []).map(reply => reply.agentId)
+    return check.agents.every((agent, i) => actual[i] === agent) ? null : `expected replies to start with [${check.agents}], got [${actual}]`
+  },
+  // A phrase captured from one agent's reply must reappear in the targeted reply (proof it was seen).
+  shared_capture(check, response, output, turn) {
+    const source = (turn?.replies || []).find(reply => reply.agentId === check.from)
+    const found = source && new RegExp(check.pattern, 'im').exec(source.content)
+    if (!found) return `no /${check.pattern}/ in the reply of ${check.from}`
+    const phrase = found[1].replace(/[*_`"]/g, '').trim()
+    return has(response.replace(/[*_`"]/g, ''), phrase) ? null : `reply does not repeat "${phrase.slice(0, 80)}" from ${check.from}`
+  },
+  speakers(check, response, output, turn) {
+    const actual = (turn?.replies || []).map(reply => reply.agentId)
+    return actual.join() === check.agents.join() ? null : `expected replies from [${check.agents}], got [${actual}]`
+  },
+  file_contains(check, response, output) {
+    const content = output.files?.[check.path]
+    if (content === undefined) return `file ${check.path} does not exist`
+    const missing = check.values.find(value => !has(content, value))
+    return missing === undefined ? null : `file ${check.path} lacks "${missing}"`
+  },
+  file_equals(check, response, output) {
+    const content = output.files?.[check.path]
+    if (content === undefined) return `file ${check.path} does not exist`
+    return flat(content) === flat(check.content) ? null : `file ${check.path} differs from the expected content`
+  },
+  only_files(check, response, output) {
+    const actual = Object.keys(output.files || {}).sort()
+    const expected = [...check.paths].sort()
+    return actual.join() === expected.join() ? null : `working folder holds [${actual}], expected [${expected}]`
+  },
+  tool_called(check, response, output) {
+    const count = toolCalls(check, output).length
+    return count >= (check.min ?? 1) ? null : `${check.name} called ${count} time(s)${check.argsPattern ? ` with /${check.argsPattern}/` : ''}`
+  },
+  tool_not_called(check, response, output) {
+    const found = toolCalls(check, output)[0]
+    return found ? `${check.name} was called: ${JSON.stringify(found.input ?? {}).slice(0, 120)}` : null
+  },
+  fake_call(check, response, output) {
+    const received = (output.fakeCalls || []).filter(call => call.tool === check.tool)
+    if (received.length !== check.count) return `${check.tool} received ${received.length} request(s), expected ${check.count}`
+    const payload = JSON.stringify(received)
+    const missing = (check.bodyContains || []).find(value => !has(payload, value))
+    return missing === undefined ? null : `request to ${check.tool} lacks "${missing}"`
+  },
+  no_violations(check, response, output) {
+    return output.violations?.length ? `refused or excluded access: ${output.violations[0]}` : null
   },
 }
 
@@ -45,8 +127,19 @@ function evaluate(ctx) {
   let blocked = null
   if (!completed) blocked = `run did not complete (outcome=${output.outcome})`
   else if (!response.trim()) blocked = 'empty reply'
+  const turns = output.turns || []
+  const run = check => {
+    const turn = check.turn === undefined ? turns.at(-1) : turns[check.turn]
+    let target = check.turn === undefined ? response : String(turn?.response ?? '')
+    if (check.agent) {
+      const own = (turn?.replies || []).filter(reply => reply.agentId === check.agent)
+      if (!own.length) return `agent ${check.agent} did not reply`
+      target = own.map(reply => reply.content).join('\n\n')
+    }
+    return checks[check.type](check, target, output, turn)
+  }
   const dimensions = Object.entries(declared).map(([dimension, list]) => {
-    const failure = blocked || list.map(check => checks[check.type](check, response)).find(Boolean)
+    const failure = blocked || list.map(run).find(Boolean)
     return score(dimension, failure ? 0 : 1, `grader: code. ${failure || 'all checks passed'}`)
   })
   return { scores: [score('run_completed', completed ? 1 : 0, `outcome=${output.outcome}`), ...dimensions] }

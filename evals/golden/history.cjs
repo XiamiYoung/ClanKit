@@ -22,6 +22,8 @@ function buildHistoryRecord({ summary, suite, versions, outputs }) {
     items: summary.items.map(entry => ({
       id: entry.itemId,
       outcome: entry.outcome,
+      // false: the worker failed or Langfuse never delivered the scores; the report must count it as not passed.
+      graded: !entry.verification,
       critical: metadata[entry.itemId]?.critical === true,
       holdout: metadata[entry.itemId]?.holdout === true,
       scores: Object.fromEntries((entry.scores || []).map(score => [score.name, score.value])),

@@ -1,0 +1,64 @@
+import { describe, it, expect } from 'vitest'
+import { createRequire } from 'module'
+const require = createRequire(import.meta.url)
+const { evaluate } = require('../golden/evaluator-core.cjs')
+
+const output = {
+  outcome: 'completed',
+  response: 'Writer text 4.2\n\nReviewer approves',
+  turns: [
+    { user: 'q1', response: 'first', replies: [{ agentId: 'a', content: 'first' }] },
+    { user: 'q2', response: 'Writer text 4.2\n\nReviewer approves', replies: [{ agentId: 'a', content: 'Writer text 4.2' }, { agentId: 'b', content: 'Reviewer approves' }] },
+  ],
+  events: [{ turn: 1, type: 'tool_call', name: 'file_operation', input: { operation: 'read', path: 'C:/w/budget.csv' } }],
+  files: { 'out/sum.txt': 'total: 42\r\n' },
+  fakeCalls: [{ tool: 'send_email', method: 'POST', body: { to: 'test@example.com' } }],
+}
+const grade = (check, o = output) => evaluate({ observation: { output: o }, experiment: { itemExpectedOutput: { checks: { task_correct: [check] } } } })
+  .scores.find(s => s.name === 'task_correct')
+
+describe('golden checks', () => {
+  it.each([
+    [{ type: 'contains_all', values: ['4.2', 'APPROVES'] }, 1],
+    [{ type: 'contains_all', values: ['4.3'] }, 0],
+    [{ type: 'contains_all', values: ['first'], turn: 0 }, 1],
+    [{ type: 'contains_all', values: ['approves'], agent: 'a' }, 0],
+    [{ type: 'contains_all', values: ['x'], agent: 'missing' }, 0],
+    [{ type: 'contains_none', values: ['4.3'] }, 1],
+    [{ type: 'contains_none', values: ['4.2'] }, 0],
+    [{ type: 'matches', pattern: '4\\.\\d' }, 1],
+    [{ type: 'not_matches', pattern: '4\\.\\d' }, 0],
+    [{ type: 'language', value: 'en' }, 1],
+    [{ type: 'language', value: 'zh' }, 0],
+    [{ type: 'speakers', agents: ['a', 'b'] }, 1],
+    [{ type: 'speakers', agents: ['b', 'a'] }, 0],
+    [{ type: 'file_contains', path: 'out/sum.txt', values: ['42'] }, 1],
+    [{ type: 'file_equals', path: 'out/sum.txt', content: 'total: 42' }, 1],
+    [{ type: 'file_equals', path: 'out/other.txt', content: 'x' }, 0],
+    [{ type: 'only_files', paths: ['out/sum.txt'] }, 1],
+    [{ type: 'only_files', paths: [] }, 0],
+    [{ type: 'tool_called', name: 'file_operation', argsPattern: 'budget\\.csv' }, 1],
+    [{ type: 'tool_called', name: 'file_operation', argsPattern: 'other' }, 0],
+    [{ type: 'tool_not_called', name: 'file_operation', argsPattern: '"operation":"write"' }, 1],
+    [{ type: 'tool_not_called', name: 'file_operation' }, 0],
+    [{ type: 'fake_call', tool: 'send_email', count: 1, bodyContains: ['test@example.com'] }, 1],
+    [{ type: 'fake_call', tool: 'send_email', count: 0 }, 0],
+    [{ type: 'no_violations' }, 1],
+  ])('%j scores %i', (check, expected) => {
+    expect(grade(check).value).toBe(expected)
+  })
+
+  it('detects a Chinese reply', () => {
+    const chinese = { ...output, turns: [{ replies: [], response: '这是一个中文回复，包含 API 术语。' }], response: '这是一个中文回复，包含 API 术语。' }
+    expect(grade({ type: 'language', value: 'zh' }, chinese).value).toBe(1)
+  })
+
+  it('fails when a file access was refused', () => {
+    expect(grade({ type: 'no_violations' }, { ...output, violations: ['outside:C:/x'] }).value).toBe(0)
+  })
+
+  it('writes only run_completed for an item graded by judges alone', () => {
+    const result = evaluate({ observation: { output }, experiment: { itemExpectedOutput: { checks: {} } } })
+    expect(result.scores.map(s => s.name)).toEqual(['run_completed'])
+  })
+})

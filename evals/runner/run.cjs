@@ -94,6 +94,12 @@ function requiredScoreNames(suite, itemId) {
   return [...suite.evaluator.scoreNames, ...code, ...(metadata?.scoreNames || [])]
 }
 
+/** The judges that grade one item: chosen per judge by metadata, or all of them for an "llm" item. */
+function itemJudges(suite, itemId) {
+  const metadata = suite.dataset.items.find(item => item.id === itemId)?.metadata
+  return (suite.llmJudges || []).filter(judge => (judge.metadataKey ? metadata?.[judge.metadataKey] === 'yes' : metadata?.evaluator === 'llm'))
+}
+
 /** Pick provider + model: command-line flags win, otherwise the provider from config.json and the default model. */
 function pickModel(config, args) {
   return resolveSmokeModel(config, { provider: args.provider, model: args.model || DEFAULT_EVAL_MODEL })
@@ -213,6 +219,9 @@ function ungradableScores(items, suite) {
     if (entry.gradedBy !== 'llm-ungradable' || !entry.trace?.rootObservationId) continue
     const expected = datasetItems[entry.itemId]?.expectedOutput
     const base = { traceId: entry.traceId, observationId: entry.trace.rootObservationId, dataType: 'NUMERIC', environment: 'sdk-experiment' }
+    for (const judge of itemJudges(suite, entry.itemId).filter(judge => judge.metadataKey)) {
+      scores.push({ ...base, name: judge.unifiedScoreName, value: 0, comment: `grader: llm. Not judged: ${entry.ungradable}` })
+    }
     if (decisionJudge) {
       scores.push({ ...base, name: decisionJudge.unifiedScoreName || 'decision_correct_llm', value: 0,
         comment: `${decisionJudge.unifiedScoreName ? 'grader: llm. ' : ''}expected=${expected?.decision} predicted=(no label). Not judged: ${entry.ungradable}` })
@@ -385,16 +394,26 @@ async function main() {
         entry.verification = 'skipped: the worker failed before producing a trace'
       } else {
         // "llm" items are graded by the LLM judges, all others by the code evaluator's decision/facts scores.
-        const byLlm = suite.dataset.items.find(item => item.id === entry.itemId)?.metadata?.evaluator === 'llm'
+        const judgesForItem = itemJudges(suite, entry.itemId)
+        const byLlm = judgesForItem.length > 0
         const scoreNames = requiredScoreNames(suite, entry.itemId)
         // An "llm" item with nothing to judge is not sent to the judges: wait only for the code scores, then score it 0 below.
         const ungradable = byLlm ? ungradableReason(output) : null
         entry.gradedBy = byLlm ? (ungradable ? 'llm-ungradable' : 'llm') : 'code'
         if (ungradable) entry.ungradable = ungradable
         console.log(`[7] Waiting for Langfuse to store and grade "${entry.itemId}" (${entry.gradedBy}${ungradable ? `: ${ungradable}` : ''})...`)
-        const verified = await waitForTraceAndScores(client, {
-          traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' ? managed.judges : [] }, log: console.log,
-        })
+        let verified
+        try {
+          verified = await waitForTraceAndScores(client, {
+            traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' ? managed.judges.filter(judge => judgesForItem.some(own => own.key === judge.key)) : [] }, log: console.log, attempts: 160,
+          })
+        } catch (error) {
+          // One ungraded item must not throw away the other results of the run.
+          entry.verification = `failed: ${error.message}`
+          console.log(`    "${entry.itemId}" was not graded: ${error.message}`)
+          items.push(entry)
+          continue
+        }
         entry.trace = verified.trace
         // Ask Langfuse for this trace's nodes filtered by OUR session id and user id; a hit means both were stored.
         entry.sessionId = sessionId
@@ -464,6 +483,7 @@ async function main() {
       console.log(`${entry.itemId}: ${entry.outcome}`)
       for (const score of entry.scores || []) console.log(`  ${score.name} = ${score.value}`)
       console.log(`  trace: ${entry.traceUrl}`)
+      if (entry.verification) console.log(`  NOT GRADED: ${entry.verification}`)
       if (entry.trace) console.log(`  session: ${entry.sessionId}
   user: ${entry.userId} (both stored in Langfuse: ${entry.identityStored})`)
     }
@@ -475,7 +495,7 @@ async function main() {
   }
 }
 
-module.exports = { requiredScoreNames, parseArgs, describeCodeVersion, runTraceAttributes, itemTraceAttributes, applyTraceTags, scoringVersions, pickModel, buildSessionId, llmDecisionScores, mirroredScores, ungradableReason, ungradableScores, DEFAULT_EVAL_MODEL, EVAL_USER_ID }
+module.exports = { itemJudges, requiredScoreNames, parseArgs, describeCodeVersion, runTraceAttributes, itemTraceAttributes, applyTraceTags, scoringVersions, pickModel, buildSessionId, llmDecisionScores, mirroredScores, ungradableReason, ungradableScores, DEFAULT_EVAL_MODEL, EVAL_USER_ID }
 
 // Run main() only when this file is the program being started (not when a test imports it).
 if (require.main === module || (process.type === 'browser' && process.argv[1] && path.resolve(process.argv[1]) === __filename)) {

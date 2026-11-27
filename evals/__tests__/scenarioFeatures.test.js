@@ -1,0 +1,122 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import http from 'http'
+import { createRequire } from 'module'
+import * as builders from '../../src/utils/chatSendPayload.mjs'
+const require = createRequire(import.meta.url)
+const { runScenario } = require('../driver/appDriver.cjs')
+const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext } = require('../driver/fixtures.cjs')
+
+const chat = { id: 'chat-1', title: 'eval' }
+const scenario = extra => ({
+  agents: [{ id: 'a', name: 'Writer' }, { id: 'b', name: 'Reviewer' }],
+  chat: { type: 'group', agentIds: ['a', 'b'], mode: 'chat' },
+  userTurns: ['@Writer hi'],
+  ...extra,
+})
+const reply = (agentId, text) => [{ type: 'agent_start', agentId }, { type: 'text', text, agentId }, { type: 'agent_end', agentId }]
+const done = (stickyTargetIds = []) => ({ type: 'send_message_complete', stickyTargetIds })
+
+function fakeInvoke(...scripts) {
+  const calls = []
+  const invoke = async (channel, payload, onSend) => {
+    calls.push({ channel, payload })
+    if (channel === 'agent:send-message') {
+      const chunks = scripts.shift() || []
+      setTimeout(() => chunks.forEach(chunk => onSend('agent:chunk', { chatId: payload.chatId, chunk })), 1)
+    }
+    if (channel === 'agent:compact-standalone') return { success: true, assistantContent: 'SUMMARY', metrics: { inputTokens: 3 } }
+    return { success: true }
+  }
+  return { invoke, calls }
+}
+const run = (invoke, extra, options = {}) => runScenario({ invoke, builders, scenario: scenario(extra), chat, timeoutMs: 2000, ...options })
+
+describe('group chats and preset history', () => {
+  it('sends the group payload and records each speaker', async () => {
+    const { invoke, calls } = fakeInvoke([...reply('a', 'one'), ...reply('b', 'two'), done(['a'])], [...reply('a', 'three'), done()])
+    const result = await run(invoke, { userTurns: ['@Writer hi', 'again'] })
+    expect(calls[0].payload).toMatchObject({ isGroup: true, groupIds: ['a', 'b'], targetChatMeta: { systemAgentId: null } })
+    expect(result.turns[0].replies).toEqual([{ agentId: 'a', content: 'one' }, { agentId: 'b', content: 'two' }])
+    expect(calls[1].payload.stickyTargetIds).toEqual(['a'])
+    expect(calls[1].payload.messages).toHaveLength(4)
+  })
+
+  it('sends preset history and the item skills', async () => {
+    const { invoke, calls } = fakeInvoke([...reply('a', 'ok'), done()])
+    await run(invoke, {
+      history: [{ role: 'user', content: 'earlier' }, { role: 'assistant', agentId: 'b', content: 'noted' }],
+      skills: [{ id: 's1', name: 'S', systemPrompt: 'p' }],
+    })
+    expect(calls[0].payload.messages.map(m => m.content)).toEqual(['earlier', 'noted', '@Writer hi'])
+    expect(calls[0].payload.messages[1]._agentId).toBe('b')
+    expect(calls[0].payload.enabledSkills).toHaveLength(1)
+  })
+
+  it('passes attachments on their turn only', async () => {
+    const { invoke, calls } = fakeInvoke([...reply('a', '1'), done()], [...reply('a', '2'), done()])
+    await run(invoke, { userTurns: [{ text: 'read this', attachments: [{ name: 'n.txt', content: 'body' }] }, 'next'] })
+    expect(calls[0].payload.pendingAttachments).toEqual([{ id: 'att-0-0', name: 'n.txt', path: 'n.txt', type: 'text', content: 'body' }])
+    expect(calls[1].payload.pendingAttachments).toEqual([])
+  })
+
+  it('compacts each agent and sends the summary afterwards', async () => {
+    const { invoke, calls } = fakeInvoke([...reply('a', 'after'), done()])
+    const result = await run(invoke, { history: [{ role: 'user', content: 'old' }], userTurns: [{ compact: true }, 'question'] }, { compactConfig: agentId => ({ agentId }) })
+    const compactions = calls.filter(c => c.channel === 'agent:compact-standalone')
+    expect(compactions.map(c => c.payload.config.agentId)).toEqual(['a', 'b'])
+    expect(calls.at(-1).payload.messages.map(m => m.content)).toContain('SUMMARY')
+    expect(result.events.filter(e => e.type === 'compaction')).toHaveLength(2)
+    expect(result.turns).toHaveLength(1)
+  })
+})
+
+describe('fixtures', () => {
+  it('generates deterministic filler turns of the requested size', () => {
+    const messages = fillerMessages({ turns: 3, chars: 200 })
+    expect(messages).toHaveLength(6)
+    expect(messages.every(m => m.content.length >= 200)).toBe(true)
+    expect(fillerMessages({ turns: 3, chars: 200 })).toEqual(messages)
+  })
+
+  it('expands the workspace placeholder', () => {
+    expect(expandPlaceholders({ a: ['{{WORKSPACE}}/x'] }, { WORKSPACE: 'C:\\w' })).toEqual({ a: ['C:/w/x'] })
+  })
+
+  it('serves fake tools and records calls', async () => {
+    const fake = await startFakeTools([{ id: 'send_email', name: 'Send email', method: 'POST', path: '/send', status: 503, response: { error: 'down' } }])
+    const tool = fake.tools.send_email
+    const status = await new Promise(resolve => {
+      const request = http.request(tool.endpoint, { method: 'POST' }, response => { response.resume(); response.on('end', () => resolve(response.statusCode)) })
+      request.end(JSON.stringify({ to: 'x@example.com' }))
+    })
+    await fake.close()
+    expect(status).toBe(503)
+    expect(fake.calls).toEqual([{ tool: 'send_email', method: 'POST', url: '/send', body: { to: 'x@example.com' } }])
+  })
+
+  it('refuses file access outside the workspace', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'))
+    class Tool { async execute(id, params) { return { ran: params.path } } _err(message) { return { error: message } } }
+    const refused = []
+    guardFileAccess(Tool, root, p => refused.push(p))
+    await expect(new Tool().execute('1', { operation: 'read', path: path.join(root, 'a.txt') })).resolves.toHaveProperty('ran')
+    await expect(new Tool().execute('2', { operation: 'read', path: path.join(root, '..', 'b.txt') })).resolves.toHaveProperty('error')
+    await expect(new Tool().execute('3', { operation: 'read', path: '~/secret' })).resolves.toHaveProperty('error')
+    expect(refused).toHaveLength(2)
+  })
+
+  it('builds the judge context from files, history, attachments and tool results', () => {
+    const text = buildJudgeContext({
+      files: { 'a.csv': 'FILE-DATA' },
+      history: [{ role: 'user', content: 'HISTORY' }],
+      userTurns: [{ text: 'ASK', attachments: [{ name: 'n', content: 'ATTACHED' }] }],
+      turns: [{ user: 'ASK', response: 'final' }],
+      events: [{ type: 'tool_result', name: 'file_operation', result: 'TOOL-OUT' }],
+    })
+    for (const part of ['FILE-DATA', 'HISTORY', 'ATTACHED', 'TOOL-OUT', 'ASK']) expect(text).toContain(part)
+    expect(text).not.toContain('final')
+  })
+})

@@ -88,8 +88,8 @@ describe('runScenario', () => {
     expect(result.violations).toEqual([EXCLUDED_TOOLS[0]])
   })
 
-  it('supports single chats only', async () => {
-    await expect(run(fakeInvoke().invoke, { scenario: { ...scenario(), chat: { type: 'group', agentIds: ['a', 'b'] } } })).rejects.toThrow('single')
+  it('rejects a chat type that does not match its agents', async () => {
+    await expect(run(fakeInvoke().invoke, { scenario: { ...scenario(), chat: { type: 'group', agentIds: ['a'] } } })).rejects.toThrow('does not match')
   })
 })
 
