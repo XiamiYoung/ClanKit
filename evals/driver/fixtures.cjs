@@ -86,7 +86,7 @@ const clip = (text, max = 6000) => {
 }
 
 /** Everything the final reply may legitimately be based on. The reply itself is judged separately. */
-function buildJudgeContext({ instructions = '', files = {}, history = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
+function buildJudgeContext({ today = '', instructions = '', files = {}, history = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
   const section = (title, lines) => (lines.length ? `## ${title}\n${lines.join('\n')}` : '')
   const attachments = userTurns.flatMap(turn => turn?.attachments || [])
   const asked = userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text)).filter(Boolean)
@@ -96,6 +96,7 @@ function buildJudgeContext({ instructions = '', files = {}, history = [], userTu
   const smallTalk = history.filter(isFiller)
   const sentences = FILLER_SENTENCES.filter(sentence => smallTalk.some(message => message.content.includes(sentence)))
   return [
+    section('Current date known to the assistant', today ? [today] : []),
     section('Agent instructions', instructions ? [instructions] : []),
     section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name}\n${clip(content)}`)),
     section('Earlier conversation', facts.map(message => `${message.role}: ${clip(message.content, 2000)}`)),
