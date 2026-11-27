@@ -119,7 +119,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const tracing = require('../../electron/agent/observability/tracing')
   if (!tracing.initializeTracing(originalConfig.langfuse)) throw new Error('Tracing initialization failed; is langfuse.enabled true in config.json?')
   const requests = []
-  tracing.setGenerationSink(record => requests.push(record))
+  tracing.setGenerationSink(record => requests.push(record), { requestUsage: true })
 
   const { context, propagation } = require('@opentelemetry/api')
   const { propagateAttributes } = require('@langfuse/tracing')

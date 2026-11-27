@@ -328,3 +328,38 @@ describe('generation sink', () => {
     observer.setGenerationSink(null)
   })
 })
+
+describe('generation sink usage request', () => {
+  const stream = [{ choices: [{ delta: { content: 'ok' } }] }, { choices: [], usage: { prompt_tokens: 30, completion_tokens: 2 } }]
+  const drive = async options => {
+    const records = []
+    const sent = []
+    const seen = []
+    observer.setGenerationSink(record => records.push(record), options)
+    const loop = fixture(async params => {
+      sent.push(params)
+      const chunks = params.stream_options?.include_usage ? stream : stream.slice(0, 1)
+      return { async *[Symbol.asyncIterator]() { yield* chunks } }
+    }, async function () {
+      const result = await this.anthropicClient.getClient().chat.completions.create({ model: 'test-model', stream: true, messages: [] })
+      for await (const chunk of result) seen.push(chunk)
+      return 'ok'
+    })
+    observer.instrumentLoop(loop, {})
+    await loop.run([], [], [], () => {})
+    observer.setGenerationSink(null)
+    return { records, sent, seen }
+  }
+
+  it('records usage while the app sees the same stream as without it', async () => {
+    const { records, sent, seen } = await drive({ requestUsage: true })
+    expect(sent[0].stream_options).toEqual({ include_usage: true })
+    expect(records[0].usage).toEqual({ input: 30, output: 2 })
+    expect(seen).toEqual([{ choices: [{ delta: { content: 'ok' } }] }])
+  })
+
+  it('leaves the request alone unless asked', async () => {
+    const { sent } = await drive()
+    expect(sent[0].stream_options).toBeUndefined()
+  })
+})

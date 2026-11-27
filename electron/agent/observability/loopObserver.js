@@ -36,7 +36,11 @@ function safely(fn) { try { return fn() } catch { return undefined } }
 
 // Optional local copy of every model request (used by the eval driver). Receives sanitized data only.
 let generationSink = null
-function setGenerationSink(fn) { generationSink = fn || null }
+let requestUsage = false
+function setGenerationSink(fn, options = {}) {
+  generationSink = fn || null
+  requestUsage = !!(fn && options.requestUsage)
+}
 
 function collectResponse(state, response, provider) {
   if (provider === 'openai') {
@@ -138,6 +142,10 @@ function wrapModelMethod(target, method, provider) {
     const run = runs.getStore()
     if (!run) return original.apply(this, args)
     const params = args[0] || {}
+    // Some OpenAI-compatible providers report streaming usage only on request. When the sink asks for
+    // it, the usage is recorded and then hidden, so the caller behaves exactly as without it.
+    const addedUsage = requestUsage && provider === 'openai' && params.stream && !params.stream_options
+    if (addedUsage) args[0] = { ...params, stream_options: { include_usage: true } }
     const startedAt = Date.now()
     const input = safely(() => sanitize(params, run.secrets))
     const generation = safely(() => run.root.startObservation('llm.request', {
@@ -188,7 +196,8 @@ function wrapModelMethod(target, method, provider) {
             try {
               for await (const event of object) {
                 safely(() => collectResponse(state, event, provider))
-                yield event
+                if (!addedUsage || !event?.usage) yield event
+                else if (event.choices?.length) yield { ...event, usage: undefined }
               }
               complete = true
             } catch (error) { finish(error); throw error }
