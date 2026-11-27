@@ -241,14 +241,16 @@ function mirroredScores(items, suite) {
       if (entry.gradedBy !== 'llm' || !entry.trace?.rootObservationId) continue
       const judged = entry.scores?.find(score => score.name === judge.scoreName)
       if (typeof judged?.value !== 'number') continue
+      // A dimension graded by code and judge passes only when both pass.
+      const code = entry.scores.find(score => score.name === `${judge.unifiedScoreName}_code`)
       scores.push({
         traceId: entry.traceId,
         observationId: entry.trace.rootObservationId,
         name: judge.unifiedScoreName,
-        value: judged.value,
+        value: code ? Math.min(code.value, judged.value) : judged.value,
         dataType: 'NUMERIC',
         environment: 'sdk-experiment',
-        comment: `grader: llm.${judged.comment ? ` ${judged.comment}` : ''}`,
+        comment: `${code ? `grader: code+llm. code=${code.value} llm=${judged.value}.` : 'grader: llm.'}${judged.comment ? ` ${judged.comment}` : ''}`,
       })
     }
   }

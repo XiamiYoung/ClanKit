@@ -184,6 +184,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       violations: [...evidence.violations, ...refused],
       fakeCalls: fake.calls,
       judgeContext: sanitize(buildJudgeContext({
+        today: new Date().toISOString().slice(0, 10),
         instructions: scenario.agents.map(agent => `${agent.name}: ${agent.prompt || ''}`).join('\n'),
         files: input.files,
         history: scenario.history,

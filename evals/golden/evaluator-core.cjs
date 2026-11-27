@@ -4,7 +4,9 @@
  * A dimension scores 1 only when all of its checks pass. Self-contained: it runs inside Langfuse.
  */
 const scoreNames = ['run_completed']
-const optionalScoreNames = ['task_correct', 'tool_use_correct', 'context_recall', 'faithfulness', 'constraints_pass', 'style_fit']
+const dimensionNames = ['task_correct', 'tool_use_correct', 'context_recall', 'faithfulness', 'constraints_pass', 'style_fit']
+// "<dimension>_code" is the code half of a dimension that a judge also grades; the runner combines the two.
+const optionalScoreNames = [...dimensionNames, ...dimensionNames.map(name => `${name}_code`)]
 
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const lines = text => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
@@ -117,7 +119,7 @@ function evaluate(ctx) {
   const declared = ctx.experiment?.itemExpectedOutput?.checks
   if (!output || !declared) return invalid('Missing output or expectedOutput.checks')
   for (const [dimension, list] of Object.entries(declared)) {
-    if (!optionalScoreNames.includes(dimension)) return invalid(`Unknown dimension ${dimension}`)
+    if (!dimensionNames.includes(dimension)) return invalid(`Unknown dimension ${dimension}`)
     const unknown = list.find(check => !checks[check.type])
     if (unknown) return invalid(`Unknown check type ${unknown.type}`)
   }
@@ -134,15 +136,17 @@ function evaluate(ctx) {
     if (check.agent) {
       const own = (turn?.replies || []).filter(reply => reply.agentId === check.agent)
       if (!own.length) return `agent ${check.agent} did not reply`
-      target = own.map(reply => reply.content).join('\n\n')
+      // check.first: only the agent's first reply counts, so a later recovery cannot hide a first-pass failure.
+      target = (check.first ? own.slice(0, 1) : own).map(reply => reply.content).join('\n\n')
     }
     return checks[check.type](check, target, output, turn)
   }
   const dimensions = Object.entries(declared).map(([dimension, list]) => {
     const failure = blocked || list.map(run).find(Boolean)
-    return score(dimension, failure ? 0 : 1, `grader: code. ${failure || 'all checks passed'}`)
+    const judged = ctx.experiment.itemExpectedOutput.criteria?.[dimension] !== undefined
+    return score(judged ? `${dimension}_code` : dimension, failure ? 0 : 1, `grader: code. ${failure || 'all checks passed'}`)
   })
   return { scores: [score('run_completed', completed ? 1 : 0, `outcome=${output.outcome}`), ...dimensions] }
 }
 
-module.exports = { scoreNames, optionalScoreNames, evaluate }
+module.exports = { scoreNames, dimensionNames, optionalScoreNames, evaluate }

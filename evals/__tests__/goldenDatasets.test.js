@@ -13,16 +13,17 @@ describe.each(SUITES)('%s', name => {
 
   it.each(suite.dataset.items.map(item => [item.id, item]))('%s is gradable', (id, item) => {
     const { checks, criteria = {} } = item.expectedOutput
-    expect(item.metadata.scoreNames).toEqual(Object.keys(checks))
+    const emitted = Object.keys(checks).map(dimension => (dimension in criteria ? `${dimension}_code` : dimension))
+    expect(item.metadata.scoreNames).toEqual(emitted)
     const judged = itemJudges(suite, id).map(judge => judge.unifiedScoreName)
-    const dimensions = [...Object.keys(checks), ...judged]
+    const dimensions = [...emitted, ...judged]
     expect(dimensions.length).toBeGreaterThan(0)
-    expect(new Set(dimensions).size).toBe(dimensions.length) // one grader per dimension
+    expect(new Set(dimensions).size).toBe(dimensions.length)
     for (const dimension of dimensions) expect(optionalScoreNames).toContain(dimension)
     for (const dimension of Object.keys(criteria)) expect(judged).toContain(dimension)
     // Every declared check is known: an empty reply still yields one score per code dimension.
     const result = evaluate({ observation: { output: { outcome: 'completed', response: '' } }, experiment: { itemExpectedOutput: item.expectedOutput } })
-    expect(result.scores.map(score => score.name)).toEqual(['run_completed', ...Object.keys(checks)])
+    expect(result.scores.map(score => score.name)).toEqual(['run_completed', ...emitted])
     // The scenario is consistent with itself.
     const { agents, chat, tools = [] } = item.input.scenario
     expect(chat.agentIds).toEqual(agents.map(agent => agent.id))

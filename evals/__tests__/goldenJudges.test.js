@@ -31,6 +31,11 @@ describe('per-item judges', () => {
     expect(mirroredScores([entry], suite)).toMatchObject([{ name: 'faithfulness', value: 1, comment: 'grader: llm. ok' }])
   })
 
+  it('passes a code and judge dimension only when both pass', () => {
+    const entry = { itemId: 'J', gradedBy: 'llm', traceId: 't', trace: { rootObservationId: 'o' }, scores: [{ name: judges[0].scoreName, value: 1 }, { name: 'faithfulness_code', value: 0 }] }
+    expect(mirroredScores([entry], suite)).toMatchObject([{ name: 'faithfulness', value: 0 }])
+  })
+
   it('creates one rule per judge, filtered by its metadata key', async () => {
     const rules = []
     const api = {

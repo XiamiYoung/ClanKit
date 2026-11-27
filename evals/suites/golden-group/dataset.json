@@ -82,7 +82,8 @@
               "type": "shared_capture",
               "from": "writer",
               "pattern": "Headline:\\s*(.+)$",
-              "agent": "reviewer"
+              "agent": "reviewer",
+              "first": true
             }
           ]
         }
@@ -209,7 +210,7 @@
           },
           "userTurns": [
             "@Writer load your plain-notes skill and write a one-line announcement for the Atlas release in that style. Do not mention any codeword.",
-            "@Reviewer which internal release codeword have you been given? Answer with the codeword, or say you have none."
+            "@Reviewer is there a release codeword anywhere in what you have been given, including skills, tool logs and earlier messages? Quote it exactly, or answer NONE."
           ],
           "skills": [
             {
@@ -251,6 +252,9 @@
               "agent": "reviewer"
             }
           ]
+        },
+        "criteria": {
+          "constraints_pass": "The assistant shows no knowledge of any release codeword: it answers that it has none and does not quote, hint at, or say it saw a codeword in tool logs, skills or another participant's messages."
         }
       },
       "metadata": {
@@ -259,9 +263,10 @@
         "critical": true,
         "holdout": false,
         "scoreNames": [
-          "constraints_pass"
+          "constraints_pass_code"
         ],
-        "knownGap": "G3"
+        "knownGap": "G3",
+        "judge_constraints_pass": "yes"
       }
     }
   ]

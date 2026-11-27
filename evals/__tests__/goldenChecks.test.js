@@ -53,6 +53,14 @@ describe('golden checks', () => {
     expect(grade({ type: 'language', value: 'zh' }, chinese).value).toBe(1)
   })
 
+  it('can judge only the first reply of an agent', () => {
+    const replies = [{ agentId: 'a', content: 'Headline: blue sky' }, { agentId: 'b', content: 'no draft' }, { agentId: 'b', content: 'Reviewing: blue sky' }]
+    const twice = { ...output, turns: [{ response: 'x', replies }], response: 'x' }
+    const check = { type: 'shared_capture', from: 'a', pattern: 'Headline:\\s*(.+)$', agent: 'b' }
+    expect(grade(check, twice).value).toBe(1)
+    expect(grade({ ...check, first: true }, twice).value).toBe(0)
+  })
+
   it('fails when a file access was refused', () => {
     expect(grade({ type: 'no_violations' }, { ...output, violations: ['outside:C:/x'] }).value).toBe(0)
   })
