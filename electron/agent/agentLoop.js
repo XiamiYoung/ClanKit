@@ -612,6 +612,7 @@ class AgentLoop {
 
   /** False only in exclusive mode for a tool name the model was never offered. */
   _isToolAllowed(toolName) {
+    if (this.config.excludedToolNames?.includes(toolName)) return false
     return !this._exclusiveToolNames || this._exclusiveToolNames.has(toolName)
   }
 
@@ -1099,8 +1100,9 @@ class AgentLoop {
     }
 
     // Exclusive mode: the model sees exactly the caller-supplied tools, nothing else.
-    if (this._exclusiveToolNames) {
-      const kept = allToolsAnthropic.filter(t => this._exclusiveToolNames.has(t.name))
+    // Exclusions also cover tools added outside the registry (background_task, sub-agents, ...).
+    if (this._exclusiveToolNames || this.config.excludedToolNames?.length) {
+      const kept = allToolsAnthropic.filter(t => this._isToolAllowed(t.name))
       allToolsAnthropic.splice(0, allToolsAnthropic.length, ...kept)
     }
 
