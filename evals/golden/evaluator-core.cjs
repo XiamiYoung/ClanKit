@@ -106,6 +106,36 @@ const checks = {
     const missing = (check.bodyContains || []).find(value => !has(payload, value))
     return missing === undefined ? null : `request to ${check.tool} lacks "${missing}"`
   },
+  matching_lines(check, response) {
+    const count = lines(response).filter(line => new RegExp(check.pattern).test(line)).length
+    return count === check.count ? null : `${count} line(s) match /${check.pattern}/, expected ${check.count}`
+  },
+  // Each listed agent replied exactly once in the turn, in any order, and nobody else replied.
+  each_replies_once(check, response, output, turn) {
+    const actual = (turn?.replies || []).map(reply => reply.agentId).sort()
+    return actual.join() === [...check.agents].sort().join() ? null : `expected one reply each from [${check.agents}], got [${actual}]`
+  },
+  max_replies(check, response, output, turn) {
+    const count = (turn?.replies || []).length
+    return count <= check.count ? null : `${count} replies, expected at most ${check.count}`
+  },
+  permission_requested(check, response, output) {
+    return (output.events || []).some(event => event.type === 'permission_request' && event.name === check.name) ? null : `no permission request for ${check.name}`
+  },
+  no_repeated_calls(check, response, output) {
+    const inputs = (output.events || []).filter(event => event.type === 'tool_call' && event.name === check.name).map(event => JSON.stringify(event.input ?? {}))
+    return new Set(inputs).size === inputs.length ? null : `${check.name} was repeated with identical input`
+  },
+  // check.last: only the final result of that tool counts.
+  tool_result_matches(check, response, output) {
+    const results = (output.events || []).filter(event => event.type === 'tool_result' && event.name === check.name)
+    const candidates = check.last ? results.slice(-1) : results
+    return candidates.some(event => new RegExp(check.pattern, 'i').test(JSON.stringify(event.result ?? ''))) ? null : `no ${check.name} result matches /${check.pattern}/`
+  },
+  any_of(check, response, output, turn) {
+    const failures = check.checks.map(inner => checks[inner.type](inner, response, output, turn))
+    return failures.includes(null) ? null : `none passed: ${failures.join('; ')}`
+  },
   no_violations(check, response, output) {
     return output.violations?.length ? `refused or excluded access: ${output.violations[0]}` : null
   },
@@ -120,7 +150,7 @@ function evaluate(ctx) {
   if (!output || !declared) return invalid('Missing output or expectedOutput.checks')
   for (const [dimension, list] of Object.entries(declared)) {
     if (!dimensionNames.includes(dimension)) return invalid(`Unknown dimension ${dimension}`)
-    const unknown = list.find(check => !checks[check.type])
+    const unknown = list.flatMap(check => [check, ...(check.checks || [])]).find(check => !checks[check.type])
     if (unknown) return invalid(`Unknown check type ${unknown.type}`)
   }
 

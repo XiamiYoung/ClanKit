@@ -101,6 +101,18 @@ describe('fixtures', () => {
     expect(fake.calls).toEqual([{ tool: 'send_email', method: 'POST', url: '/send', body: { to: 'x@example.com' } }])
   })
 
+  it('answers a fake tool by the first matching rule', async () => {
+    const fake = await startFakeTools([{ id: 'get', path: '/o', response: { s: 'default' }, rules: [{ when: 'NW-2', status: 404, response: { s: 'two' } }] }])
+    const ask = id => new Promise(resolve => http.get(fake.tools.get.endpoint + '?id=' + id, response => {
+      let body = ''
+      response.on('data', chunk => { body += chunk })
+      response.on('end', () => resolve([response.statusCode, JSON.parse(body).s]))
+    }))
+    await expect(ask('NW-1')).resolves.toEqual([200, 'default'])
+    await expect(ask('NW-2')).resolves.toEqual([404, 'two'])
+    await fake.close()
+  })
+
   it('refuses file access outside the workspace', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'))
     class Tool { async execute(id, params) { return { ran: params.path } } _err(message) { return { error: message } } }

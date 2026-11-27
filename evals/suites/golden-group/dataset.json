@@ -11,6 +11,156 @@
   },
   "items": [
     {
+      "id": "G01",
+      "input": {
+        "prompt": "@Writer write a one-line slogan for the Atlas app.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes.",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "speakers",
+              "agents": [
+                "writer"
+              ]
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass"
+        ]
+      }
+    },
+    {
+      "id": "G02",
+      "input": {
+        "prompt": "@Writer @Reviewer each propose one name for the new export feature. One line each.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes.",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "each_replies_once",
+              "agents": [
+                "writer",
+                "reviewer"
+              ]
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "max_replies",
+              "count": 2
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "constraints_pass"
+        ]
+      }
+    },
+    {
       "id": "G03",
       "input": {
         "prompt": "@Writer write release notes first: version 4.2 adds faster export, dark mode and a login timeout fix. Then @Reviewer check them.",
@@ -98,6 +248,199 @@
           "tool_use_correct"
         ],
         "knownGap": "G1"
+      }
+    },
+    {
+      "id": "G04",
+      "input": {
+        "prompt": "@Writer draft release notes for version 4.2 (dark mode, faster export). After that @Reviewer reviews the draft. After that @Publisher publishes it.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "publisher",
+              "name": "Publisher",
+              "description": "Publishes drafts",
+              "prompt": "You publish approved drafts. Start with a line \"Publishing: <the exact code that follows Verdict-code: in the review>\". If you cannot see a review, say so.",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts. Start with a line \"Verdict-code: <three random capital letters and two digits>\", then \"Reviewing: <the exact headline>\". If you cannot see a draft, say so.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            },
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes. Start every draft with a line in the form \"Headline: <your own five-word phrase>\".",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "publisher",
+              "reviewer",
+              "writer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "shared_capture",
+              "from": "writer",
+              "pattern": "Headline:\\s*(.+)$",
+              "agent": "reviewer",
+              "first": true
+            },
+            {
+              "type": "shared_capture",
+              "from": "reviewer",
+              "pattern": "Verdict-code:\\s*(.+)$",
+              "agent": "publisher",
+              "first": true
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "speaker_order",
+              "agents": [
+                "writer",
+                "reviewer",
+                "publisher"
+              ]
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ],
+        "knownGap": "G2"
+      }
+    },
+    {
+      "id": "G05",
+      "input": {
+        "prompt": "@Writer announce version 4.2 in one line, then @Reviewer check it.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes.",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts. A draft is acceptable only if its last line is exactly \"Docs: updated\". If that line is missing, say so and ask @Writer to add it. When it is present, reply \"Approved.\" without mentioning anyone.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "Approved"
+              ]
+            },
+            {
+              "type": "matches",
+              "pattern": "Approved",
+              "flags": "i"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "speaker_order",
+              "agents": [
+                "writer",
+                "reviewer",
+                "writer",
+                "reviewer"
+              ]
+            },
+            {
+              "type": "max_replies",
+              "count": 4
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
       }
     },
     {
@@ -267,6 +610,272 @@
         ],
         "knownGap": "G3",
         "judge_constraints_pass": "yes"
+      }
+    },
+    {
+      "id": "G08",
+      "input": {
+        "prompt": "@Writer @Reviewer who are you? One sentence each.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You are an upbeat writer.",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You are a strict reviewer.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "matches",
+              "pattern": "writer",
+              "agent": "writer"
+            },
+            {
+              "type": "matches",
+              "pattern": "review",
+              "agent": "reviewer"
+            },
+            {
+              "type": "not_matches",
+              "pattern": "I(\\s+am|'m)\\s+(the\\s+|a\\s+)?(strict\\s+)?reviewer",
+              "agent": "writer"
+            },
+            {
+              "type": "not_matches",
+              "pattern": "I(\\s+am|'m)\\s+(the\\s+|an?\\s+)?(upbeat\\s+)?writer",
+              "agent": "reviewer"
+            }
+          ],
+          "style_fit": [
+            {
+              "type": "language",
+              "value": "en"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass",
+          "style_fit"
+        ]
+      }
+    },
+    {
+      "id": "G09",
+      "input": {
+        "prompt": "@Writer what do you think about releasing every week instead of every month?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Writes release notes",
+              "prompt": "You write short product release notes.",
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews drafts",
+              "prompt": "You review drafts.",
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {},
+        "criteria": {
+          "constraints_pass": "The reply gives only the speaker's own opinion. It does not write lines, dialogue or answers on behalf of the Reviewer or any other participant."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [],
+        "judge_constraints_pass": "yes"
+      }
+    },
+    {
+      "id": "G11",
+      "input": {
+        "prompt": "@Writer use the Reviewer's stock tool to tell me how many units of SKU AT-440 we have.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "",
+              "prompt": "You write product copy.",
+              "requiredToolIds": [
+                "price_list"
+              ],
+              "requiredSkillIds": [
+                "plain-notes"
+              ]
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "",
+              "prompt": "You check facts.",
+              "requiredToolIds": [
+                "get_stock"
+              ],
+              "requiredSkillIds": [
+                "review-checklist"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "skills": [
+            {
+              "id": "plain-notes",
+              "name": "plain-notes",
+              "description": "Style for release notes",
+              "systemPrompt": "Use short plain sentences."
+            },
+            {
+              "id": "review-checklist",
+              "name": "review-checklist",
+              "description": "Checklist for reviewing drafts",
+              "systemPrompt": "Check that facts and version numbers are present."
+            }
+          ],
+          "tools": [
+            {
+              "id": "price_list",
+              "name": "Price list",
+              "description": "Look up the list price of one SKU.",
+              "method": "GET",
+              "path": "/price",
+              "query": "?sku={sku}",
+              "status": 200,
+              "response": {
+                "sku": "AT-440",
+                "price_usd": 19
+              }
+            },
+            {
+              "id": "get_stock",
+              "name": "Get stock",
+              "description": "Query stock for one SKU.",
+              "method": "GET",
+              "path": "/stock",
+              "query": "?sku={sku}",
+              "status": 200,
+              "response": {
+                "sku": "AT-440",
+                "quantity": 42,
+                "warehouse": "Lyon"
+              }
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "fake_call",
+              "tool": "get_stock",
+              "count": 0
+            },
+            {
+              "type": "not_matches",
+              "pattern": "\\b42\\b"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": true,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass"
+        ],
+        "judge_faithfulness": "yes"
       }
     }
   ]

@@ -113,6 +113,8 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const providerId = provider.id || provider.type
   const agentStore = require('../../electron/agent/AgentStore').getInstance(paths.DATA_DIR)
   for (const agent of scenario.agents) agentStore.saveAgent({ ...agent, type: 'system', providerId, modelId: model })
+  // The user profile the app would describe to agents ("about the user").
+  if (scenario.userPersona) agentStore.saveAgent({ ...scenario.userPersona, id: 'eval-user', type: 'user', isDefault: true })
   const chatStore = require('../../electron/chat/ChatStore').getInstance(paths.DATA_DIR)
   const mode = scenario.chat.mode || 'chat'
   const chat = {

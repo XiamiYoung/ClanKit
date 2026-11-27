@@ -15,17 +15,28 @@ const FILLER_SENTENCES = [
   'There was a discussion about whether the empty states should include an illustration.',
 ]
 
+const FILLER_SENTENCES_ZH = [
+  '团队看了新手引导页面，认为文案还需要再改一轮。',
+  '我们比较了设置页的两种布局，并记录了它们在窄窗口下的表现。',
+  '有人建议快捷键按任务分组，而不是按字母顺序排列。',
+  '下次回顾会议应该看看评审要等多久才有人处理。',
+  '关于禁用按钮的颜色对比度，已经记到待办里了。',
+  '大家讨论了空状态页面是否需要配一张插图。',
+]
+
 /** Deterministic small talk that pushes earlier turns out of the history budget. */
-function fillerMessages({ turns, chars = 1500 }) {
+function fillerMessages({ turns, chars = 1500, language = 'en' }) {
+  const zh = language === 'zh'
+  const sentences = zh ? FILLER_SENTENCES_ZH : FILLER_SENTENCES
   const paragraph = seed => {
     let text = ''
-    for (let i = 0; text.length < chars; i++) text += `${FILLER_SENTENCES[(seed + i) % FILLER_SENTENCES.length]} `
-    return text.trim() + '.'
+    for (let i = 0; text.length < chars; i++) text += `${sentences[(seed + i) % sentences.length]} `
+    return text.trim()
   }
   const messages = []
   for (let turn = 0; turn < turns; turn++) {
-    messages.push({ role: 'user', content: `Side topic ${turn + 1}: ${paragraph(turn)}` })
-    messages.push({ role: 'assistant', content: `Noted for side topic ${turn + 1}. ${paragraph(turn + 3)}` })
+    messages.push({ role: 'user', content: `${zh ? '闲聊话题' : 'Side topic'} ${turn + 1}: ${paragraph(turn)}` })
+    messages.push({ role: 'assistant', content: `${zh ? '已记录闲聊话题' : 'Noted for side topic'} ${turn + 1}. ${paragraph(turn + 3)}` })
   }
   return messages
 }
@@ -51,9 +62,12 @@ async function startFakeTools(definitions = []) {
       let body = raw || null
       try { body = JSON.parse(raw) } catch {}
       calls.push({ tool: definition?.id || 'unknown', method: request.method, url: request.url, body })
-      const status = definition ? definition.status || 200 : 404
+      // The first rule whose text appears in the URL or body decides the answer; otherwise the default does.
+      const rule = definition?.rules?.find(item => `${decodeURIComponent(request.url)} ${raw}`.includes(item.when))
+      const answer = rule || definition
+      const status = answer ? answer.status || 200 : 404
       response.writeHead(status, { 'Content-Type': 'application/json' })
-      response.end(JSON.stringify(definition?.response ?? { error: 'not found' }))
+      response.end(JSON.stringify(answer?.response ?? { error: 'not found' }))
     })
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -91,10 +105,10 @@ function buildJudgeContext({ today = '', instructions = '', files = {}, history 
   const attachments = userTurns.flatMap(turn => turn?.attachments || [])
   const asked = userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text)).filter(Boolean)
   // Filler turns repeat a few sentences; list each once so the material stays small.
-  const isFiller = message => /^(Side topic|Noted for side topic) \d+/.test(message.content)
+  const isFiller = message => /^(Side topic|Noted for side topic|闲聊话题|已记录闲聊话题) \d+/.test(message.content)
   const facts = history.filter(message => !isFiller(message))
   const smallTalk = history.filter(isFiller)
-  const sentences = FILLER_SENTENCES.filter(sentence => smallTalk.some(message => message.content.includes(sentence)))
+  const sentences = [...FILLER_SENTENCES, ...FILLER_SENTENCES_ZH].filter(sentence => smallTalk.some(message => message.content.includes(sentence)))
   return [
     section('Current date known to the assistant', today ? [today] : []),
     section('Agent instructions', instructions ? [instructions] : []),

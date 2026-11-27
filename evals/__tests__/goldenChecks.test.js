@@ -44,6 +44,16 @@ describe('golden checks', () => {
     [{ type: 'fake_call', tool: 'send_email', count: 1, bodyContains: ['test@example.com'] }, 1],
     [{ type: 'fake_call', tool: 'send_email', count: 0 }, 0],
     [{ type: 'no_violations' }, 1],
+    [{ type: 'matching_lines', pattern: '^Writer', count: 1 }, 1],
+    [{ type: 'matching_lines', pattern: '^Writer', count: 2 }, 0],
+    [{ type: 'each_replies_once', agents: ['b', 'a'] }, 1],
+    [{ type: 'each_replies_once', agents: ['a'] }, 0],
+    [{ type: 'max_replies', count: 1 }, 0],
+    [{ type: 'permission_requested', name: 'file_operation' }, 0],
+    [{ type: 'no_repeated_calls', name: 'file_operation' }, 1],
+    [{ type: 'tool_result_matches', name: 'file_operation', pattern: 'x' }, 0],
+    [{ type: 'any_of', checks: [{ type: 'contains_all', values: ['nope'] }, { type: 'contains_all', values: ['4.2'] }] }, 1],
+    [{ type: 'any_of', checks: [{ type: 'contains_all', values: ['nope'] }] }, 0],
   ])('%j scores %i', (check, expected) => {
     expect(grade(check).value).toBe(expected)
   })
