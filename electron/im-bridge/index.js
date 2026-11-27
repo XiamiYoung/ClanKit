@@ -335,7 +335,7 @@ function _startWhatsApp() {
   }
   const authDir = path.join(dataDir, 'whatsapp-session')
   whatsapp.start(
-    { authDir, allowedUsers: _config.im?.whatsapp?.allowedUsers || [] },
+    { authDir, selfOnly: _config.im?.whatsapp?.selfOnly !== false, allowedUsers: _config.im?.whatsapp?.allowedUsers || [] },
     // onMessage
     (chatId, username, text) => handleIncoming('whatsapp', chatId, username, text)
       .catch(err => {
