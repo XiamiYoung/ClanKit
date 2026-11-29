@@ -311,10 +311,11 @@ class AgentLoop {
 
   /**
    * Resolve the effective tool_choice for a given iteration.
-   * In productivity mode, the FIRST iteration is forced to 'required' so the
-   * model can't skip tool calls and narrate from memory (a common failure mode
-   * for low-temperature OpenAI-compat models like Qwen). Iterations after the
-   * first fall back to the user-configured value (or 'auto') so the model can
+   * In productivity mode, the FIRST iteration of a conversation's first turn is
+   * forced to 'required' so the model can't skip tool calls and narrate from
+   * memory (a common failure mode for low-temperature OpenAI-compat models like
+   * Qwen). Later turns are left to the model: it has earlier results to answer
+   * from, and the user may ask it not to call anything. Later iterations fall back to the user-configured value (or 'auto') so the model can
    * summarize tool results without infinite-looping.
    *
    * If a previous iteration in this run discovered the provider rejects
@@ -324,7 +325,7 @@ class AgentLoop {
   _resolveEffectiveToolChoice(iteration, hasTools) {
     if (!hasTools) return 'none'
     if (this._toolChoiceForceUnsupported) return this.toolChoice
-    if (this._mode === 'productivity' && iteration === 1) return 'required'
+    if (this._mode === 'productivity' && iteration === 1 && !this._hasEarlierReply) return 'required'
     return this.toolChoice
   }
 
@@ -622,6 +623,7 @@ class AgentLoop {
     // Stash agentPrompts for the dispatch_subagent tool sites — sub-agent
     // inherits parent's persona/memory/language via parentAgentPrompts.
     this._lastAgentPrompts = agentPrompts || null
+    this._hasEarlierReply = messages.some(m => m.role === 'assistant')
     // Store MCP servers for system prompt access
     this.mcpServers = mcpServers || []
     // Store HTTP tools for injection

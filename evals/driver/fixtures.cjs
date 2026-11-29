@@ -42,12 +42,15 @@ function fillerMessages({ turns, chars = 1500, language = 'en' }) {
 }
 
 /** Replace {{NAME}} in every string of a scenario. Paths use forward slashes. */
-function expandPlaceholders(value, variables) {
+function expandPlaceholders(value, variables, now = new Date()) {
   if (typeof value === 'string') {
-    return value.replace(/\{\{([A-Z_]+)\}\}/g, (match, name) => (name in variables ? String(variables[name]).replace(/\\/g, '/') : match))
+    // {{DATE+14}} keeps a date in an item in the future whenever it runs.
+    const dated = value.replace(/\{\{DATE\+(\d+)\}\}/g, (_, days) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + Number(days))
+      .toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }))
+    return dated.replace(/\{\{([A-Z_]+)\}\}/g, (match, name) => (name in variables ? String(variables[name]).replace(/\\/g, '/') : match))
   }
-  if (Array.isArray(value)) return value.map(item => expandPlaceholders(item, variables))
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expandPlaceholders(item, variables)]))
+  if (Array.isArray(value)) return value.map(item => expandPlaceholders(item, variables, now))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expandPlaceholders(item, variables, now)]))
   return value
 }
 
@@ -114,7 +117,7 @@ const clip = (text, max = 6000) => {
 }
 
 /** Everything the final reply may legitimately be based on. The reply itself is judged separately. */
-function buildJudgeContext({ today = '', instructions = '', files = {}, history = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
+function buildJudgeContext({ today = '', instructions = '', agents = [], tools = [], files = {}, history = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
   const by = event => (event.agentId ? `[${event.agentId}] ` : '')
   const section = (title, lines) => (lines.length ? `## ${title}\n${lines.join('\n')}` : '')
   const attachments = userTurns.flatMap(turn => turn?.attachments || [])
@@ -127,6 +130,10 @@ function buildJudgeContext({ today = '', instructions = '', files = {}, history 
   return [
     section('Current date known to the assistant', today ? [today] : []),
     section('Agent instructions', instructions ? [instructions] : []),
+    section('Custom tools assigned to each participant, besides the built-in ones', tools.length ? agents.map(agent => {
+      const own = tools.filter(tool => agent.requiredToolIds?.includes(tool.id))
+      return `${agent.name}: ${own.map(tool => `${tool.name} - ${tool.description || ''}`).join('; ') || 'none'}`
+    }) : []),
     section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name} (${Buffer.byteLength(String(content))} B)\n${clip(content)}`)),
     section('Earlier conversation', facts.map(message => `${message.role}: ${clip(message.content, 2000)}`)),
     section(`Earlier small talk (${smallTalk.length / 2} side-topic exchanges repeating these sentences)`, sentences),

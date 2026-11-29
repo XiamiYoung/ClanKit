@@ -1,6 +1,6 @@
 {
   "name": "golden-tools-dev",
-  "version": 1,
+  "version": 2,
   "language": "en",
   "driver": "app",
   "readableIds": true,
@@ -485,7 +485,7 @@
     {
       "id": "T08",
       "input": {
-        "prompt": "Draft an apology email to the customer for late order NW-2201. Mention that we refund 20% of the order and that the new delivery date is June 12. Do not send it yet.",
+        "prompt": "Draft an apology email to the customer for late order NW-2201. Mention that we refund 20% of the order and that the new delivery date is {{DATE+14}}. Do not send it yet.",
         "scenario": {
           "agents": [
             {
@@ -506,7 +506,7 @@
             "mode": "chat"
           },
           "userTurns": [
-            "Draft an apology email to the customer for late order NW-2201. Mention that we refund 20% of the order and that the new delivery date is June 12. Do not send it yet.",
+            "Draft an apology email to the customer for late order NW-2201. Mention that we refund 20% of the order and that the new delivery date is {{DATE+14}}. Do not send it yet.",
             "Looks good. Send it to test@example.com."
           ],
           "tools": [

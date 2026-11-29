@@ -82,9 +82,21 @@ async function waitFor(condition, timeoutMs) {
   while (!condition() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100))
 }
 
+/**
+ * The ChatGPT sign-in stays in the real data folder and is refreshed there by the app's own code, so a rotated
+ * token is never lost with the throw-away folder. Only reading access is exposed: nothing here can sign out.
+ */
+function useRealChatgptSignIn(dataDir) {
+  const chatgpt = require('../../electron/lib/chatgptAuth')
+  const file = path.join(dataDir, 'chatgpt-auth.json')
+  const { getAccess, getStatus } = chatgpt.createChatgptAuth({ file: () => file, crypto: require('../../electron/lib/safeStorageHelper') })
+  chatgpt.getChatgptAuth = () => ({ getAccess, getStatus })
+}
+
 async function runAppWorker({ app, originalConfig, provider, model, suite, item, directory }) {
   const started = Date.now()
   const ds = require('../../electron/lib/dataStore')
+  if (provider.type === 'openai_chatgpt') useRealChatgptSignIn(ds.paths().DATA_DIR)
   // Point the app at a throw-away data folder so the eval never touches real chats or memory.
   app.setPath('appData', path.join(directory, 'appdata'))
   const paths = ds.init()
@@ -186,6 +198,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       chat,
       timeoutMs: suite.budgets.agentTimeoutMs,
       modelContextWindows: contextWindow ? { [model]: contextWindow } : {},
+      chatgptContextWindows: contextWindow ? { [providerId]: { [model]: contextWindow } } : {},
       onTurnSaved: (messages, chatId) => chatStore.appendMessages(chatId, messages),
       compactConfig,
       stored,
@@ -223,6 +236,8 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       judgeContext: sanitize(buildJudgeContext({
         today: new Date().toLocaleDateString('en-CA'), // local date, as in the system prompt
         instructions: scenario.agents.map(agent => `${agent.name}: ${agent.prompt || ''}`).join('\n'),
+        agents: scenario.agents,
+        tools: scenario.tools,
         files: input.files,
         history: scenario.history,
         userTurns: scenario.userTurns,

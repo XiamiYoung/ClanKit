@@ -145,6 +145,13 @@ describe('fixtures', () => {
     // The assistant is told each file's size by the working folder listing, so the judge must know it too.
     expect(text).toContain('### a.csv (9 B)')
     expect(text).not.toContain('final')
+    // What a participant says about its own tools can only be checked against the list of them.
+    const withTools = buildJudgeContext({
+      agents: [{ name: 'Writer', requiredToolIds: ['price'] }, { name: 'Reviewer' }],
+      tools: [{ id: 'price', name: 'Price list', description: 'Look up one price.' }],
+    })
+    expect(withTools).toContain('Writer: Price list - Look up one price.')
+    expect(withTools).toContain('Reviewer: none')
     const filler = fillerMessages({ turns: 4, chars: 100 })
     const withFiller = buildJudgeContext({ history: filler })
     expect(withFiller).toContain('4 side-topic exchanges')

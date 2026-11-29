@@ -70,19 +70,19 @@ describe('run.cjs arguments', () => {
 })
 
 describe('pickModel', () => {
-  const { pickModel, DEFAULT_EVAL_MODEL } = require('../runner/run.cjs')
+  const { pickModel } = require('../runner/run.cjs')
   const config = {
     defaultProvider: 'main',
     utilityModel: { provider: 'main', model: 'some-utility-model' },
     providers: [{ id: 'main', type: 'qwen', model: 'provider-model', apiKey: 'k', baseURL: 'https://example.invalid' }],
   }
 
-  it('uses the default eval model, not the utility model or the provider default', () => {
-    expect(pickModel(config, {})).toMatchObject({ provider: { id: 'main' }, model: DEFAULT_EVAL_MODEL })
+  it('uses a named provider with its own model, not the utility model', () => {
+    expect(pickModel(config, { provider: 'main' })).toMatchObject({ provider: { id: 'main' }, model: 'provider-model' })
   })
 
   it('lets --model override the default', () => {
-    expect(pickModel(config, { model: 'explicit' }).model).toBe('explicit')
+    expect(pickModel(config, { provider: 'main', model: 'explicit' }).model).toBe('explicit')
   })
 })
 

@@ -6,7 +6,8 @@ const crypto = require('crypto')
 const { createTranscript } = require('./transcript.cjs')
 
 // Tools that reach outside the run directory. They are not offered to the model during evals.
-const EXCLUDED_TOOLS = ['execute_shell', 'background_task', 'web_fetch', 'fetch_newsfeed']
+// web_search is ChatGPT Plan's own search; eval runs never reach the internet.
+const EXCLUDED_TOOLS = ['execute_shell', 'background_task', 'web_fetch', 'web_search', 'fetch_newsfeed']
 
 /** Preset messages become stored chat messages, in order, before the first real turn. */
 function seedMessages(history = [], defaultAgentId, now = Date.now()) {
@@ -46,7 +47,7 @@ const stepLabel = step => (step.setMode ? `[switch to ${step.setMode} mode]`
  * `stored` is history already on disk. The other hooks serve the steps that change the setting between
  * turns: { setMode }, { newChat: { agentId } }, { awaitMemory: true } and { compact: true }.
  */
-async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, onTurnSaved, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory }) {
+async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, chatgptContextWindows = {}, onTurnSaved, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory }) {
   let current = chat
   let agentIds = scenario.chat.agentIds
   let isGroup = scenario.chat.type === 'group'
@@ -145,7 +146,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
         activeSystemAgentIds: agentIds,
         aiDocEnabled: current.mode === 'productivity' && current.useAiDoc !== false,
         modelContextWindows,
-        chatgptContextWindows: {},
+        chatgptContextWindows,
       }),
     }
 

@@ -83,6 +83,23 @@ it('gives a messaging turn the assigned capabilities and the compacted history',
   expect(queryRag.mock.calls.at(-1)[0].query).toBe('what about the tickets?')
 })
 
+it('shows another agent only the shareable part of a reply', async () => {
+  const reply = { role: 'assistant', content: 'done PRIVATE-LOG', _peerContent: 'done', _agentId: 'writer' }
+  for (const groupIds of [[], ['a1', 'writer']]) {
+    const context = await require('../agent').buildExternalContext({
+      agent, groupIds, messages: [{ role: 'user', content: 'q' }, reply, { role: 'user', content: 'and you?' }], userId: '__im_user__', config: ds.readJSON('config', {}),
+    })
+    const sent = JSON.stringify(context.messages)
+    expect(sent).not.toContain('PRIVATE-LOG')
+    expect(sent).toContain(']: done')
+    expect(sent).not.toContain('_peerContent')
+  }
+  const own = await require('../agent').buildExternalContext({
+    agent, groupIds: [], messages: [{ ...reply, _agentId: 'a1' }, { role: 'user', content: 'again' }], userId: '__im_user__', config: ds.readJSON('config', {}),
+  })
+  expect(JSON.stringify(own.messages)).toContain('PRIVATE-LOG')
+})
+
 it('never gives an outside sender the owner’s profile', async () => {
   history = [{ role: 'user', content: 'hello there' }]
   await router.routeMessage({ chatId: 'c1', userText: 'hello there', sendToIM: async () => {}, notifyRenderer: () => {} })

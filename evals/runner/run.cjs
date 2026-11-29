@@ -1,8 +1,8 @@
 /**
  * Eval runner entry point. One command runs any suite:
  *
- *   & .\node_modules\electron\dist\electron.exe evals\runner\run.cjs <suite> [--provider ID] [--model MODEL]
- *   (default model: DEFAULT_EVAL_MODEL below)
+ *   & .\node_modules\electron\dist\electron.exe evals\runner\run.cjs <suite> [--provider ID] [--model MODEL] [--judge chatgpt|langfuse]
+ *   Answers and judging default to ChatGPT Plan. "--judge langfuse" uses the judge model set in golden/llm-judges.cjs.
  *
  * It must run under Electron (not plain node) because it reads the app's encrypted config.json.
  *
@@ -30,12 +30,15 @@ const { resolveSmokeModel } = require('./langfuse-smoke.cjs')
 const { buildHistoryRecord, writeHistoryRecord, fileStamp } = require('../golden/history.cjs')
 const { EXCLUDED_TOOLS } = require('../driver/appDriver.cjs')
 const { categoryOf } = require('./sets.cjs')
+const { JUDGE_MODEL, judgeItem, chatgptCompletion } = require('./localJudge.cjs')
+const { MODEL_CONFIG } = require('../golden/llm-judges.cjs')
 const { propagateAttributes } = require('@langfuse/tracing')
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
 
-// Model used when --model is not given. The provider is still taken from config.json.
-const DEFAULT_EVAL_MODEL = 'deepseek-v4.1-flash-1017'
+// Used when no --provider is given: the ChatGPT Plan provider in config.json with this model.
+const DEFAULT_EVAL_PROVIDER = 'openai_chatgpt'
+const DEFAULT_EVAL_MODEL = 'gpt-6.1-terra'
 
 // Langfuse "user" attached to every eval trace, so eval traffic is separated from real usage on the
 // Users page. Deliberately generic: do not put personal data here.
@@ -101,16 +104,18 @@ function itemJudges(suite, itemId) {
   return (suite.llmJudges || []).filter(judge => (judge.metadataKey ? metadata?.[judge.metadataKey] === 'yes' : metadata?.evaluator === 'llm'))
 }
 
-/** Pick provider + model: command-line flags win, otherwise the provider from config.json and the default model. */
+/** Pick provider + model: command-line flags win. A named provider answers with its own model unless --model is given. */
 function pickModel(config, args) {
-  return resolveSmokeModel(config, { provider: args.provider, model: args.model || DEFAULT_EVAL_MODEL })
+  if (!args.provider) return resolveSmokeModel(config, { provider: DEFAULT_EVAL_PROVIDER, model: args.model || DEFAULT_EVAL_MODEL })
+  const named = (config.providers || []).find(item => item.id === args.provider || item.type === args.provider)
+  return resolveSmokeModel(config, { provider: args.provider, model: args.model || named?.model })
 }
 
 function parseArgs(argv) {
-  const args = { suite: undefined }
+  const args = { suite: undefined, judge: 'chatgpt' }
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
-    if (['--provider', '--model', '--worker', '--run-dir', '--items'].includes(token)) {
+    if (['--provider', '--model', '--judge', '--worker', '--run-dir', '--items'].includes(token)) {
       if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${token} needs a value`)
       args[token.slice(2)] = argv[++i]
     } else if (token === '--prepare') {
@@ -121,6 +126,7 @@ function parseArgs(argv) {
       throw new Error(`Unknown argument: ${token}`)
     }
   }
+  if (!['chatgpt', 'langfuse'].includes(args.judge)) throw new Error('--judge must be chatgpt or langfuse')
   if (!args.suite) throw new Error(`Usage: run.cjs <suite> [--provider ID] [--model MODEL] [--items id1,id2]. Available suites: ${listSuites().join(', ') || '(none)'}`)
   return args
 }
@@ -323,7 +329,10 @@ async function main() {
 
     // ---- 4. Make sure Langfuse has this suite's evaluator and the rule that triggers it ----
     const evaluatorSource = buildEvaluatorSource(suite.evaluatorPath)
-    const managed = await ensureManagedEvaluation(client.api, { suiteName: suite.name, datasetId: dataset.id, sourceCode: evaluatorSource, judges: suite.llmJudges })
+    const localJudging = args.judge === 'chatgpt'
+    const judgeProvider = localJudging && suite.llmJudges?.length ? pickModel(config, {}).provider : null
+    const managed = await ensureManagedEvaluation(client.api, { suiteName: suite.name, datasetId: dataset.id, sourceCode: evaluatorSource, judges: suite.llmJudges, judgeRulesEnabled: !localJudging })
+    if (judgeProvider) console.log(`    LLM judges run here with ${JUDGE_MODEL}; the Langfuse judge rules are switched off`)
     console.log(`[4] Evaluator ready (version ${managed.evaluatorVersion}), rule ${managed.ruleId}`)
     for (const judge of managed.judges) console.log(`    LLM judge ${judge.scoreName}: evaluator ${judge.evaluatorId} (version ${judge.version}${judge.updated ? ', updated from llm-judges.cjs' : ''})`)
     if (managed.sourceUpdated) console.log(`    The evaluator stored in Langfuse differed from evaluator.cjs, so it was updated to version ${managed.evaluatorVersion}.`)
@@ -408,7 +417,7 @@ async function main() {
         let verified
         try {
           verified = await waitForTraceAndScores(client, {
-            traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' ? managed.judges.filter(judge => judgesForItem.some(own => own.key === judge.key)) : [] }, log: console.log, attempts: 160,
+            traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' && !localJudging ? managed.judges.filter(judge => judgesForItem.some(own => own.key === judge.key)) : [] }, log: console.log, attempts: 160,
           })
         } catch (error) {
           // One ungraded item must not throw away the other results of the run.
@@ -423,6 +432,22 @@ async function main() {
         entry.userId = EVAL_USER_ID
         entry.identityStored = await confirmIdentity(client, { traceId: itemResult.traceId, sessionId, userId: EVAL_USER_ID, startedAt })
         entry.scores = verified.scores.map(score => ({ name: score.name, value: score.value, ...(score.stringValue !== undefined && score.stringValue !== null ? { stringValue: score.stringValue } : {}), comment: score.comment }))
+        if (entry.gradedBy === 'llm' && localJudging) {
+          const expectedOutput = suite.dataset.items.find(item => item.id === entry.itemId).expectedOutput
+          const complete = chatgptCompletion({ providerId: judgeProvider.id })
+          try {
+            for (const judge of judgesForItem) {
+              const verdict = await judgeItem({ judge, output, expectedOutput, complete })
+              const score = { name: judge.scoreName, value: verdict.score, comment: verdict.reasoning }
+              client.score.create({ ...score, traceId: entry.traceId, observationId: entry.trace.rootObservationId, dataType: 'NUMERIC', environment: 'sdk-experiment' })
+              entry.scores.push(score)
+              console.log(`    ${judge.scoreName} = ${verdict.score}`)
+            }
+          } catch (error) {
+            entry.verification = `failed: ${error.message}`
+            console.log(`    "${entry.itemId}" was not graded: ${error.message}`)
+          }
+        }
       }
       items.push(entry)
     }
@@ -471,7 +496,7 @@ async function main() {
         summary,
         suite,
         outputs: Object.fromEntries(experiment.itemResults.map(({ output }) => [output.itemId, output])),
-        versions: { ...describeCodeVersion(), batch: process.env.CLANKIT_EVAL_BATCH || null, provider: provider.id || provider.type, model, ...scoringVersions(managed), driver: suite.dataset.driver || 'agent-loop', ...(suite.dataset.driver === 'app' ? { excludedTools: EXCLUDED_TOOLS } : {}) },
+        versions: { ...describeCodeVersion(), batch: process.env.CLANKIT_EVAL_BATCH || null, provider: provider.id || provider.type, model, judgeModel: localJudging ? JUDGE_MODEL : MODEL_CONFIG.model, ...scoringVersions(managed), driver: suite.dataset.driver || 'agent-loop', ...(suite.dataset.driver === 'app' ? { excludedTools: EXCLUDED_TOOLS } : {}) },
       })
       console.log(`History record: ${writeHistoryRecord(record, owner ? path.join(owner.dir, 'runs') : path.join(results, 'history'))}`)
       // Local only: the report reads the grader comments from here.

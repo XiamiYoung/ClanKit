@@ -95,7 +95,7 @@
   // ---- Charts ----
 
   /** Line chart over batches. series: [{ name, color, values }]; `marked` is the batch to highlight. */
-  function lineChart(batches, series, { width, height, min, max, ticks, format, endLabels, marked, titles }) {
+  function lineChart(batches, series, { width, height, min, max, ticks, format, endLabels, marked, titles, notes }) {
     const left = titles ? 62 : 50, right = endLabels ? 66 : 22, top = 12, bottom = titles ? 46 : 28
     const plotWidth = width - left - right, plotHeight = height - top - bottom
     const x = i => left + (batches.length === 1 ? plotWidth / 2 : (i * plotWidth) / (batches.length - 1))
@@ -127,10 +127,12 @@
     if (selectedAt >= 0 && batches.length > 1) svg.append(s('line', { x1: x(selectedAt), x2: x(selectedAt), y1: top, y2: top + plotHeight, class: 'marker' }))
     series.forEach((line, index) => {
       const points = line.values.map((v, i) => (Number.isFinite(v) ? [x(i) + offset(index), y(v)] : null))
-      // A gap in the data breaks the line instead of joining across it.
+      // A gap in the data breaks the line; a step between different setups is drawn dashed instead.
       const path = points.map((p, i) => (p ? `${points[i - 1] && !line.breaks?.[i] ? 'L' : 'M'}${p[0]},${p[1]}` : '')).join('')
+      const across = points.map((p, i) => (p && points[i - 1] && line.breaks?.[i] ? `M${points[i - 1][0]},${points[i - 1][1]}L${p[0]},${p[1]}` : '')).join('')
       const present = points.filter(Boolean)
       svg.append(s('path', { d: path, fill: 'none', stroke: line.color, 'stroke-width': 2, 'stroke-dasharray': line.dash ? '6 4' : null }))
+      if (across) svg.append(s('path', { d: across, fill: 'none', stroke: line.color, 'stroke-width': 2, 'stroke-dasharray': '6 4' }))
       for (const p of present) svg.append(s('circle', { cx: p[0], cy: p[1], r: 4, fill: line.color, class: 'point' }))
     })
     if (endLabels) {
@@ -143,7 +145,7 @@
     const slot = batches.length === 1 ? plotWidth : plotWidth / (batches.length - 1)
     batches.forEach((batch, i) => svg.append(s('rect', {
       x: Math.max(left, x(i) - slot / 2), y: top, width: Math.min(slot, width - right - Math.max(left, x(i) - slot / 2)), height: plotHeight, class: 'hover',
-      onmousemove: event => tooltip(event, [`${batch.id} · ${dateTime(batch.startedAt)}`, ...series.map(line => ({ color: line.color, text: `${line.name}: ${Number.isFinite(line.values[i]) ? format(line.values[i]) : 'no data'}` }))]),
+      onmousemove: event => tooltip(event, [`${batch.id} · ${dateTime(batch.startedAt)}`, ...series.map(line => ({ color: line.color, text: `${line.name}: ${Number.isFinite(line.values[i]) ? format(line.values[i]) : 'no data'}` })), ...(notes?.[i] ? [notes[i]] : [])]),
       onmouseleave: () => tooltip(),
       onclick: () => selectBatch(batch.id),
     })))
@@ -156,7 +158,7 @@
     return Math.max(260, Math.round($(id).clientWidth || fallback))
   }
 
-  /** For each shown batch, why it cannot be read as a continuation of the one before it. */
+  /** For each shown batch, why it is only loosely comparable with the one before it. */
   const seams = shown => shown.map((batch, i) => (i ? M.setupDifferences(shown[i - 1], batch) : []))
 
   /** The categories a dataset run covers; differences are recorded per run. */
@@ -180,7 +182,7 @@
       reasons.set(reason, [...(reasons.get(reason) || []), `${shown[i - 1].id} → ${shown[i].id}`])
     })
     return [...reasons].map(([reason, places]) => h('p', {},
-      h('b', {}, `Not connected ${places.length > 3 ? `at ${places.length} places, latest ${places.at(-1)}` : places.join(', ')}: `), reason))
+      h('b', {}, `Dashed ${places.length > 3 ? `at ${places.length} places, latest ${places.at(-1)}` : places.join(', ')}: `), reason))
   }
 
   function renderTrend(shown, stats) {
@@ -209,7 +211,7 @@
     $('trendSub').textContent = shown.length === 1
       ? 'One experiment in this range — lines appear when there are more.'
       : `Pass rate per category across ${shown.length} experiments (click a point to select it).`
-    fill('trend', lineChart(shown, series, { width: sizeOf('trend', 1200), height: Math.max(420, series.length * 24 + 100), titles: { x: 'Experiment (chronological)', y: 'Pass rate' }, min, max: 100, ticks: evenTicks(min, 100, (100 - min) / step), format: (v, axis) => (axis ? `${Math.round(v)}%` : `${v.toFixed(1)}%`), endLabels: true, marked: current().id }))
+    fill('trend', lineChart(shown, series, { width: sizeOf('trend', 1200), height: Math.max(420, series.length * 24 + 100), titles: { x: 'Experiment (chronological)', y: 'Pass rate' }, min, max: 100, ticks: evenTicks(min, 100, (100 - min) / step), format: (v, axis) => (axis ? `${Math.round(v)}%` : `${v.toFixed(1)}%`), endLabels: true, marked: current().id, notes: between.map(list => (list.length ? `Dashed: ${describe(list)}` : null)) }))
   }
 
   function renderDimensions(now) {

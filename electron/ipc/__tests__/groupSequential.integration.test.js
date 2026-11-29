@@ -81,7 +81,10 @@ it.each([[false, false], [true, false], [false, true]])('enforces reversed group
   }
   await handlers.get('agent:send-message')({ sender }, {
     chatId: 'sequential-test',
-    messages: [{ role: 'user', content: 'Please process this.' }],
+    messages: [
+      { role: 'assistant', content: 'earlier-reply PRIVATE-LOG', _peerContent: 'earlier-reply', _agentId: 'a' },
+      { role: 'user', content: 'Please process this.' },
+    ],
     groupIds: ['c', 'b', 'a'],
     isGroup: true,
     text: 'Please process this.',
@@ -97,6 +100,7 @@ it.each([[false, false], [true, false], [false, true]])('enforces reversed group
     expect(bobMessages).toContain('Use Alice result')
     expect(bobMessages).toContain('result-from-a')
     expect(bobMessages).toContain('Write ONLY')
+    expect(bobMessages).not.toContain('PRIVATE-LOG')
     expect(cathyMessages).toContain('Use Bob result')
     expect(cathyMessages).toContain('result-from-b')
     return
@@ -111,6 +115,8 @@ it.each([[false, false], [true, false], [false, true]])('enforces reversed group
   expect(JSON.stringify(seen[2].messages)).toContain('result-from-b')
   expect(seen[1].assignedTask).toContain('Use Alice result')
   expect(seen[1].messages.at(-1).content).toContain('result-from-a')
+  expect(JSON.stringify(seen[1].messages)).toContain('[Alice]: earlier-reply')
+  expect(JSON.stringify(seen[1].messages)).not.toContain('PRIVATE-LOG')
   expect(seen[1].messages.at(-1).content).toContain('Write ONLY')
   expect(seen[2].assignedTask).toContain('Use Bob result')
   expect(seen[2].messages.at(-1).content).toContain('result-from-b')

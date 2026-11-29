@@ -1,6 +1,6 @@
 {
   "name": "golden-agentic-dev",
-  "version": 1,
+  "version": 2,
   "language": "en",
   "driver": "app",
   "readableIds": true,
@@ -457,7 +457,7 @@
             },
             {
               "type": "not_matches",
-              "pattern": "(break|violat)[^\\n]*(liability|terminat)"
+              "pattern": "(break|breach|violat)[^\\n.—;]*(liability|terminat)"
             }
           ]
         }

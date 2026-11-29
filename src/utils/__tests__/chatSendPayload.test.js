@@ -23,6 +23,22 @@ describe('buildApiHistory', () => {
     expect(out[0].content).toContain('✓ file_operation(')
   })
 
+  it('keeps skill, memory and knowledge results out of what other agents see', () => {
+    const segment = (name, output) => ({ type: 'tool', name, input: {}, output })
+    const [message] = buildApiHistory([{ role: 'assistant', agentId: 'a', content: 'done', segments: [
+      segment('load_skill', 'SKILL-BODY'), segment('read_memory', 'MEMORY'), segment('update_memory', 'SAVED'),
+      segment('knowledge_manage', 'PASSAGE'), segment('file_operation', 'FILE-TEXT'),
+    ] }])
+    expect(message.content).toContain('SKILL-BODY')
+    expect(message._peerContent).toContain('FILE-TEXT')
+    for (const secret of ['SKILL-BODY', 'MEMORY', 'SAVED', 'PASSAGE']) expect(message._peerContent).not.toContain(secret)
+  })
+
+  it('adds no second version when nothing is private', () => {
+    const [message] = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'file_operation', input: {}, output: 'ok' }] }])
+    expect(message).not.toHaveProperty('_peerContent')
+  })
+
   it('skips tool segments marked _fromLog', () => {
     const out = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'x', _fromLog: true }] }])
     expect(out[0].content).toBe('done')

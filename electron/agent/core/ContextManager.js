@@ -138,7 +138,7 @@ class ContextManager {
 
     // Find cutoff: protect last N assistant messages
     let assistantCount = 0
-    let cutoffIdx = messages.length
+    let cutoffIdx = 0 // with fewer replies than that, nothing is old enough to prune
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') {
         assistantCount++

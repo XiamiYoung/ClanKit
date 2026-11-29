@@ -656,7 +656,7 @@ function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allDat
       const msgUsrId   = m.userAgentId || m._userAgentId || null
       if (m.role === 'assistant' && msgAgentId && msgAgentId !== pid) {
         const other = agentsById[msgAgentId]
-        return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${m.content}` }
+        return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${_peerView(m)}` }
       }
       if (m.role === 'user' && msgUsrId && msgUsrId !== currentUsrId) {
         const prev = agentsById[msgUsrId]
@@ -811,6 +811,9 @@ function _handOver(messages, agentName, otherNames, guidance = '') {
   return content
 }
 
+/** What an agent is shown of another agent's reply: without that agent's private tool results. */
+const _peerView = m => m._peerContent ?? m.content
+
 /**
  * Build identity-aware API messages for single-agent path.
  * Prefixes messages from previous agents with [AgentName]: to prevent identity confusion.
@@ -831,9 +834,9 @@ function _buildIdentityAwareMessages(rawMessages, currentSysId, currentUsrId, ag
     if (m.role === 'assistant') {
       if (msgAgentId && msgAgentId !== currentSysId) {
         const prev = agentsById[msgAgentId]
-        content = `[${prev?.name || 'Previous Assistant'}]: ${content}`
+        content = `[${prev?.name || 'Previous Assistant'}]: ${_peerView(m)}`
       } else if (!msgAgentId && hasSysSwitch) {
-        content = `[Previous Assistant]: ${content}`
+        content = `[Previous Assistant]: ${_peerView(m)}`
       }
     } else if (m.role === 'user') {
       if (msgUsrId && msgUsrId !== currentUsrId) {
@@ -3084,9 +3087,11 @@ ipcMain.handle('agent:send-message', async (event, {
     const messages = sourceMessages
       .filter(m => (m.role === 'user' && !!m.content) || (m.role === 'assistant' && !!m.content))
       .map(m => {
-        if (m.role === 'assistant' && m.agentId && m.agentId !== responderId) {
-          const other = groupAgentsList.find(a => a.id === m.agentId)
-          return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${m.content}` }
+        // History from the window carries _agentId; replies added during this turn carry agentId.
+        const authorId = m.agentId || m._agentId
+        if (m.role === 'assistant' && authorId && authorId !== responderId) {
+          const other = groupAgentsList.find(a => a.id === authorId)
+          return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${_peerView(m)}` }
         }
         if (m.role === 'user' && m.userAgentId && m.userAgentId !== currentUserAgentId) {
           const previousUser = agentsById[m.userAgentId]

@@ -29,7 +29,7 @@ const withoutPaths = source => source
   .replace(/^[ \t]*\/\/ \S+\.c?js$/gm, '//')
   .replace(/^([ \t]*)"[^"\n]+\.c?js"(?=\(exports2?, module2?\))/gm, '$1""')
 
-async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, judges = [] }) {
+async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, judges = [], judgeRulesEnabled = true }) {
   // --- 1. the evaluator (grading code) ---
   const evaluatorName = `ClanKit eval: ${suiteName}`
   const evaluators = (await listAll(api.evaluators)).filter(item => item.name === evaluatorName)
@@ -74,6 +74,7 @@ async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, 
       name: `ClanKit eval rule: ${suiteName}: judge ${judge.key}: ${datasetId}`,
       filter: [...baseFilter, { column: 'metadata', type: 'stringObject', key: judge.metadataKey, operator: '=', value: 'yes' }],
       evaluatorIds: [judgeResults[index].evaluatorId],
+      enabled: judgeRulesEnabled,
     })
     judgeResults[index].ruleId = own.id
   }
@@ -83,6 +84,7 @@ async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, 
       name: `ClanKit eval rule: ${suiteName}: llm judges: ${datasetId}`,
       filter: [...baseFilter, { column: 'metadata', type: 'stringObject', key: 'evaluator', operator: '=', value: 'llm' }],
       evaluatorIds: judgeResults.filter((_, index) => !judges[index].metadataKey).map(item => item.evaluatorId),
+      enabled: judgeRulesEnabled,
     })
   }
 
@@ -98,15 +100,20 @@ async function ensureManagedEvaluation(api, { suiteName, datasetId, sourceCode, 
   }
 }
 
-/** Find the rule by name or create it, then make sure it is enabled, samples everything and holds exactly these evaluators. */
-async function ensureRule(api, { name, filter, evaluatorIds }) {
+/**
+ * Find the rule by name or create it, then make sure it samples everything and holds exactly these evaluators.
+ * enabled false switches the rule off (the runner grades those itself) and true switches it on again.
+ * A rule given no value must already be on.
+ */
+async function ensureRule(api, { name, filter, evaluatorIds, enabled }) {
   const found = (await listAll(api.evaluationRules)).filter(item => item.name === name)
   if (found.length > 1) throw new Error(`Ambiguous managed evaluation rule: ${name}`)
   const assignments = evaluatorIds.map(evaluatorId => ({ evaluatorId, variableMapping: null })) // null = inherit the evaluator's default mapping
-  let rule = found[0] || await api.evaluationRules.create({ name, enabled: true, sampling: 1, filter, evaluatorAssignments: assignments })
+  let rule = found[0] || await api.evaluationRules.create({ name, enabled: enabled !== false, sampling: 1, filter, evaluatorAssignments: assignments })
   const assigned = rule.evaluatorAssignments.map(item => item.evaluatorId).sort()
   if (assigned.join() !== [...evaluatorIds].sort().join()) rule = await api.evaluationRules.update(rule.id, { evaluatorAssignments: assignments })
-  if (!rule.enabled || rule.sampling !== 1) throw new Error(`Managed evaluation rule "${name}" is disabled or sampled; check Langfuse before running`)
+  if (enabled !== undefined && rule.enabled !== enabled) rule = await api.evaluationRules.update(rule.id, { enabled })
+  if ((enabled === undefined && !rule.enabled) || rule.sampling !== 1) throw new Error(`Managed evaluation rule "${name}" is disabled or sampled; check Langfuse before running`)
   return rule
 }
 

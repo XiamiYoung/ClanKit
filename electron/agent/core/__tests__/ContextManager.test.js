@@ -67,6 +67,25 @@ describe('ContextManager — unknown window handling', () => {
 })
 
 describe('ContextManager — known window handling', () => {
+  it('keeps the newest tool results while there are fewer than three replies', () => {
+    const cm = new ContextManager(null, 1000)
+    const result = 'r'.repeat(5000) // far over half of the window
+    const openai = [
+      { role: 'user', content: 'read it' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'a' }] },
+      { role: 'tool', tool_call_id: 'a', content: result },
+    ]
+    expect(cm.pruneToolResults(openai)[2].content).toBe(result)
+    const anthropic = [
+      { role: 'user', content: 'read it' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'a' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: result }] },
+    ]
+    expect(cm.pruneToolResults(anthropic)[2].content[0].content).toBe(result)
+    const later = [...openai, { role: 'assistant', content: 'one' }, { role: 'assistant', content: 'two' }, { role: 'assistant', content: 'three' }]
+    expect(cm.pruneToolResults(later)[2].content).toBe('[Old tool result cleared]')
+  })
+
   it('keeps the assistant tool call when trimming before its result', () => {
     const cm = new ContextManager(null, 100)
     const messages = [

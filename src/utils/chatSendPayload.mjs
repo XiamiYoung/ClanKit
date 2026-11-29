@@ -32,6 +32,9 @@ export function buildToolLog(toolSegs) {
   return `\n\n[Tool execution log from this response:\n${log}\n]`
 }
 
+// Results of these belong to the agent that ran them: its skills, memory and knowledge bases.
+const PRIVATE_TOOLS = new Set(['load_skill', 'read_memory', 'update_memory', 'knowledge_manage'])
+
 /**
  * Project stored chat messages into the history sent to the main process.
  * Keeps _agentId/_userAgentId so the single-agent path can prefix messages
@@ -54,11 +57,14 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
       // Inject tool execution log so the LLM can see previous tool interactions
       // and learn from failures across turns (avoid repeating the same mistakes).
       const toolSegs = (m.segments || []).filter(s => s.type === 'tool' && !s._fromLog)
+      const shared = toolSegs.filter(s => !PRIVATE_TOOLS.has(s.name))
+      // The version other agents are shown, only needed when the two differ.
+      const peer = shared.length < toolSegs.length ? { _peerContent: content + buildToolLog(shared) } : {}
       if (toolSegs.length > 0) {
         content += buildToolLog(toolSegs)
       }
       return {
-        role: m.role, content,
+        role: m.role, content, ...peer,
         _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
         // Preserve manual-compaction checkpoint metadata so the backend can
         // slice from it (sliceFromLastCompaction). Without this the markers
