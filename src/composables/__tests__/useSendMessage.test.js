@@ -697,3 +697,14 @@ describe('buildToolLog', () => {
     expect(log).toContain('1. ✗ tool') // no output = error
   })
 })
+
+it('does not request compaction for a subscription agent', async () => {
+  mockConfigStore.config.providers = [{ id: 'sub', type: 'claude_subscription' }]
+  mockAgentsStore.getAgentById.mockReturnValueOnce({ id: 'agent1', providerId: 'sub' })
+  mockChat.messages = [{ role: 'user', content: 'hello' }]
+  mockChat.isRunning = false
+  mockElectronAPI.compactContextStandalone.mockClear()
+  const { compactContext } = createSendMessage()
+  await compactContext()
+  expect(mockElectronAPI.compactContextStandalone).not.toHaveBeenCalled()
+})
