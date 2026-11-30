@@ -7,7 +7,8 @@
  * This module detects that text pattern and converts it to { type: 'tool' } segments.
  */
 
-const TOOL_LOG_BLOCK_RE = /\n?\n?\[Tool execution log from this response:\n([\s\S]*?)\n?\]/g
+const TOOL_LOG_BLOCK_RE = /\n?\n?\[(?:Tool execution log from this response:|App record of the tools you ran[^\n]*)\n([\s\S]*?)\n?\]/g
+const TOOL_LOG_MARKER_RE = /\[(?:Tool execution log from this response:|App record of the tools you ran)/
 
 // Match entries like: "1. ✓ tool_name(...) → output" or "✓ tool_name(...) → output"
 // The entry header: optional number + dot, then ✓/✗, then tool name
@@ -133,7 +134,7 @@ function toToolSegments(entries) {
 export function parseToolLogBlock(text) {
   if (!text) return null
 
-  if (text.includes('[Tool execution log from this response:')) {
+  if (TOOL_LOG_MARKER_RE.test(text)) {
     const parsedTools = []
     const cleanedText = text.replace(TOOL_LOG_BLOCK_RE, (match, body) => {
       parsedTools.push(...parseEntriesFromLines(body.split('\n')))
@@ -191,4 +192,29 @@ export function deduplicateToolSegments(existingToolSegs, parsedToolSegs) {
       return longer.startsWith(shorter.slice(0, 50))
     })
   })
+}
+
+/**
+ * Remove a tool record the model wrote as text. Nothing in it was executed by writing it, so entries that
+ * match no real call become a notice instead of tool cards.
+ * @param {Array} segments - Segments of the reply
+ * @param {string} text - The reply text to clean
+ * @returns {{ content: string, segments: Array } | null} null when there is no record
+ */
+export function cleanupEchoedToolLog(segments, text) {
+  const result = parseToolLogBlock(text)
+  if (!result) return null
+  const executed = segments.filter(s => s.type === 'tool' && !s._fromLog)
+  const cleaned = []
+  let textReplaced = false
+  for (const seg of segments) {
+    if (seg.type !== 'text') cleaned.push(seg)
+    else if (!textReplaced) {
+      if (result.cleanedText) cleaned.push({ type: 'text', content: result.cleanedText })
+      textReplaced = true
+    }
+  }
+  const unexecuted = deduplicateToolSegments(executed, result.parsedTools)
+  if (unexecuted.length && !cleaned.some(s => s.type === 'notice')) cleaned.push({ type: 'notice', kind: 'unexecuted_tools' })
+  return { content: result.cleanedText, segments: cleaned }
 }

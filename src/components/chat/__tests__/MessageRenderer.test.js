@@ -117,6 +117,11 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('MessageRenderer', () => {
+  it('says that a tool record written as text did not run', () => {
+    const wrapper = mountMsg({ role: 'assistant', content: 'done', segments: [{ type: 'text', content: 'done' }, { type: 'notice', kind: 'unexecuted_tools' }] })
+    expect(wrapper.get('.msg-unexecuted-notice').text()).toContain('chats.unexecutedToolRecord')
+  })
+
   it('previews a saved SVG and opens the resolved path even with the diff collapsed', async () => {
     sanitizerState.useRealSanitizer = true
     const path = 'D:\\chat\\golden-puppy.svg'

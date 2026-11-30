@@ -142,3 +142,15 @@ it('replays a stored image in a messaging chat, unless the model rejected it', a
     expect(seen.messages.some(m => m.attachments)).toBe(kept)
   }
 })
+
+it('keeps an agent\'s own tool calls as data and hides them from another agent', async () => {
+  const own = { role: 'assistant', content: 'mine', _agentId: 'a1', toolCalls: [{ name: 't', input: {}, output: 'OWN', ok: true }] }
+  const toolOnly = { role: 'assistant', content: '', _agentId: 'a1', toolCalls: [{ name: 't', input: {}, output: 'ONLY', ok: true }] }
+  const peer = { role: 'assistant', content: 'theirs', _agentId: 'writer', _peerContent: 'theirs + shared record', toolCalls: [{ name: 't', input: {}, output: 'PEER-PRIVATE', ok: true }] }
+  const messages = [{ role: 'user', content: 'q' }, own, toolOnly, peer, { role: 'user', content: 'next' }]
+  const context = await require('../agent').buildExternalContext({ agent, messages, userId: '__im_user__', config: ds.readJSON('config', {}) })
+  expect(context.messages[1].toolCalls).toEqual(own.toolCalls)
+  expect(context.messages[2].toolCalls).toEqual(toolOnly.toolCalls)
+  expect(context.messages[3].content).toContain('theirs + shared record')
+  expect(JSON.stringify(context.messages)).not.toContain('PEER-PRIVATE')
+})

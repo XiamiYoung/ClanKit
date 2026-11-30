@@ -17,31 +17,44 @@ describe('buildApiHistory', () => {
     expect(buildApiHistory(messages, { resolveBlobs: false })[0].content).toBe('a {{BLOB:k1}}')
   })
 
-  it('appends the tool log', () => {
-    const out = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'file_operation', input: { path: 'a' }, output: 'ok' }] }])
-    expect(out[0].content).toContain('[Tool execution log from this response:')
-    expect(out[0].content).toContain('✓ file_operation(')
+  const tool = (name, output, input = {}) => ({ type: 'tool', name, input, output })
+
+  it('sends tool calls as data and leaves the reply text alone', () => {
+    const [message] = buildApiHistory([{ role: 'assistant', content: 'done', segments: [tool('file_operation', 'ok', { path: 'a' }), tool('shell', 'Error: boom')] }])
+    expect(message.content).toBe('done')
+    expect(message.toolCalls).toEqual([
+      { name: 'file_operation', input: { path: 'a' }, output: 'ok', ok: true },
+      { name: 'shell', input: {}, output: 'Error: boom', ok: false },
+    ])
+  })
+
+  it('shortens long inputs and outputs', () => {
+    const [message] = buildApiHistory([{ role: 'assistant', content: 'x', segments: [tool('t', 'o'.repeat(5000), { body: 'i'.repeat(5000), keep: 1 })] }])
+    expect(message.toolCalls[0].output.length).toBeLessThan(900)
+    expect(message.toolCalls[0].input.body.length).toBeLessThan(600)
+    expect(message.toolCalls[0].input.keep).toBe(1)
+  })
+
+  it('keeps a reply that only ran tools', () => {
+    const out = buildApiHistory([{ role: 'assistant', content: '', segments: [tool('t', 'ok')] }])
+    expect(out).toHaveLength(1)
+    expect(out[0].toolCalls).toHaveLength(1)
   })
 
   it('keeps skill, memory and knowledge results out of what other agents see', () => {
-    const segment = (name, output) => ({ type: 'tool', name, input: {}, output })
     const [message] = buildApiHistory([{ role: 'assistant', agentId: 'a', content: 'done', segments: [
-      segment('load_skill', 'SKILL-BODY'), segment('read_memory', 'MEMORY'), segment('update_memory', 'SAVED'),
-      segment('knowledge_manage', 'PASSAGE'), segment('file_operation', 'FILE-TEXT'),
+      tool('load_skill', 'SKILL-BODY'), tool('read_memory', 'MEMORY'), tool('update_memory', 'SAVED'),
+      tool('knowledge_manage', 'PASSAGE'), tool('file_operation', 'FILE-TEXT'),
     ] }])
-    expect(message.content).toContain('SKILL-BODY')
+    expect(JSON.stringify(message.toolCalls)).toContain('SKILL-BODY')
     expect(message._peerContent).toContain('FILE-TEXT')
     for (const secret of ['SKILL-BODY', 'MEMORY', 'SAVED', 'PASSAGE']) expect(message._peerContent).not.toContain(secret)
   })
 
-  it('adds no second version when nothing is private', () => {
-    const [message] = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'file_operation', input: {}, output: 'ok' }] }])
-    expect(message).not.toHaveProperty('_peerContent')
-  })
-
   it('skips tool segments marked _fromLog', () => {
-    const out = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'x', _fromLog: true }] }])
-    expect(out[0].content).toBe('done')
+    const [message] = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'x', _fromLog: true }] }])
+    expect(message.content).toBe('done')
+    expect(message).not.toHaveProperty('toolCalls')
   })
 
   it('keeps compaction metadata', () => {

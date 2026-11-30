@@ -38,7 +38,7 @@ const hash = value => crypto.createHash('sha256').update(value).digest('hex')
 
 // Used when no --provider is given: the ChatGPT Plan provider in config.json with this model.
 const DEFAULT_EVAL_PROVIDER = 'openai_chatgpt'
-const DEFAULT_EVAL_MODEL = 'gpt-6.1-terra'
+const DEFAULT_EVAL_MODEL = 'gpt-6-luna'
 
 // Langfuse "user" attached to every eval trace, so eval traffic is separated from real usage on the
 // Users page. Deliberately generic: do not put personal data here.

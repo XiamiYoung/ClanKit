@@ -13,10 +13,32 @@ function excerpt(text) {
   return `${text.slice(0, HEAD_CHARS)} [truncated: ${omitted} chars omitted] ${text.slice(-TAIL_CHARS)}`
 }
 
+const MAX_INPUT_CHARS = 500
+
+const succeeded = text => !!text && !TOOL_ERROR_RE.test(text.slice(0, 300))
+
+function shortInput(input) {
+  if (!input || typeof input !== 'object') return String(input || '').slice(0, MAX_INPUT_CHARS)
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => {
+    const text = typeof value === 'string' ? value : JSON.stringify(value) || ''
+    return [key, text.length > MAX_INPUT_CHARS ? `${text.slice(0, MAX_INPUT_CHARS)} [truncated]` : value]
+  }))
+}
+
+/**
+ * Tool calls of an earlier reply as data. The main process turns them into provider tool records, so the
+ * model can see them and learn from failures without finding them written in its own voice.
+ */
+function toToolCalls(toolSegs) {
+  return toolSegs.map(s => {
+    const output = String(s.output || '')
+    return { name: s.name, input: shortInput(s.input), output: excerpt(output), ok: succeeded(output) }
+  })
+}
+
 /**
  * Build a tool execution log string from tool segments.
- * Appended to assistant message content so the LLM can see previous tool
- * interactions and learn from failures across turns.
+ * Only other participants are shown it, as part of the quoted reply.
  * @param {Array} toolSegs - Array of {type:'tool', name, input, output} segments
  * @returns {string} Tool log text to append, or '' if no tool segments
  */
@@ -24,7 +46,7 @@ export function buildToolLog(toolSegs) {
   if (!toolSegs || toolSegs.length === 0) return ''
   const log = toolSegs.map((s, i) => {
     const outStr = String(s.output || '')
-    const ok = outStr && !TOOL_ERROR_RE.test(outStr.slice(0, 300))
+    const ok = succeeded(outStr)
     const inputSummary = typeof s.input === 'string' ? s.input.slice(0, 500) : JSON.stringify(s.input || {}).slice(0, 500)
     const outputSummary = excerpt(outStr)
     return `${i + 1}. ${ok ? '✓' : '✗'} ${s.name}(${inputSummary}) → ${outputSummary}`
@@ -54,17 +76,12 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
       if (resolveBlobs && m.longBlobs && Object.keys(m.longBlobs).length > 0) {
         content = content.replace(/\{\{BLOB:([a-z0-9-]+)\}\}/g, (_, id) => m.longBlobs[id] ?? '')
       }
-      // Inject tool execution log so the LLM can see previous tool interactions
-      // and learn from failures across turns (avoid repeating the same mistakes).
       const toolSegs = (m.segments || []).filter(s => s.type === 'tool' && !s._fromLog)
       const shared = toolSegs.filter(s => !PRIVATE_TOOLS.has(s.name))
-      // The version other agents are shown, only needed when the two differ.
-      const peer = shared.length < toolSegs.length ? { _peerContent: content + buildToolLog(shared) } : {}
-      if (toolSegs.length > 0) {
-        content += buildToolLog(toolSegs)
-      }
+      // Other agents read the reply with the shareable part of its record; the author gets the calls as data.
+      const tools = toolSegs.length ? { toolCalls: toToolCalls(toolSegs), _peerContent: content + buildToolLog(shared) } : {}
       return {
-        role: m.role, content, ...peer,
+        role: m.role, content, ...tools,
         _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
         // Preserve manual-compaction checkpoint metadata so the backend can
         // slice from it (sliceFromLastCompaction). Without this the markers
@@ -74,7 +91,7 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
         ...(m.role === 'user' && m.attachments?.length && !rejected.has(m) ? { attachments: m.attachments } : {}),
       }
     })
-    .filter(m => !!m.content)
+    .filter(m => !!(m.content || m.toolCalls))
 }
 
 // A provider turning down the file itself, as opposed to a network or server failure.

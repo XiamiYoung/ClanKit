@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseToolLogBlock } from '../parseToolLog'
+import { parseToolLogBlock, cleanupEchoedToolLog } from '../parseToolLog'
 
 describe('parseToolLogBlock', () => {
   it('returns null for empty / nullish input', () => {
@@ -115,5 +115,34 @@ describe('parseToolLogBlock', () => {
       expect(r.cleanedText).toContain('Then I ran two commands:')
       expect(r.parsedTools).toHaveLength(2)
     })
+  })
+})
+
+describe('cleanupEchoedToolLog', () => {
+  const real = { type: 'tool', name: 'file_operation', input: { operation: 'read' }, output: 'ok' }
+  const block = entry => `done\n\n[Tool execution log from this response:\n1. ✓ ${entry} → ok\n]`
+
+  it('shows a notice, not a tool card, for a call that never ran', () => {
+    const text = block('file_operation({"operation":"append"})')
+    const result = cleanupEchoedToolLog([{ type: 'text', content: text }], text)
+    expect(result.content).toBe('done')
+    expect(result.segments).toEqual([{ type: 'text', content: 'done' }, { type: 'notice', kind: 'unexecuted_tools' }])
+  })
+
+  it('only removes the text when the record repeats a call that did run', () => {
+    const text = block('file_operation({"operation":"read"})')
+    const result = cleanupEchoedToolLog([real, { type: 'text', content: text }], text)
+    expect(result.segments).toEqual([real, { type: 'text', content: 'done' }])
+  })
+
+  it('also removes an echoed app record', () => {
+    const text = 'done\n\n[App record of the tools you ran in your previous reply. Added by the app.\n1. ✓ shell({}) → ok\n]'
+    const result = cleanupEchoedToolLog([{ type: 'text', content: text }], text)
+    expect(result.content).toBe('done')
+    expect(result.segments.at(-1).type).toBe('notice')
+  })
+
+  it('leaves ordinary replies alone', () => {
+    expect(cleanupEchoedToolLog([], 'just prose')).toBeNull()
   })
 })

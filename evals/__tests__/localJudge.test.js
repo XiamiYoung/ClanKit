@@ -37,8 +37,8 @@ describe('default eval model', () => {
   ] }
 
   it('answers with ChatGPT Plan unless another provider is named', () => {
-    expect(DEFAULT_EVAL_MODEL).toBe('gpt-6.1-terra')
-    expect(pickModel(config, {})).toMatchObject({ provider: { id: 'g' }, model: 'gpt-6.1-terra' })
+    expect(DEFAULT_EVAL_MODEL).toBe('gpt-6-luna')
+    expect(pickModel(config, {})).toMatchObject({ provider: { id: 'g' }, model: 'gpt-6-luna' })
     expect(pickModel(config, { provider: 'q' })).toMatchObject({ provider: { id: 'q' }, model: 'qwen-model' })
   })
 

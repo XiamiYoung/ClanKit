@@ -33,6 +33,7 @@ vi.mock('../../i18n/useI18n', () => ({
 }))
 vi.mock('../../utils/parseToolLog', () => ({
   parseToolLogBlock: () => null,
+  cleanupEchoedToolLog: () => null,
   deduplicateToolSegments: () => [],
 }))
 

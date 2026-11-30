@@ -302,8 +302,8 @@ cd D:\workspace\ClankAI
 ```
 
 - 必须用 Electron 运行(不是 `node`),因为要读 ClanKit 的加密配置。
-- 不写 `--provider` 时,用 `config.json` 里的 ChatGPT Plan 答题,模型为 `gpt-6.1-terra`(`run.cjs` 的 `DEFAULT_EVAL_MODEL`)。写了 `--provider` 就用该 provider 配置的模型,`--model` 可覆盖。
-- AI 评分默认也用 `gpt-6.1-terra`:由 runner 自己调用(`runner/localJudge.cjs`)再写回 Langfuse,同时关掉 Langfuse 里的判官规则。加 `--judge langfuse` 改用 `llm-judges.cjs` 里配置的判官模型(DeepSeek,按量付费)。
+- 不写 `--provider` 时,用 `config.json` 里的 ChatGPT Plan 答题,模型为 `gpt-6-luna`(`run.cjs` 的 `DEFAULT_EVAL_MODEL`)。写了 `--provider` 就用该 provider 配置的模型,`--model` 可覆盖。
+- AI 评分默认用 `gpt-6.1-terra`:由 runner 自己调用(`runner/localJudge.cjs`)再写回 Langfuse,同时关掉 Langfuse 里的判官规则。加 `--judge langfuse` 改用 `llm-judges.cjs` 里配置的判官模型(DeepSeek,按量付费)。
 - 用 ChatGPT Plan 跑评测前请关闭 ClanKit,避免两边同时刷新登录;评测占订阅额度。
 - `--items id1,id2` 只跑指定题;完整题库仍会上传。
 - 这会调用真实模型,产生费用;有 LLM 判官的 suite 还会额外调用判官模型。

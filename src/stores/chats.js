@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import { storage } from '../services/storage'
 import { en, zh } from '../i18n'
-import { parseToolLogBlock, deduplicateToolSegments } from '../utils/parseToolLog'
+import { parseToolLogBlock, cleanupEchoedToolLog } from '../utils/parseToolLog'
 import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { PREVIEW_LIMITS, isLimitEnforced } from '../utils/guestLimits'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
@@ -237,26 +237,10 @@ export const useChatsStore = defineStore('chats', () => {
               continue
             }
             const textContent = segs.filter(s => s.type === 'text').map(s => s.content).join('')
-            if (!textContent.includes('[Tool execution log from this response:')) continue
-            const result = parseToolLogBlock(textContent)
-            if (!result) continue
-            const existingTools = segs.filter(s => s.type === 'tool' && !s._fromLog)
-            const uniqueParsed = deduplicateToolSegments(existingTools, result.parsedTools)
-            const newSegs = []
-            let textReplaced = false
-            for (const seg of segs) {
-              if (seg.type === 'text') {
-                if (!textReplaced) {
-                  if (result.cleanedText) newSegs.push({ type: 'text', content: result.cleanedText })
-                  textReplaced = true
-                }
-              } else {
-                newSegs.push(seg)
-              }
-            }
-            newSegs.push(...uniqueParsed)
-            msg.segments = newSegs
-            msg.content = result.cleanedText
+            const cleaned = cleanupEchoedToolLog(segs, textContent)
+            if (!cleaned) continue
+            msg.segments = cleaned.segments
+            msg.content = cleaned.content
           }
           if (full.contextMetrics) chat.contextMetrics = full.contextMetrics
           if (full.perAgentContextMetrics) chat.perAgentContextMetrics = full.perAgentContextMetrics

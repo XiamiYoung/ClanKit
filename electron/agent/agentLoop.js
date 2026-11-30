@@ -33,6 +33,7 @@ const { ADMIN_SKILL_ID, visibleTools, skillLoadedEarlier } = require('./deferred
 const { recentUserTexts } = require('./replyLanguage')
 const { measureContext } = require('./contextBreakdown')
 const mc  = require('./messageConverter')
+const { NATIVE_PROVIDERS, RETRY_PROMPT, expandToolHistory, hasToolRecord } = require('./toolHistory')
 const te  = require('./toolExecutor')
 const { STREAM_OUTPUT_CAP_BYTES, RUNAWAY_TRUNCATE_TAIL_BYTES, shouldAbortRunaway, buildAbortedMessageText } = require('./runawayCap')
 
@@ -893,7 +894,21 @@ class AgentLoop {
       utilityModelCaller: this.config.utilityModelCaller || _noopUtilityCaller,
       estimateTokens: estimateMessageTokens,
     })
-    const conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
+    // Earlier tool calls are expanded only now: windowing above treats every user message as a new turn.
+    let conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
+    const historyProvider = this.anthropicClient.isChatgptPlan ? 'openai_chatgpt' : _providerType
+    conversationMessages = expandToolHistory(conversationMessages, { native: NATIVE_PROVIDERS.has(historyProvider) })
+    let toolsRan = false
+    let recordRetried = false
+    // A reply that only describes tool calls did nothing: ask once for real ones.
+    const retryWrittenRecord = text => {
+      if (toolsRan || recordRetried || this.stopped || !hasToolRecord(text)) return false
+      recordRetried = true
+      logger.warn('AgentLoop: reply wrote a tool record without calling a tool, asking again')
+      onChunk({ type: 'text', text: '\n\n' })
+      conversationMessages.push({ role: 'user', content: RETRY_PROMPT })
+      return true
+    }
     let finalText = ''
 
     // Gather all tool definitions: registry + subagent + background tasks
@@ -2135,6 +2150,7 @@ class AgentLoop {
 
           // ── Handle tool_calls stop reason ──
           if ((stopReason === 'tool_calls' || stopReason === 'stop' && openaiToolCalls.length > 0) && !this.stopped) {
+            toolsRan = true
             onChunk({ 
               type: 'agent_step', 
               id: `step-tools-${iteration}`, 
@@ -2311,6 +2327,8 @@ class AgentLoop {
             // we just need to exit cleanly without further LLM iterations.
             if (stopReason === 'length') {
               onChunk({ type: 'max_tokens_reached', limit: configuredMaxTokens })
+            } else if (stopReason !== 'runaway_aborted' && retryWrittenRecord(currentTextBlock || finalText)) {
+              continue
             }
             break
           }
@@ -2766,6 +2784,7 @@ class AgentLoop {
               blockTypes: assistantContent.map(b => b.type),
             })
           }
+          if (_shouldExecuteTools) toolsRan = true
           if (stopReason === 'max_tokens' && _toolUseBlocks.length > 0) {
             // Surface the truncation so the UI can render a banner even though
             // execution will continue with the tools we got.
@@ -2910,8 +2929,8 @@ class AgentLoop {
               // (or burned it on thinking blocks). Loop ends; the UI shows the
               // banner so the user knows to retry with smaller scope.
               onChunk({ type: 'max_tokens_reached', limit: configuredMaxTokens, truncated: 'no-tool_use' })
-            } else if (stopReason === 'end_turn') {
-              // Normal end of turn — no action needed
+            } else if (retryWrittenRecord(assistantContent.filter(b => b.type === 'text').map(b => b.text).join(''))) {
+              continue
             }
             break
           }

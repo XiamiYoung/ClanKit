@@ -646,7 +646,7 @@ function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allDat
   // Manual-compaction checkpoint: if this agent compacted, drop pre-checkpoint
   // history and keep only [summary + recent turns] (Claude Code / Codex style).
   const agentMessages  = sliceFromLastCompaction(rawMessages, pid)
-    .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
+    .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && (m.content || m.toolCalls)))
     // Per-agent standalone compaction inserts hidden summary pairs tagged with
     // `_compactionAgentId`. Each agent must only see its own summary — drop pairs
     // belonging to other group agents so they don't pollute this agent's context.
@@ -662,7 +662,7 @@ function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allDat
         const prev = agentsById[msgUsrId]
         return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
       }
-      return { role: m.role, content: m.content, ..._files(m) }
+      return { role: m.role, content: m.content, ..._own(m) }
     })
 
   // Structural safeguard: append one-turn constraint to last user message (group only)
@@ -810,6 +810,9 @@ function _handOver(messages, agentName, otherNames, guidance = '') {
   messages[messages.length - 1] = { role: 'user', content }
   return content
 }
+
+/** What an author gets back of its own earlier message: its files, or the tools it ran. */
+const _own = m => ({ ..._files(m), ...(m.role === 'assistant' && m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}) })
 
 /** What an agent is shown of another agent's reply: without that agent's private tool results. */
 const _peerView = m => m._peerContent ?? m.content
@@ -3085,7 +3088,7 @@ ipcMain.handle('agent:send-message', async (event, {
     const agentsById = Object.fromEntries((allAgents || []).map(a => [a.id, a]))
 
     const messages = sourceMessages
-      .filter(m => (m.role === 'user' && !!m.content) || (m.role === 'assistant' && !!m.content))
+      .filter(m => (m.role === 'user' && !!m.content) || (m.role === 'assistant' && !!(m.content || m.toolCalls)))
       .map(m => {
         // History from the window carries _agentId; replies added during this turn carry agentId.
         const authorId = m.agentId || m._agentId
@@ -3097,7 +3100,7 @@ ipcMain.handle('agent:send-message', async (event, {
           const previousUser = agentsById[m.userAgentId]
           return { role: 'user', content: `[${previousUser?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
         }
-        return { role: m.role, content: m.content, ..._files(m) }
+        return { role: m.role, content: m.content, ..._own(m) }
       })
 
     return messages

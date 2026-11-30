@@ -345,6 +345,10 @@
         </div>
       </div>
 
+      <div v-if="seg.type === 'notice' && seg.kind === 'unexecuted_tools'" class="msg-unexecuted-notice" role="status">
+        {{ t('chats.unexecutedToolRecord') }}
+      </div>
+
     </template>
 
       <figure v-for="artifact in svgArtifacts" :key="artifact.path" class="svg-artifact">
@@ -842,7 +846,7 @@ function renderMarkdown(text) {
   try {
     // Strip DeepSeek-style tool execution log blocks: [Tool execution log from this response: ... ]
     // Match from the marker to either a standalone ] line or end of string
-    let stripped = String(text).replace(/\n?\[Tool execution log[\s\S]*?(?:\n\]|$)/g, '')
+    let stripped = String(text).replace(/\n?\[(?:Tool execution log|App record of the tools you ran)[\s\S]*?(?:\n\]|$)/g, '')
     // Strip Qwen3 / Ollama-style inline thinking blocks: <think>...</think>.
     // Some thinking models emit their internal monologue inline in delta.content
     // (rather than via reasoning_content). It's not user-facing — and during
@@ -1498,6 +1502,14 @@ function diffMarker(type) {
 </script>
 
 <style scoped>
+.msg-unexecuted-notice {
+  margin: 0.375rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+}
 .svg-artifact {
   width: fit-content;
   max-width: 100%;

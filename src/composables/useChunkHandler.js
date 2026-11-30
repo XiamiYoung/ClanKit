@@ -2,7 +2,7 @@ import { ref, reactive } from 'vue'
 import { useChatsStore } from '../stores/chats'
 import { useAgentsStore } from '../stores/agents'
 import { v4 as uuidv4 } from 'uuid'
-import { parseToolLogBlock, deduplicateToolSegments } from '../utils/parseToolLog'
+import { cleanupEchoedToolLog } from '../utils/parseToolLog'
 import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { useI18n } from '../i18n/useI18n'
 
@@ -265,31 +265,11 @@ export function useChunkHandler({
             })
             msg.content = finalSegs.filter(s => s.type === 'text').map(s => s.content).join('')
           }
-          // ── Post-processing: parse tool execution log text into tool segments ──
-          // DeepSeek and some OpenAI-compatible models echo the buildToolLog() text
-          // as part of their streamed response. Detect and convert to real tool segments.
-          const toolLogResult = parseToolLogBlock(msg.content)
-          if (toolLogResult) {
-            const existingTools = msg.segments.filter(s => s.type === 'tool' && !s._fromLog)
-            const uniqueParsed = deduplicateToolSegments(existingTools, toolLogResult.parsedTools)
-            // Rebuild segments: replace text content, keep non-text segs, append parsed tools
-            const newSegs = []
-            let textReplaced = false
-            for (const seg of msg.segments) {
-              if (seg.type === 'text') {
-                if (!textReplaced) {
-                  if (toolLogResult.cleanedText) {
-                    newSegs.push({ type: 'text', content: toolLogResult.cleanedText })
-                  }
-                  textReplaced = true
-                }
-              } else {
-                newSegs.push(seg)
-              }
-            }
-            newSegs.push(...uniqueParsed)
-            msg.segments = newSegs
-            msg.content = toolLogResult.cleanedText
+          // A tool record written as text (some models copy the format) was never executed.
+          const cleanedLog = cleanupEchoedToolLog(msg.segments || [], msg.content)
+          if (cleanedLog) {
+            msg.segments = cleanedLog.segments
+            msg.content = cleanedLog.content
           }
 
           // Strip tool result echo: if a text segment after a tool segment

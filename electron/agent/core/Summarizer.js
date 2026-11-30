@@ -17,7 +17,8 @@ function _digest(msgs) {
 function _renderForSummary(msgs) {
   return msgs.map(m => {
     const who = m.role === 'user' ? (m.agentName ? m.agentName : 'User') : (m.agentName || 'Assistant')
-    return `${who}: ${typeof m.content === 'string' ? m.content : ''}`
+    const tools = (m.toolCalls || []).map(call => `\n[ran ${call.name}(${JSON.stringify(call.input ?? {})}) → ${call.output}]`).join('')
+    return `${who}: ${typeof m.content === 'string' ? m.content : ''}${tools}`
   }).join('\n')
 }
 
