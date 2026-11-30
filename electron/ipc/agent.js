@@ -3406,7 +3406,8 @@ ipcMain.handle('agent:send-message', async (event, {
 
         // Memory extraction
         const prevCount = lastExtractedMsgCount.get(chatId) || 0
-        if ((messages || []).length - prevCount >= 10) {
+        // External members keep their own memory.
+        if ((messages || []).length - prevCount >= 10 && !agentRuns[0].external) {
           lastExtractedMsgCount.set(chatId, (messages || []).length)
           const participants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
           runMemoryExtraction(event, chatId, trackMessages, fullCfg, agentRuns[0].agentPrompts || {}, participants, prevCount)

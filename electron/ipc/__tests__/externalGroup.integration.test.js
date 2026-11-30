@@ -228,4 +228,27 @@ describe('external members in chats', () => {
   it('refuses entry points without a chat window', async () => {
     await expect(agentIpc.buildExternalContext({ agent: agents[0], messages: [], userId: 'u', config })).rejects.toThrow('chat window')
   })
+
+  const longHistory = () => Array.from({ length: 12 }, (_, i) => (
+    { role: i % 2 ? 'assistant' : 'user', content: `message ${i}`, _messageId: `h${i}` }
+  ))
+
+  it('keeps no ClanKit memory for a lone external member', async () => {
+    fakeRunners(say('hi'))
+    agentIpc.lastExtractedMsgCount.clear()
+    const { send } = setup()
+    await send({ isGroup: false, groupIds: ['x'], messages: longHistory() })
+    expect(agentIpc.lastExtractedMsgCount.has('ext-chat')).toBe(false)
+  })
+
+  it('runs an external member added to a running chat', async () => {
+    const runners = fakeRunners(say('hi'))
+    const { invoke } = setup()
+    await invoke('agent:run-additional', {
+      chatId: 'ext-chat', messages: longHistory(), agentIds: ['x'], groupIds: ['x', 'b'],
+      targetChatMeta: { externalWorkingPath: dir }, enabledSkills: [],
+    })
+    await vi.waitFor(() => expect(runners[0]?.disposed).toBe(true))
+    expect(runners[0].prompts).toHaveLength(1)
+  })
 })
