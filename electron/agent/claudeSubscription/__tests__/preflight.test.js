@@ -13,15 +13,18 @@ const getVersion = async () => '2.1.332 (Claude Code)'
 afterEach(() => vi.useRealTimers())
 
 describe('checkAccount', () => {
-  it('accepts a known subscription', () => {
+  it('accepts a subscription', () => {
     expect(() => checkAccount(PRO)).not.toThrow()
     expect(() => checkAccount({ ...PRO, apiKeySource: 'none' })).not.toThrow()
+  })
+
+  it.each(['Claude Max', 'Claude Team', 'Claude Enterprise', 'A plan added later'])('accepts any plan name: %s', subscriptionType => {
+    expect(() => checkAccount({ ...PRO, subscriptionType })).not.toThrow()
   })
 
   it.each([
     ['an empty answer', {}],
     ['no answer', null],
-    ['an unknown plan', { ...PRO, subscriptionType: 'Claude Mystery' }],
     ['another API provider', { ...PRO, apiProvider: 'bedrock' }],
     ['an API key next to the plan', { ...PRO, apiKeySource: 'ANTHROPIC_API_KEY' }],
     ['an API key without a plan', { apiProvider: 'firstParty', apiKeySource: '/login managed key' }],

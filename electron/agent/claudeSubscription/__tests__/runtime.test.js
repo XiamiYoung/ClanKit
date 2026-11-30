@@ -85,7 +85,7 @@ describe('loadSdk', () => {
     const asked = []
     const sdk = { query() {} }
     expect(await loadSdk(async name => { asked.push(name); return sdk })).toBe(sdk)
-    expect(asked).toEqual(['@anthropic-ai/claude-agent-sdk'])
+    expect(asked).toEqual(['@clankit/claude-subscription-sdk'])
   })
 
   it('reports a load failure as a failed preflight', async () => {

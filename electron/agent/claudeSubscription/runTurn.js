@@ -1,5 +1,6 @@
 'use strict'
 
+const os = require('os')
 const { ERROR_CODES } = require('./constants')
 const { ClaudeSubscriptionError } = require('./errors')
 const runtime = require('./runtime')
@@ -129,4 +130,20 @@ async function runTurn({ executablePath, model, cwd, systemPrompt, messages, onC
   }
 }
 
-module.exports = { runTurn }
+/**
+ * Proves that the subscription can answer, by sending one very short message. It uses a little of
+ * the plan's quota, so it only runs when the user asks for it.
+ */
+async function runTestMessage({ executablePath, model, cwd = os.tmpdir(), signal, sdk, env, getVersion }) {
+  if (!model) throw new ClaudeSubscriptionError(ERROR_CODES.MODEL_UNAVAILABLE, 'Choose a model to test.')
+  let overage = false
+  const result = await runTurn({
+    executablePath, model, cwd, signal, sdk, env, getVersion,
+    systemPrompt: 'This is a connection test. Reply with OK.',
+    messages: [{ role: 'user', content: 'Reply with OK.' }],
+    onChunk: chunk => { if (chunk.type === 'subscription_overage') overage = true },
+  })
+  return { ...result, overage }
+}
+
+module.exports = { runTurn, runTestMessage }

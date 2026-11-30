@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { fakeSdk, tick } from './fakeSdk'
 
 const require = createRequire(import.meta.url)
-const { runTurn } = require('../runTurn')
+const { runTurn, runTestMessage } = require('../runTurn')
 
 const failure = (code, extra = {}) => expect.objectContaining({ name: 'ClaudeSubscriptionError', code, ...extra })
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', apiKeySource: 'none', tools: [], ...extra })
@@ -160,5 +160,39 @@ describe('runTurn', () => {
     await expect(promise).resolves.toMatchObject({ text: 'Part' })
     expect(sdk.sessions[0].options.abortController.signal.aborted).toBe(true)
     expect(sdk.sessions[0].closed).toBe(true)
+  })
+})
+
+describe('runTestMessage', () => {
+  const test = (sdk, extra = {}) => runTestMessage({
+    executablePath: process.execPath, model: 'haiku', sdk, env: {}, getVersion: async () => '2.1.332', ...extra,
+  })
+
+  it('sends one short message and returns the answer', async () => {
+    const sdk = fakeSdk({ script: replay(init(), delta('OK'), done()) })
+    await expect(test(sdk)).resolves.toEqual({
+      text: 'OK', overage: false, contextWindow: 1000,
+      usage: { inputTokens: 2, outputTokens: 4, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, estimated: false },
+    })
+    await tick()
+    expect(sdk.sessions[0].pushed.map(m => m.message.content)).toEqual([[{ type: 'text', text: 'Reply with OK.' }]])
+    expect(sdk.sessions[0].options).toMatchObject({ model: 'haiku', tools: [] })
+    expect(sdk.sessions[0].options.cwd).toBeTruthy()
+  })
+
+  it('says when the message was billed as extra usage', async () => {
+    const sdk = fakeSdk({ script: replay(init(), rate({ isUsingOverage: true }), delta('OK'), done()) })
+    await expect(test(sdk)).resolves.toMatchObject({ overage: true })
+  })
+
+  it('reports why the subscription cannot be used', async () => {
+    const sdk = fakeSdk({ script: replay(init(), rate({ status: 'rejected', resetsAt: 5 }), assistantError('rate_limit'), failed()) })
+    await expect(test(sdk)).rejects.toEqual(failure('usage_limit', { resetsAt: 5 }))
+  })
+
+  it('requires a model', async () => {
+    const sdk = fakeSdk()
+    await expect(test(sdk, { model: '' })).rejects.toEqual(failure('model_unavailable'))
+    expect(sdk.sessions).toHaveLength(0)
   })
 })

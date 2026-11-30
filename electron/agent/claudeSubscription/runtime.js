@@ -6,7 +6,8 @@ const path = require('path')
 const { ERROR_CODES } = require('./constants')
 const { ClaudeSubscriptionError } = require('./errors')
 
-const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk'
+// The SDK lives in a local package so that its dependencies stay apart from the app's.
+const SDK_PACKAGE = '@clankit/claude-subscription-sdk'
 
 /**
  * Path of the Claude Code program the user installed. A configured path never falls back.

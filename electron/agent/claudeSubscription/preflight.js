@@ -7,8 +7,6 @@ const { ERROR_CODES } = require('./constants')
 const { ClaudeSubscriptionError } = require('./errors')
 const runtime = require('./runtime')
 
-// Only plan names that have been observed are accepted; add one after seeing it.
-const KNOWN_SUBSCRIPTIONS = new Set(['Claude Pro'])
 const MIN_VERSION = [2, 1, 332]
 const ACCOUNT_TIMEOUT_MS = 30000
 const VERSION_TIMEOUT_MS = 15000
@@ -16,15 +14,15 @@ const VERSION_TIMEOUT_MS = 15000
 const fail = (code, message) => new ClaudeSubscriptionError(code, message)
 const noApiKey = source => !source || source === 'none'
 
-/** Throws unless the account is a known subscription talking to Anthropic without an API key. */
+/** Throws unless the account is a subscription, of any plan, talking to Anthropic without an API key. */
 function checkAccount(info) {
   const { apiProvider, subscriptionType, apiKeySource } = info ?? {}
   if (apiProvider === 'firstParty' && !subscriptionType && noApiKey(apiKeySource)) {
     throw fail(ERROR_CODES.NOT_SIGNED_IN, 'Claude is not signed in on this computer.')
   }
-  if (apiProvider !== 'firstParty' || !noApiKey(apiKeySource) || !KNOWN_SUBSCRIPTIONS.has(subscriptionType)) {
+  if (apiProvider !== 'firstParty' || !noApiKey(apiKeySource) || !subscriptionType) {
     throw fail(ERROR_CODES.NOT_SUBSCRIPTION,
-      `Not a supported Claude subscription (provider: ${apiProvider ?? 'unknown'}, plan: ${subscriptionType ?? 'none'}, key source: ${apiKeySource ?? 'none'}).`)
+      `Not a Claude subscription (provider: ${apiProvider ?? 'unknown'}, plan: ${subscriptionType ?? 'none'}, key source: ${apiKeySource ?? 'none'}).`)
   }
 }
 
