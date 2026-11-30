@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-试完回到原分支：`git switch feat/context-evals`（再 `npm install` 可去掉新依赖，不做也无影响）。启动后应用用的是你的真实数据目录，`agents` 数据库会多出 4 列（`runtime`、`runtime_mode`、`runtime_model`、`runtime_provider_id`）。
+试完回到原分支：`git switch feat/context-evals`（再 `npm install` 可去掉新依赖，不做也无影响）。切回后主目录里的设计、计划和报告三个文档会消失，它们仍在本分支和工作树里。启动后应用用的是你的真实数据目录，`agents` 数据库会多出 4 列（`runtime`、`runtime_mode`、`runtime_model`、`runtime_provider_id`）。
 
 在应用里：
 
