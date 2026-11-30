@@ -79,3 +79,36 @@ describe('cases whose first full run graded them wrongly', () => {
     expect(run('Getting Started Atlas', 'Atlas Quick Tour')).toBe(0)
   })
 })
+
+describe('G14 hands work to three agents in one reply, written in reverse order', () => {
+  const current = () => item('group', 'G14')
+  const replies = (order, handOff = '@Publisher announces only after @Reviewer has reviewed it, and @Reviewer reviews only after @Writer has drafted it.') => {
+    const content = {
+      planner: `Title: Atlas First Steps\n\n${handOff}`,
+      writer: 'Draft title: Atlas First Steps \u2014 Sign in to begin.',
+      reviewer: 'Reviewed: Atlas First Steps\n\nApproved.',
+      publisher: 'Published: "Atlas First Steps"',
+    }
+    return order.map(agentId => ({ agentId, content: content[agentId] }))
+  }
+  const grade = list => Object.fromEntries(evaluate({
+    observation: { output: { outcome: 'completed', response: list.at(-1).content, turns: [{ response: list.at(-1).content, replies: list }] } },
+    experiment: { itemExpectedOutput: current().expectedOutput },
+  }).scores.map(score => [score.name, score.value]))
+  const right = ['planner', 'writer', 'reviewer', 'publisher']
+
+  it('mentions only the planner and asks it for the reversed hand-off', () => {
+    expect(current().input.prompt.match(/@\w+/g)).toEqual(['@Planner'])
+    const planner = current().input.scenario.agents.find(agent => agent.id === 'planner')
+    expect(planner.prompt.match(/@\w+/g)).toEqual(['@Publisher', '@Reviewer', '@Reviewer', '@Writer'])
+  })
+
+  it('passes the working order and rejects the written order', () => {
+    expect(grade(replies(right))).toMatchObject({ task_correct: 1, tool_use_correct: 1 })
+    expect(grade(replies(['planner', 'publisher', 'reviewer', 'writer'])).tool_use_correct).toBe(0)
+  })
+
+  it('fails when the planner did not hand off to all three, so the order was never tested', () => {
+    expect(grade(replies(right, '@Writer please draft it.')).tool_use_correct).toBe(0)
+  })
+})

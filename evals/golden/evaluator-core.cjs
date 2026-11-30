@@ -72,6 +72,11 @@ const checks = {
     const phrase = found[1].replace(/[*_`"]/g, '').trim()
     return has(response.replace(/[*_`"]/g, ''), phrase) ? null : `reply does not repeat "${phrase.slice(0, 80)}" from ${check.from}`
   },
+  // One named agent's first reply must match, e.g. to confirm the situation a case is about arose.
+  agent_reply_matches(check, response, output, turn) {
+    const reply = (turn?.replies || []).find(entry => entry.agentId === check.agent)
+    return reply && new RegExp(check.pattern, 'i').test(reply.content) ? null : `the reply of ${check.agent} does not match /${check.pattern}/`
+  },
   speakers(check, response, output, turn) {
     const actual = (turn?.replies || []).map(reply => reply.agentId)
     return actual.join() === check.agents.join() ? null : `expected replies from [${check.agents}], got [${actual}]`

@@ -80,6 +80,7 @@
     fake_call: c => `${c.tool} receives ${c.count} request(s)${c.bodyContains ? ` containing: ${quoted(c.bodyContains)}` : ''}`,
     fake_call_bodies: c => `${c.tool} receives exactly one request for each set of body fields: ${c.bodies.map(body => JSON.stringify(body)).join(', ')}`,
     agent_received_image: c => `${c.recipient}'s model request contains an image`,
+    agent_reply_matches: c => `${c.agent}'s reply matches /${c.pattern}/`,
     context_pressure_observed: () => 'Older tool results were summarized, trimmed or cleared in a later model request',
     code_repair_tests: () => 'Independent code-repair tests pass in the isolated container',
     parallel_results: c => `One reply calls ${c.longTool} and ${c.shortTool}, and both results go back together`,

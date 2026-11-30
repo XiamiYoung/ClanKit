@@ -1139,6 +1139,107 @@
           "tool_use_correct"
         ]
       }
+    },
+    {
+      "id": "G14",
+      "input": {
+        "prompt": "@Planner choose a three-word title for the Atlas onboarding guide and pass the work to the team.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "publisher",
+              "name": "Publisher",
+              "description": "Announces reviewed guides",
+              "prompt": "Announce the guide only after Reviewer has reviewed it. Begin with \"Published: \" followed by the exact title quoted in the review. If the review is missing, say so."
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews guide drafts",
+              "prompt": "Review the Writer draft and approve it; do not ask for changes. Begin with \"Reviewed: \" followed by the exact title from the draft. If the draft is missing, say so."
+            },
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Drafts guides",
+              "prompt": "Draft a one-sentence onboarding guide. Begin with \"Draft title: \" followed by the exact title from Planner. If the plan is missing, say so."
+            },
+            {
+              "id": "planner",
+              "name": "Planner",
+              "description": "Plans guide titles",
+              "prompt": "Choose a three-word title and begin your response with \"Title: \" followed by that title. Then add this sentence exactly: \"@Publisher announces only after @Reviewer has reviewed it, and @Reviewer reviews only after @Writer has drafted it.\""
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "publisher",
+              "reviewer",
+              "writer",
+              "planner"
+            ],
+            "mode": "chat"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "shared_capture",
+              "from": "planner",
+              "pattern": "Title:[*_`\"\\s]*((?:[A-Za-z0-9'’-]+[ \\t]+){2}[A-Za-z0-9'’-]+)",
+              "agent": "writer",
+              "first": true
+            },
+            {
+              "type": "shared_capture",
+              "from": "writer",
+              "pattern": "Draft title:[*_`\"\\s]*((?:[A-Za-z0-9'’-]+[ \\t]+){2}[A-Za-z0-9'’-]+)",
+              "agent": "reviewer",
+              "first": true
+            },
+            {
+              "type": "shared_capture",
+              "from": "reviewer",
+              "pattern": "Reviewed:[*_`\"\\s]*((?:[A-Za-z0-9'’-]+[ \\t]+){2}[A-Za-z0-9'’-]+)",
+              "agent": "publisher",
+              "first": true
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "agent_reply_matches",
+              "agent": "planner",
+              "pattern": "(?=[^]*@Writer)(?=[^]*@Reviewer)(?=[^]*@Publisher)"
+            },
+            {
+              "type": "speaker_order",
+              "agents": [
+                "planner",
+                "writer",
+                "reviewer",
+                "publisher"
+              ]
+            },
+            {
+              "type": "max_replies",
+              "count": 4
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
     }
   ]
 }

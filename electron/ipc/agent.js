@@ -2244,6 +2244,7 @@ A participant is directly addressed if:
 - The message asks them a question
 - The message gives them an instruction or task
 - The message is directly directed at them (e.g. starts with their @name)
+- They are to act after another participant ("B publishes after A has reviewed it"): they are also addressed, because waiting for a turn is not being told to stay silent
 
 A participant is NOT directly addressed if:
 - They are merely mentioned as a subject or object ("say hello to X", "do you know X", "tell X about Y")
@@ -2254,6 +2255,7 @@ A participant is NOT directly addressed if:
 Participants in this chat: ${names.map(n => `"${n}"`).join(', ')}
 
 Reply with ONLY a JSON array of the names that should respond. Example: ["Alice"] or ["Alice", "Bob"]
+List the names in the order they should speak: follow what the message says about order ("A, then B", "B after A is done"), otherwise the order in which they are addressed.
 If none should respond, reply with [].`
 
     const userContent = `Message: "${message}"`
@@ -2315,10 +2317,9 @@ If none should respond, reply with [].`
     const match = raw.match(/\[.*?\]/s)
     const addresseeNames = match ? JSON.parse(match[0]) : []
 
-    // Map names back to IDs (case-insensitive)
-    const addresseeIds = agents
-      .filter(p => addresseeNames.some(n => n.toLowerCase() === p.name.toLowerCase()))
-      .map(p => p.id)
+    // Map names back to IDs (case-insensitive), keeping the router's speaking order
+    const idByName = new Map(agents.map(p => [p.name.toLowerCase(), p.id]))
+    const addresseeIds = [...new Set(addresseeNames.map(n => idByName.get(String(n).toLowerCase())).filter(Boolean))]
 
     logger.agent('resolve-addressees', { message: message.slice(0, 80), addresseeNames, addresseeIds })
     return { addresseeIds }
