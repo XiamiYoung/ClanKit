@@ -2875,6 +2875,8 @@ ipcMain.handle('agent:send-message', async (event, {
   chatId, messages, groupIds, isGroup, text, pendingAttachments,
   enabledSkills, stickyTargetIds, targetChatMeta,
 }) => {
+  const { grantForSendMessage } = require('../agent/claudeSubscription/entryPolicy')
+  const subscriptionGrant = grantForSendMessage({ isGroup })
   logger.agent('IPC agent:send-message received', { chatId, isGroup, groupIds })
   // What the user typed. Later rounds send synthetic handoff text, which must not set the reply language.
   const userTexts = recentUserTexts(messages)
@@ -2996,6 +2998,7 @@ ipcMain.handle('agent:send-message', async (event, {
 
           const result = await withIsolatedAgentLoop({
             loopConfig,
+            subscriptionGrant,
             registrationKey:  loopKey,
             registrationMeta: { chatId, agentId: run.agentId, agentName: run.agentName, isGroup: true },
             systemAgentId:    run.agentId,
