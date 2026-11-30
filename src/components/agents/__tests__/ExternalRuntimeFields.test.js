@@ -30,7 +30,9 @@ describe('driver settings', () => {
     expect(values(wrapper, 'mode')).toEqual(['', 'agent'])
     expect(values(wrapper, 'model')).toEqual(['', 'small'])
     expect(wrapper.find('[data-test="program"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="mode-hint"]').exists()).toBe(true)
     await wrapper.setProps({ runtime: 'claude-code' })
+    expect(wrapper.find('[data-test="mode-hint"]').exists()).toBe(false)
     expect(values(wrapper, 'source')).toEqual(['', 'a'])
   })
 

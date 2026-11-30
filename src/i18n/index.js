@@ -1,5 +1,6 @@
 export const en = {
   external: {
+    codexModeHint: 'On Windows, some sandboxed modes can take very long to prepare or fail to start. If a reply never begins, stop it and choose another mode.',
     programPath: 'Program path',
     programPathHint: 'Full path of the installed program',
     terminalHint: 'Opens the same session in a terminal. Do not send from ClanKit while you work in it there.',
@@ -2979,6 +2980,7 @@ Always reply in the same language as the user's most recent message.`,
 // This line stays the same
 export const zh = {
   external: {
+    codexModeHint: '在 Windows 上，部分沙箱模式准备时间很长或无法启动。如果一直没有回复，请停止并换一个模式。',
     programPath: '程序路径',
     programPathHint: '已安装程序的完整路径',
     terminalHint: '在终端打开同一个会话。在终端中操作期间，请不要同时从 ClanKit 发送。',

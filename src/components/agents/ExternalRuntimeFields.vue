@@ -33,6 +33,7 @@
         <option value="">{{ t('external.toolDefault') }}</option>
         <option v-for="entry in withCurrent(offered.modes, mode)" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
       </select>
+      <p v-if="runtime === 'codex'" class="xr-note" data-test="mode-hint">{{ t('external.codexModeHint') }}</p>
 
       <template v-if="needsProgram || programPath">
         <label class="xr-label" for="xr-program">{{ t('external.programPath') }}</label>
