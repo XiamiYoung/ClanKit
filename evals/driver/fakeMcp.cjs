@@ -4,7 +4,7 @@
  */
 const http = require('http')
 
-function respond(method, params, definition, record) {
+async function respond(method, params, definition, record, handlers) {
   if (method === 'initialize') {
     return { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: definition.name, version: '1.0.0' } }
   }
@@ -15,6 +15,8 @@ function respond(method, params, definition, record) {
     record(params.name, params.arguments || {})
     const tool = definition.tools.find(item => item.name === params.name)
     if (!tool) return { content: [{ type: 'text', text: `Unknown tool ${params.name}` }], isError: true }
+    const handler = handlers[`${definition.id}/${params.name}`]
+    if (handler) return handler(params.arguments || {})
     // The first rule whose text appears in the arguments decides the answer; otherwise the default does.
     const rule = tool.rules?.find(item => JSON.stringify(params.arguments || {}).includes(item.when))
     return { content: [{ type: 'text', text: String((rule || tool).response ?? 'ok') }] }
@@ -22,7 +24,7 @@ function respond(method, params, definition, record) {
   return {}
 }
 
-async function startFakeMcp(definitions = [], calls = []) {
+async function startFakeMcp(definitions = [], calls = [], handlers = {}) {
   if (!definitions.length) return { servers: [], close: async () => {} }
   const server = http.createServer((request, response) => {
     const definition = definitions.find(item => request.url === `/${item.id}`)
@@ -33,14 +35,16 @@ async function startFakeMcp(definitions = [], calls = []) {
     }
     let raw = ''
     request.on('data', chunk => { raw += chunk })
-    request.on('end', () => {
+    request.on('end', async () => {
       const message = JSON.parse(raw)
       if (message.id === undefined) {
         response.writeHead(202)
         return response.end()
       }
       const record = (tool, body) => calls.push({ tool, method: 'MCP', url: request.url, body })
-      const result = respond(message.method, message.params || {}, definition, record)
+      let result
+      try { result = await respond(message.method, message.params || {}, definition, record, handlers) }
+      catch { result = { content: [{ type: 'text', text: 'Local tool failed.' }], isError: true } }
       response.writeHead(200, { 'Content-Type': 'application/json' })
       response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
     })

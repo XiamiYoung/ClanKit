@@ -5,10 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 
 const require = createRequire(import.meta.url)
-const { inspectTrace } = require('../runner/verify.cjs')
+const { inspectTrace, waitForTraceAndScores } = require('../runner/verify.cjs')
 const { snapshotWorkspace } = require('../runner/agentWorker.cjs')
-const { parseArgs } = require('../runner/run.cjs')
+const { parseArgs, drainScores, modelCallsOptional } = require('../runner/run.cjs')
 const { failedReport } = require('../runner/runnerUtils.cjs')
+const { loadSuite } = require('../runner/suite.cjs')
 
 describe('inspectTrace', () => {
   const root = { id: 'r', name: 'experiment-item-run', type: 'SPAN' }
@@ -39,6 +40,57 @@ describe('inspectTrace', () => {
 
   it('reports unknown token usage as null instead of guessing', () => {
     expect(inspectTrace([root, agent, { ...generation, usageDetails: {} }])).toMatchObject({ inputTokens: null, outputTokens: null })
+  })
+
+  it('allows an explicitly model-free or failed run without inventing a model call', () => {
+    expect(inspectTrace([root], { modelOptional: true })).toMatchObject({ agentRuns: 0, generationCount: 0, inputTokens: 0, outputTokens: 0 })
+    expect(() => inspectTrace([root, { ...agent, parentObservationId: 'x' }], { modelOptional: true })).toThrow(/not attached/)
+    expect(() => inspectTrace([root, generation], { modelOptional: true })).toThrow(/not attached/)
+  })
+
+  it('reads every page of a long trace before looking for its root', async () => {
+    const pages = { first: { data: [agent, generation], meta: { cursor: 'second' } }, second: { data: [root], meta: {} } }
+    const client = { api: {
+      observations: { getMany: async ({ cursor }) => pages[cursor || 'first'] },
+      scores: { getMany: async () => ({ data: [{ name: 'run_completed', value: 1, observationId: 'r', source: 'EVAL' }] }) },
+    } }
+    const result = await waitForTraceAndScores(client, { traceId: 'trace', startedAt: new Date(), scoreNames: ['run_completed'], managed: {}, attempts: 1 })
+    expect(result.trace).toMatchObject({ rootObservationId: 'r', generationCount: 1 })
+  })
+
+  it('reads scores for a root-only trace without waiting for a generation', async () => {
+    const client = { api: {
+      observations: { getMany: async () => ({ data: [root] }) },
+      scores: { getMany: async () => ({ data: [{ name: 'run_completed', value: 0, observationId: 'r', source: 'EVAL' }] }) },
+    } }
+    const result = await waitForTraceAndScores(client, { traceId: 'trace', startedAt: new Date(), scoreNames: ['run_completed'], managed: {}, modelOptional: true, attempts: 1 })
+    expect(result.trace.generationCount).toBe(0)
+    expect(result.scores[0].value).toBe(0)
+  })
+})
+
+describe('drainScores', () => {
+  it('also sends a score queued while an earlier batch was still uploading', async () => {
+    // Like the Langfuse client: flush() hands back the upload already running, which does not include newer scores.
+    const queue = ['first']
+    const sent = []
+    let running = null
+    const upload = async () => { const batch = queue.splice(0); await new Promise(resolve => setTimeout(resolve, 5)); sent.push(...batch); running = null }
+    const client = { score: { flush: () => running ?? (running = upload()) } }
+    client.score.flush()
+    queue.push('last')
+    await drainScores(client)
+    expect(sent).toEqual(['first', 'last'])
+  })
+})
+
+describe('modelCallsOptional', () => {
+  const completed = { outcome: 'completed' }
+  it('requires model calls only where the trace records them', () => {
+    expect(modelCallsOptional(completed, { metadata: {} })).toBe(false)
+    expect(modelCallsOptional({ outcome: 'error' }, { metadata: {} })).toBe(true)
+    const aidoc = loadSuite('golden-entrypoints').dataset.items.find(item => item.id === 'E03')
+    expect(modelCallsOptional(completed, aidoc)).toBe(true)
   })
 })
 

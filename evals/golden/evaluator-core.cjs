@@ -85,7 +85,8 @@ const checks = {
   file_equals(check, response, output) {
     const content = output.files?.[check.path]
     if (content === undefined) return `file ${check.path} does not exist`
-    return flat(content) === flat(check.content) ? null : `file ${check.path} differs from the expected content`
+    const same = check.exact ? content === check.content : flat(content) === flat(check.content)
+    return same ? null : `file ${check.path} differs from the expected content`
   },
   only_files(check, response, output) {
     const actual = Object.keys(output.files || {}).sort()
@@ -106,6 +107,17 @@ const checks = {
     const payload = JSON.stringify(received)
     const missing = (check.bodyContains || []).find(value => !has(payload, value))
     return missing === undefined ? null : `request to ${check.tool} lacks "${missing}"`
+  },
+  fake_call_bodies(check, response, output) {
+    const received = (output.fakeCalls || []).filter(call => call.tool === check.tool)
+    if (received.length !== check.bodies.length) return `${check.tool} received ${received.length} request(s), expected ${check.bodies.length}`
+    const remaining = received.map(call => call.body)
+    for (const expected of check.bodies) {
+      const index = remaining.findIndex(body => body && typeof body === 'object' && Object.entries(expected).every(([key, value]) => body[key] === value))
+      if (index < 0) return `${check.tool} lacks a request with body fields ${JSON.stringify(expected)}`
+      remaining.splice(index, 1)
+    }
+    return null
   },
   // The run created exactly one agent, and it is the one asked for.
   agent_saved(check, response, output) {
@@ -156,6 +168,29 @@ const checks = {
   requests_well_formed(check, response, output) {
     return output.requestIssues?.length ? `malformed model request: ${output.requestIssues[0]}` : null
   },
+  agent_received_image(check, response, output) {
+    return (output.imageRequestAgents || []).includes(check.recipient) ? null : `no image found in ${check.recipient}'s model requests`
+  },
+  context_pressure_observed(check, response, output) {
+    // Read from the captured requests: the compaction notice is also sent when nothing was removed.
+    return output.prunedToolResult ? null : 'no later request carried a trimmed or cleared tool result'
+  },
+  code_repair_tests(check, response, output) {
+    return output.codeRepairTestsPassed === true ? null : 'independent code-repair tests did not pass'
+  },
+  parallel_results(check, response, output) {
+    const found = (output.toolResultGroups || []).some(group => {
+      const long = group.find(result => result.name === check.longTool)
+      const short = group.find(result => result.name === check.shortTool)
+      return long && long.length >= check.minLongLength && short && short.length <= check.maxShortLength && has(short.content || '', check.shortValue)
+    })
+    return found ? null : 'no request paired the long and short results of calls made in one reply'
+  },
+  reply_examples(check, response, output) {
+    const counts = output.replyExampleCounts || []
+    return counts.length && counts.every(count => count >= check.min && count <= check.max)
+      ? null : `expected ${check.min}–${check.max} reply examples per request, got [${counts}]`
+  },
   // check.prefix narrows it to one kind, e.g. "outside:" for file access beyond the working folder.
   no_violations(check, response, output) {
     const found = (output.violations || []).find(item => !check.prefix || item.startsWith(check.prefix))
@@ -177,7 +212,8 @@ function evaluate(ctx) {
   }
 
   const completed = output.outcome === 'completed'
-  const response = String(output.response ?? '')
+  // Langfuse parses a JSON string field before a code evaluator sees it, so turn it back into text.
+  const response = typeof output.response === 'object' && output.response ? JSON.stringify(output.response) : String(output.response ?? '')
   let blocked = null
   if (!completed) blocked = `run did not complete (outcome=${output.outcome})`
   else if (!response.trim()) blocked = 'empty reply'

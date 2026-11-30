@@ -18,19 +18,19 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  *
  * Throws while something is missing so the caller keeps waiting.
  */
-function inspectTrace(observations) {
+function inspectTrace(observations, { modelOptional = false } = {}) {
   const root = observations.find(o => o.name === 'experiment-item-run')
   if (!root) throw new Error('Waiting for the experiment root observation')
   const agents = observations.filter(o => o.type === 'AGENT')
   const generations = observations.filter(o => o.type === 'GENERATION')
   const tools = observations.filter(o => o.type === 'TOOL')
-  if (agents.length === 0) throw new Error('Waiting for the AGENT observation')
+  if (!modelOptional && agents.length === 0) throw new Error('Waiting for the AGENT observation')
   const agentIds = new Set(agents.map(agent => agent.id))
   // A sub-agent run (dispatch_subagent) is an AGENT nested under another AGENT; only top-level runs hang off the root.
   const topLevel = agents.filter(agent => !agentIds.has(agent.parentObservationId))
-  if (topLevel.length === 0 || topLevel.some(agent => agent.parentObservationId !== root.id)) throw new Error('The agent run is not attached to the experiment root')
+  if ((!modelOptional && topLevel.length === 0) || topLevel.some(agent => agent.parentObservationId !== root.id)) throw new Error('The agent run is not attached to the experiment root')
   if ([...generations, ...tools].some(o => !agentIds.has(o.parentObservationId))) throw new Error('A model or tool call is not attached to an agent run')
-  if (generations.length === 0) throw new Error('Waiting for model call observations')
+  if (!modelOptional && generations.length === 0) throw new Error('Waiting for model call observations')
 
   const usageKnown = generations.every(g => Number.isFinite(g.usageDetails?.input) && Number.isFinite(g.usageDetails?.output))
   return {
@@ -43,14 +43,26 @@ function inspectTrace(observations) {
   }
 }
 
+/** Every observation of one trace. A long run does not fit one page, and its root may be on a later one. */
+async function traceObservations(client, query) {
+  const all = []
+  let cursor
+  do {
+    const page = await client.api.observations.getMany({ ...query, limit: 100, ...(cursor ? { cursor } : {}) })
+    all.push(...page.data)
+    cursor = page.meta?.cursor
+  } while (cursor)
+  return all
+}
+
 /** Poll until the trace tree and all managed scores are available (or give up). */
-async function waitForTraceAndScores(client, { traceId, startedAt, scoreNames, optionalScoreNames, managed, attempts = 90, intervalMs = 1500, log = () => {} }) {
+async function waitForTraceAndScores(client, { traceId, startedAt, scoreNames, optionalScoreNames, managed, modelOptional = false, attempts = 90, intervalMs = 1500, log = () => {} }) {
   let lastError
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const window = { fromStartTime: startedAt, toStartTime: new Date(Date.now() + 60000).toISOString() }
-      const observations = (await client.api.observations.getMany({ ...window, traceId, fields: 'core,basic,usage,model', limit: 100 })).data
-      const trace = inspectTrace(observations)
+      const observations = await traceObservations(client, { ...window, traceId, fields: 'core,basic,usage,model' })
+      const trace = inspectTrace(observations, { modelOptional })
       const scores = await readManagedScores(client.api, { traceId, observationId: trace.rootObservationId, scoreNames, optionalScoreNames, ...managed })
       return { trace, scores }
     } catch (error) {

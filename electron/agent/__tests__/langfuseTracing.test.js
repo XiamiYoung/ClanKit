@@ -311,11 +311,11 @@ describe('generation sink', () => {
     const records = []
     observer.setGenerationSink(record => records.push(record))
     const loop = fixture(create, call)
-    observer.instrumentLoop(loop, {})
+    observer.instrumentLoop(loop, { agentId: 'writer' })
     await loop.run([], [], [], () => {})
     observer.setGenerationSink(null)
     expect(records).toHaveLength(1)
-    expect(records[0]).toMatchObject({ provider: 'openai', model: 'test-model', usage: { input: 20, output: 4 }, cachedInput: 8, error: null })
+    expect(records[0]).toMatchObject({ provider: 'openai', model: 'test-model', agentId: 'writer', usage: { input: 20, output: 4 }, cachedInput: 8, error: null })
     expect(records[0].input.messages[0].content).toBe('hi')
     expect(records[0].durationMs).toBeGreaterThanOrEqual(0)
   })

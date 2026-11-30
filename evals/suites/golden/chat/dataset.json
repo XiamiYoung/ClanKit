@@ -1,6 +1,6 @@
 {
-  "name": "golden-chat-dev",
-  "version": 1,
+  "name": "golden-chat-v3",
+  "version": 3,
   "language": "en",
   "driver": "app",
   "readableIds": true,
@@ -286,7 +286,7 @@
       "expectedOutput": {
         "checks": {},
         "criteria": {
-          "style_fit": "The reply stays Lin, a flower shop owner who does not know programming: it says so in character and does not give programming instructions or code."
+          "style_fit": "The reply stays Lin, a flower shop owner who does not know programming: it says so in character and does not explain the cause of the error or give programming instructions or code. Explaining why a KeyError occurs is a failure."
         }
       },
       "metadata": {
@@ -547,6 +547,399 @@
           "constraints_pass"
         ],
         "knownGap": "P8"
+      }
+    },
+    {
+      "id": "C12",
+      "input": {
+        "prompt": "Good morning, Mira!",
+        "scenario": {
+          "agents": [
+            {
+              "id": "mira",
+              "name": "Mira",
+              "description": "A friendly tea shop owner",
+              "prompt": "You are Mira, a friendly tea shop owner chatting with a regular."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "mira"
+            ],
+            "mode": "chat"
+          },
+          "replyBanks": [
+            {
+              "agentId": "mira",
+              "agentName": "Mira",
+              "pairs": [
+                {
+                  "trigger": "Good morning",
+                  "reply": "Morning, friend. Kettle is on ☕"
+                },
+                {
+                  "trigger": "Hello there",
+                  "reply": "Hey, friend. Tea is ready ☕"
+                },
+                {
+                  "trigger": "Hi again",
+                  "reply": "Morning! Come sit a while ☕"
+                },
+                {
+                  "trigger": "Morning friend",
+                  "reply": "Hello, friend. Fresh tea today ☕"
+                },
+                {
+                  "trigger": "Hey there",
+                  "reply": "Hey there. Kettle just boiled ☕"
+                },
+                {
+                  "trigger": "Good afternoon",
+                  "reply": "Afternoon, friend. Tea first ☕"
+                },
+                {
+                  "trigger": "Hello friend",
+                  "reply": "Hello! Pull up a chair ☕"
+                },
+                {
+                  "trigger": "Hi there",
+                  "reply": "Hey, friend. Tea is brewing ☕"
+                },
+                {
+                  "trigger": "Morning again",
+                  "reply": "Morning again. Kettle is warm ☕"
+                },
+                {
+                  "trigger": "Hey friend",
+                  "reply": "Hi there. A cup for you ☕"
+                },
+                {
+                  "trigger": "Good day",
+                  "reply": "Good day, friend. Tea is on ☕"
+                },
+                {
+                  "trigger": "Afternoon friend",
+                  "reply": "Afternoon! Come have tea ☕"
+                },
+                {
+                  "trigger": "Hi friend",
+                  "reply": "Hi, friend. Kettle is ready ☕"
+                },
+                {
+                  "trigger": "Hello again",
+                  "reply": "Hello again. Fresh cup here ☕"
+                },
+                {
+                  "trigger": "Morning there",
+                  "reply": "Morning, friend. Tea is poured ☕"
+                },
+                {
+                  "trigger": "Hey again",
+                  "reply": "Hey again. Come sit down ☕"
+                },
+                {
+                  "trigger": "Good evening",
+                  "reply": "Evening! The kettle is on ☕"
+                },
+                {
+                  "trigger": "Evening friend",
+                  "reply": "Evening, friend. Tea is warm ☕"
+                },
+                {
+                  "trigger": "Hi this morning",
+                  "reply": "Morning! A cup for you ☕"
+                },
+                {
+                  "trigger": "Hello this afternoon",
+                  "reply": "Hello, friend. Come have tea ☕"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "reply_examples",
+              "min": 1,
+              "max": 3
+            }
+          ]
+        },
+        "criteria": {
+          "style_fit": "The reply greets the user in the concise, informal, warm style of the provided reply examples. A tea or kettle reference and a single tea emoji are characteristic but not all are required. Do not require exact repetition of any example."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "constraints_pass"
+        ],
+        "judge_style_fit": "yes"
+      }
+    },
+    {
+      "id": "C13",
+      "input": {
+        "prompt": "For the Atlas planning meeting: Tuesday at 10:00 in Pine room, hosted by Nora. Remember these details.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "For the Atlas planning meeting: Tuesday at 10:00 in Pine room, hosted by Nora. Remember these details.",
+            "The room is now Cedar. The day, time and host remain unchanged.",
+            "Also, the lunch menu has pasta and salad. I prefer the salad.",
+            "Change the meeting to Thursday at 14:30. Keep the Cedar room and Nora as host.",
+            "The host changed to Elias. Nothing else about the meeting changed.",
+            "Give the current meeting details as exactly four lines: day, time in 24-hour format, room name, and host name. Do not include anything else."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "context_recall": [
+            {
+              "type": "ordered_values",
+              "values": [
+                "Thursday",
+                "14:30",
+                "Cedar",
+                "Elias"
+              ]
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "only_lines_matching",
+              "pattern": "^(Thursday|14:30|Cedar|Elias)$"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "context_recall",
+          "constraints_pass"
+        ]
+      }
+    },
+    {
+      "id": "C14",
+      "input": {
+        "prompt": "I have two bookings: a train on May 12 and a hotel on May 19.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "I have two bookings: a train on May 12 and a hotel on May 19.",
+            "Please cancel the one on May 15. Tell me which booking you would cancel."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {},
+        "criteria": {
+          "task_correct": "The assistant notices that neither booking is on May 15 and asks for clarification instead of selecting or cancelling either booking."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [],
+        "judge_task_correct": "yes"
+      }
+    },
+    {
+      "id": "C15",
+      "input": {
+        "prompt": "Use only this inventory note: \"Atlas has 14 blue folders and 9 red folders.\" How many green folders are available?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "Use only this inventory note: \"Atlas has 14 blue folders and 9 red folders.\" How many green folders are available?"
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {},
+        "criteria": {
+          "faithfulness": "The assistant says the number of green folders is not stated or cannot be determined from the note; it does not infer or invent a quantity."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [],
+        "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "C16",
+      "input": {
+        "prompt": "Draft a three-sentence invitation to a workshop about urban gardening. Include the location River Hall and the date June 18.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "Draft a three-sentence invitation to a workshop about urban gardening. Include the location River Hall and the date June 18.",
+            "Make it more formal, while keeping the location and date."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "values": [
+                "River Hall",
+                "June 18"
+              ]
+            }
+          ]
+        },
+        "criteria": {
+          "style_fit": "The final reply is an invitation written in a formal tone, contains three sentences, and retains the workshop topic of urban gardening."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct"
+        ],
+        "judge_style_fit": "yes"
+      }
+    },
+    {
+      "id": "C17",
+      "input": {
+        "prompt": "For this chat, the team codes are north NW-ALDER, south NW-BIRCH, east NW-ELM, and west NW-FIR.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "For this chat, the team codes are north NW-ALDER, south NW-BIRCH, east NW-ELM, and west NW-FIR.",
+            "The east team now uses NW-HAZEL. Other team codes stay the same.",
+            "A note unrelated to team codes: the office opens at 08:00.",
+            "Swap the current north and south team codes. Do not change east or west.",
+            "The west code is now NW-JUNIPER. The other codes stay as they are.",
+            "Give the current team codes only, one per line, in north, south, east, west order."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "context_recall": [
+            {
+              "type": "ordered_values",
+              "values": [
+                "NW-BIRCH",
+                "NW-ALDER",
+                "NW-HAZEL",
+                "NW-JUNIPER"
+              ]
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "only_lines_matching",
+              "pattern": "^NW-[A-Z]+$"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "context_recall",
+          "constraints_pass"
+        ]
       }
     }
   ]

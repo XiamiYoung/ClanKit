@@ -111,20 +111,67 @@ function findRequestIssues(requests) {
   })
 }
 
+/** Identify agents whose captured user messages actually included image content. */
+function imageRequestAgents(requests) {
+  const hasImage = value => {
+    if (!value || typeof value !== 'object') return false
+    if (value.type === 'image_url' && value.image_url?.url === '[BINARY OMITTED]') return true
+    if (value.type === 'image' && value.source?.data === '[BINARY OMITTED]') return true
+    if (value.inlineData?.data === '[BINARY OMITTED]' && /^image\//.test(value.inlineData.mimeType || '')) return true
+    return Object.values(value).some(hasImage)
+  }
+  return [...new Set(requests.filter(request => request.agentId && hasImage(request.input?.messages || request.input?.contents)).map(request => request.agentId))]
+}
+
+/** Evidence from the model input that the application pruned a previous tool result. */
+function hasPrunedToolResult(requests) {
+  const hasMarker = value => {
+    if (typeof value === 'string') return /\[Tool result trimmed:|\[Old tool result cleared\]/.test(value)
+    return value && typeof value === 'object' && Object.values(value).some(hasMarker)
+  }
+  return requests.some(request => (request.input?.messages || []).some(message =>
+    (message.role === 'tool' && hasMarker(message.content)) ||
+    (message.role === 'user' && Array.isArray(message.content) && message.content.some(block => block.type === 'tool_result' && hasMarker(block.content)))))
+}
+
+/** Names, sizes and short contents of tool results that answer several calls made in one reply. */
+function toolResultGroups(requests) {
+  const groups = []
+  for (const request of requests) {
+    const messages = request.input?.messages || []
+    for (let index = 0; index < messages.length; index++) {
+      const calls = messages[index].role === 'assistant' ? messages[index].tool_calls || [] : []
+      if (calls.length < 2) continue
+      const results = []
+      for (let next = index + 1; messages[next]?.role === 'tool'; next++) results.push(messages[next])
+      const paired = calls.map(call => {
+        const result = results.find(message => message.tool_call_id === call.id)
+        if (!result) return null
+        const content = typeof result.content === 'string' ? result.content : JSON.stringify(result.content ?? '')
+        return { name: call.function?.name, length: content.length, ...(content.length <= 1000 ? { content } : {}) }
+      })
+      if (paired.every(Boolean)) groups.push(paired)
+    }
+  }
+  return groups
+}
+
 const clip = (text, max = 6000) => {
   const value = typeof text === 'string' ? text : JSON.stringify(text)
   return value.length > max ? `${value.slice(0, max)} [truncated: ${value.length - max} more chars]` : value
 }
 
 /** Everything the final reply may legitimately be based on. The reply itself is judged separately. */
-function buildJudgeContext({ today = '', instructions = '', agents = [], tools = [], files = {}, history = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
+function buildJudgeContext({ today = '', instructions = '', agents = [], tools = [], files = {}, history = [], replyBanks = [], userTurns = [], turns = [], events = [], fakeCalls = [] }) {
   const by = event => (event.agentId ? `[${event.agentId}] ` : '')
   const section = (title, lines) => (lines.length ? `## ${title}\n${lines.join('\n')}` : '')
   const attachments = userTurns.flatMap(turn => turn?.attachments || [])
   const asked = userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text)).filter(Boolean)
   // Filler turns repeat a few sentences; list each once so the material stays small.
   const isFiller = message => /^(Side topic|Noted for side topic|闲聊话题|已记录闲聊话题) \d+/.test(message.content)
-  const facts = history.filter(message => !isFiller(message))
+  const deleted = userTurns.map(turn => turn?.deleteMessage).filter(Boolean)
+  const removed = message => deleted.some(target => target.role === message.role && target.content === message.content)
+  const facts = history.filter(message => !isFiller(message) && !removed(message))
   const smallTalk = history.filter(isFiller)
   const sentences = [...FILLER_SENTENCES, ...FILLER_SENTENCES_ZH].filter(sentence => smallTalk.some(message => message.content.includes(sentence)))
   return [
@@ -136,8 +183,10 @@ function buildJudgeContext({ today = '', instructions = '', agents = [], tools =
     }) : []),
     section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name} (${Buffer.byteLength(String(content))} B)\n${clip(content)}`)),
     section('Earlier conversation', facts.map(message => `${message.role}: ${clip(message.content, 2000)}`)),
+    section('Removed before the question', deleted.length ? [`The user deleted ${deleted.length} earlier message(s); the assistant could no longer see them.`] : []),
+    section('Imported reply examples', replyBanks.flatMap(bank => bank.pairs.map(pair => `user: ${clip(pair.trigger, 1000)}\nassistant: ${clip(pair.reply, 1000)}`))),
     section(`Earlier small talk (${smallTalk.length / 2} side-topic exchanges repeating these sentences)`, sentences),
-    section('Attached files', attachments.map(item => `### ${item.name}\n${clip(item.content)}`)),
+    section('Attached files', attachments.map(item => `### ${item.name}\n${item.content === undefined ? `(${item.type || 'binary'} attachment, no text content)` : clip(item.content)}`)),
     section('User messages in this run', asked.map(text => `user: ${clip(text, 3000)}`)),
     section('Replies earlier in this run', turns.slice(0, -1).map(turn => `assistant: ${clip(turn.response, 2000)}`)),
     section('Tool calls and results', events.filter(e => e.type === 'tool_call' || e.type === 'tool_result')
@@ -146,4 +195,4 @@ function buildJudgeContext({ today = '', instructions = '', agents = [], tools =
   ].filter(Boolean).join('\n\n')
 }
 
-module.exports = { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues }
+module.exports = { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues, imageRequestAgents, hasPrunedToolResult, toolResultGroups }

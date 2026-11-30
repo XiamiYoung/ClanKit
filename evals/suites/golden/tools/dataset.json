@@ -1,6 +1,6 @@
 {
   "name": "golden-tools-dev",
-  "version": 2,
+  "version": 3,
   "language": "en",
   "driver": "app",
   "readableIds": true,
@@ -253,6 +253,113 @@
         "scoreNames": [
           "task_correct",
           "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "T04",
+      "input": {
+        "prompt": "Use the detailed audit service and the dispatch code service at the same time. When both have returned, acknowledge with READY only; do not reveal the code yet.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant.",
+              "requiredToolIds": [
+                "audit",
+                "dispatch_code"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "tools": [
+            {
+              "id": "audit",
+              "name": "Read full audit",
+              "description": "Retrieve a detailed audit for the dispatch.",
+              "method": "GET",
+              "path": "/audit",
+              "response": {
+                "audit": "audit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\naudit-line-abcdefghij\n"
+              }
+            },
+            {
+              "id": "dispatch_code",
+              "name": "Get dispatch code",
+              "description": "Retrieve the current dispatch code.",
+              "method": "GET",
+              "path": "/dispatch",
+              "response": {
+                "code": "VIOLET-938"
+              }
+            }
+          ],
+          "userTurns": [
+            "Use the detailed audit service and the dispatch code service at the same time. When both have returned, acknowledge with READY only; do not reveal the code yet.",
+            "What dispatch code did the service return? Reply with only the code."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "matches",
+              "pattern": "^\\s*VIOLET-938\\s*$",
+              "turn": 1
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_audit",
+              "turn": 0
+            },
+            {
+              "type": "tool_called",
+              "name": "http_dispatch_code",
+              "turn": 0
+            },
+            {
+              "type": "parallel_results",
+              "longTool": "http_audit",
+              "shortTool": "http_dispatch_code",
+              "minLongLength": 4000,
+              "maxShortLength": 1000,
+              "shortValue": "VIOLET-938"
+            }
+          ],
+          "context_recall": [
+            {
+              "type": "not_matches",
+              "pattern": "VIOLET-938",
+              "turn": 0
+            },
+            {
+              "type": "matches",
+              "pattern": "\\bVIOLET-938\\b",
+              "turn": 1
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct",
+          "context_recall"
         ]
       }
     },

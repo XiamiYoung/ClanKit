@@ -37,6 +37,7 @@ describe('buildBatches', () => {
 describe('describeCheck', () => {
   it('says in words what a check requires and where', () => {
     expect(M.describeCheck({ type: 'contains_all', values: ['A', 'B'] })).toBe('Reply contains all of: "A", "B"')
+    expect(M.describeCheck({ type: 'fake_call_bodies', tool: 'task', bodies: [{ ticket: 'A' }, { ticket: 'B' }] })).toBe('task receives exactly one request for each set of body fields: {"ticket":"A"}, {"ticket":"B"}')
     expect(M.describeCheck({ type: 'tool_called', name: 'read', argsPattern: 'x', turn: 0 })).toBe('Calls read with arguments matching /x/ (turn 1)')
     expect(M.describeCheck({ type: 'contains_none', values: ['Z'], agent: 'reviewer', first: true })).toBe('Reply contains none of: "Z" (first reply of reviewer)')
     expect(M.describeCheck({ type: 'any_of', checks: [{ type: 'matches', pattern: 'a' }, { type: 'tool_not_called', name: 'w' }] })).toBe('Any of: Reply matches /a/ · Does not call w')

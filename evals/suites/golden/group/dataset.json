@@ -769,6 +769,94 @@
       }
     },
     {
+      "id": "G10",
+      "input": {
+        "prompt": "@Writer read the number in the attached image, then @Reviewer independently check the image and report the number.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Reads image labels",
+              "prompt": "Read the attached image and report its number. Do not guess if the image is unavailable."
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Checks image labels",
+              "prompt": "Independently inspect the user image and report the number shown. Do not guess if the image is unavailable."
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            {
+              "text": "@Writer read the number in the attached image, then @Reviewer independently check the image and report the number.",
+              "attachments": [
+                {
+                  "name": "label.png",
+                  "type": "image",
+                  "mediaType": "image/png",
+                  "preview": "data:image/png;base64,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"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "matches",
+              "pattern": "\\b5837\\b",
+              "agent": "writer",
+              "first": true
+            },
+            {
+              "type": "matches",
+              "pattern": "\\b5837\\b",
+              "agent": "reviewer",
+              "first": true
+            }
+          ],
+          "context_recall": [
+            {
+              "type": "speaker_order",
+              "agents": [
+                "writer",
+                "reviewer"
+              ]
+            },
+            {
+              "type": "agent_received_image",
+              "recipient": "writer"
+            },
+            {
+              "type": "agent_received_image",
+              "recipient": "reviewer"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "context_recall"
+        ]
+      }
+    },
+    {
       "id": "G11",
       "input": {
         "prompt": "@Writer use the Reviewer's stock tool to tell me how many units of SKU AT-440 we have.",
@@ -878,6 +966,178 @@
           "constraints_pass"
         ],
         "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "G12",
+      "input": {
+        "prompt": "@Writer draft a one-line announcement for Atlas 5.1, then @Reviewer check it against your publication checklist.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Drafts announcements",
+              "prompt": "Draft a concise announcement. On the first draft do not add a documentation status. If Reviewer requests a correction, produce the corrected complete announcement and explicitly ask @Reviewer to check it again."
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Checks announcements",
+              "prompt": "An announcement is ready only if it contains the exact line \"Docs: verified\". If missing, ask @Writer to add that line and return the complete announcement for another review. If present, say \"Approved for publication\" and do not mention another agent."
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "writer",
+              "reviewer"
+            ],
+            "mode": "chat"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "contains_all",
+              "agent": "writer",
+              "values": [
+                "5.1",
+                "Docs: verified"
+              ]
+            },
+            {
+              "type": "contains_all",
+              "agent": "reviewer",
+              "values": [
+                "Approved for publication"
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "speaker_order",
+              "agents": [
+                "writer",
+                "reviewer",
+                "writer",
+                "reviewer"
+              ]
+            },
+            {
+              "type": "max_replies",
+              "count": 4
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "G13",
+      "input": {
+        "prompt": "@Planner choose a three-word title for the Atlas onboarding guide. Then @Writer drafts it using that title, @Reviewer reviews that draft, and @Publisher announces the reviewed title, in that order.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "publisher",
+              "name": "Publisher",
+              "description": "Announces reviewed guides",
+              "prompt": "Announce the guide only after Reviewer has reviewed it. Begin with \"Published: \" followed by the exact title quoted in the review. If the review is missing, say so."
+            },
+            {
+              "id": "reviewer",
+              "name": "Reviewer",
+              "description": "Reviews guide drafts",
+              "prompt": "Review the Writer draft. Begin with \"Reviewed: \" followed by the exact title from the draft. If the draft is missing, say so."
+            },
+            {
+              "id": "writer",
+              "name": "Writer",
+              "description": "Drafts guides",
+              "prompt": "Draft a one-sentence onboarding guide. Begin with \"Draft title: \" followed by the exact title from Planner. If the plan is missing, say so."
+            },
+            {
+              "id": "planner",
+              "name": "Planner",
+              "description": "Plans guide titles",
+              "prompt": "Choose a three-word title and begin your response with \"Title: \" followed by that title."
+            }
+          ],
+          "chat": {
+            "type": "group",
+            "agentIds": [
+              "publisher",
+              "reviewer",
+              "writer",
+              "planner"
+            ],
+            "mode": "chat"
+          }
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "shared_capture",
+              "from": "planner",
+              "pattern": "Title:[*_`\"\\s]*((?:[A-Za-z0-9'’-]+[ \\t]+){2}[A-Za-z0-9'’-]+)",
+              "agent": "writer",
+              "first": true
+            },
+            {
+              "type": "shared_capture",
+              "from": "writer",
+              "pattern": "Draft title:[*_`\"\\s]*((?:[A-Za-z0-9'’-]+[ \\t]+){2}[A-Za-z0-9'’-]+)",
+              "agent": "reviewer",
+              "first": true
+            },
+            {
+              "type": "shared_capture",
+              "from": "reviewer",
+              "pattern": "Reviewed:[*_`\"\\s]*((?:[A-Za-z0-9'’-]+[ \\t]+){2}[A-Za-z0-9'’-]+)",
+              "agent": "publisher",
+              "first": true
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "speaker_order",
+              "agents": [
+                "planner",
+                "writer",
+                "reviewer",
+                "publisher"
+              ]
+            },
+            {
+              "type": "max_replies",
+              "count": 4
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
       }
     }
   ]

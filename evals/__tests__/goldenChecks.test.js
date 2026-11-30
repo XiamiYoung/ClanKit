@@ -86,6 +86,43 @@ describe('golden checks', () => {
     expect(grade({ type: 'requests_well_formed' }, output).value).toBe(1)
   })
 
+  it('checks exact file contents and matches each fake request separately', () => {
+    expect(grade({ type: 'file_equals', path: 'out/sum.txt', content: 'total: 42', exact: true }).value).toBe(0)
+    expect(grade({ type: 'file_equals', path: 'out/sum.txt', content: 'total: 42\r\n', exact: true }).value).toBe(1)
+    const calls = [{ tool: 'task', body: { ticket: 'A' } }, { tool: 'task', body: { ticket: 'B' } }]
+    const check = { type: 'fake_call_bodies', tool: 'task', bodies: [{ ticket: 'A' }, { ticket: 'B' }] }
+    expect(grade(check, { ...output, fakeCalls: calls }).value).toBe(1)
+    expect(grade(check, { ...output, fakeCalls: [calls[0], calls[0]] }).value).toBe(0)
+    expect(grade(check, { ...output, fakeCalls: [...calls, calls[0]] }).value).toBe(0)
+  })
+
+  it('requires image evidence for the named agent', () => {
+    const check = { type: 'agent_received_image', recipient: 'reviewer' }
+    expect(grade(check, { ...output, imageRequestAgents: ['writer'] }).value).toBe(0)
+    expect(grade(check, { ...output, imageRequestAgents: ['writer', 'reviewer'] }).value).toBe(1)
+  })
+
+  it('requires observed context pressure, not a small window alone', () => {
+    const check = { type: 'context_pressure_observed' }
+    expect(grade(check, { ...output, events: [] }).value).toBe(0)
+    expect(grade(check, { ...output, events: [{ type: 'compaction_applied', kind: 'manual' }] }).value).toBe(0)
+    // The app announces compaction even when nothing was removed, so the notice alone proves nothing.
+    expect(grade(check, { ...output, events: [{ type: 'compaction_applied', kind: 'auto' }] }).value).toBe(0)
+    expect(grade(check, { ...output, prunedToolResult: true }).value).toBe(1)
+  })
+
+  it('requires the independent code-repair tests to pass', () => {
+    expect(grade({ type: 'code_repair_tests' }, { ...output, codeRepairTestsPassed: false }).value).toBe(0)
+    expect(grade({ type: 'code_repair_tests' }, { ...output, codeRepairTestsPassed: true }).value).toBe(1)
+  })
+
+  it('requires a bounded count of actual reply examples', () => {
+    const check = { type: 'reply_examples', min: 1, max: 3 }
+    expect(grade(check, { ...output, replyExampleCounts: [] }).value).toBe(0)
+    expect(grade(check, { ...output, replyExampleCounts: [3, 4] }).value).toBe(0)
+    expect(grade(check, { ...output, replyExampleCounts: [1, 3] }).value).toBe(1)
+  })
+
   it('fails when a file access was refused', () => {
     expect(grade({ type: 'no_violations' }, { ...output, violations: ['outside:C:/x'] }).value).toBe(0)
   })

@@ -168,7 +168,7 @@ function wrapModelMethod(target, method, provider) {
           cache_creation_input_tokens: state.usage.cache_creation_input_tokens,
         } : state.usage
         safely(() => generationSink?.({
-          provider, model: params.model, input, usage, startedAt, durationMs: Date.now() - startedAt,
+          provider, model: params.model, agentId: run.agentId, input, usage, startedAt, durationMs: Date.now() - startedAt,
           cachedInput: state.cachedInput ?? usage.cache_read_input_tokens ?? null,
           error: error ? sanitize(error.message || String(error), run.secrets) : null,
         }))
@@ -286,7 +286,7 @@ function instrumentLoop(loop, metadata = {}) {
     }, { asType: 'agent' })))
     if (!root) return original.apply(this, args)
     loop.lastTraceId = root.traceId
-    const state = { root, secrets, attempt: 0, tools: new Map(), generations: new Set(), outcome: 'completed', pendingText: '', skillCalls: [] }
+    const state = { root, secrets, agentId: metadata.agentId || null, attempt: 0, tools: new Map(), generations: new Set(), outcome: 'completed', pendingText: '', skillCalls: [] }
     const emit = args[3]
     args[3] = chunk => {
       safely(() => {

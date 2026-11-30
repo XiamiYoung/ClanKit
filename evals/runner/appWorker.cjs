@@ -10,12 +10,16 @@ const { pathToFileURL } = require('url')
 const { EXCLUDED_TOOLS, runScenario, stepLabel } = require('../driver/appDriver.cjs')
 const { overlayConfigSecrets, stripSecrets } = require('../driver/secretOverlay.cjs')
 const { registerAgentHandlers } = require('../driver/ipcHarness.cjs')
-const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues } = require('../driver/fixtures.cjs')
+const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues, imageRequestAgents, hasPrunedToolResult, toolResultGroups } = require('../driver/fixtures.cjs')
 const { startFakeMcp } = require('../driver/fakeMcp.cjs')
+const { runCodeRepairTests, checkCodeRepairAvailable } = require('../driver/codeRepairSandbox.cjs')
 const { writeLegacyChat } = require('../driver/legacyChat.cjs')
 const { waitForMemory } = require('../driver/memoryWait.cjs')
+const { buildReplyBanks, replyExampleCounts } = require('../driver/replyBankFixture.cjs')
 const { initKnowledgeStores, buildKnowledgeBases } = require('../driver/knowledgeFixture.cjs')
+const { runIm, runSchedule, runAiDoc } = require('../driver/entrypoints.cjs')
 const { prepareWorkspace } = require('./runnerUtils.cjs')
+const { itemBudgets } = require('./suite.cjs')
 const { snapshotWorkspace } = require('./agentWorker.cjs')
 
 const SETTLE_TIMEOUT_MS = 10000
@@ -95,6 +99,11 @@ function useRealChatgptSignIn(dataDir) {
 
 async function runAppWorker({ app, originalConfig, provider, model, suite, item, directory }) {
   const started = Date.now()
+  const codeRepair = suite.name === 'golden-agentic' && item.id === 'P03'
+  if (codeRepair) {
+    const ready = await checkCodeRepairAvailable()
+    if (!ready.available) throw new Error(`P03 prerequisite unavailable: ${ready.error}`)
+  }
   const ds = require('../../electron/lib/dataStore')
   if (provider.type === 'openai_chatgpt') useRealChatgptSignIn(ds.paths().DATA_DIR)
   // Point the app at a throw-away data folder so the eval never touches real chats or memory.
@@ -117,7 +126,14 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
 
   require('../../electron/lib/builtinSkills').ensureBuiltinSkills(config.skillsPath, config.language)
   const fake = await startFakeTools(input.scenario?.tools)
-  const fakeMcp = await startFakeMcp(input.scenario?.mcpServers, fake.calls)
+  const handlers = codeRepair ? {
+    'code-rep/run_tests': async args => {
+      if (Object.keys(args).length) return { content: [{ type: 'text', text: 'This test takes no arguments.' }], isError: true }
+      const result = await runCodeRepairTests({ workspace: work })
+      return { content: [{ type: 'text', text: result.error || result.output }], isError: !result.passed }
+    },
+  } : {}
+  const fakeMcp = await startFakeMcp(input.scenario?.mcpServers, fake.calls, handlers)
   ds.writeJSON(paths.MCP_SERVERS_FILE, fakeMcp.servers)
   ds.writeJSON(paths.TOOLS_FILE, fake.tools)
   initKnowledgeStores(paths)
@@ -133,6 +149,9 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   // Built-in agents the store ships with are not "created by the run".
   const seededIds = new Set(agentStore.getAll().map(agent => agent.id))
   for (const agent of scenario.agents) agentStore.saveAgent({ ...agent, type: 'system', providerId, modelId: model })
+  if (scenario.replyBanks?.length) {
+    await buildReplyBanks({ definitions: scenario.replyBanks, replyBank: require('../../electron/memory/ReplyBank').getInstance(paths.AGENT_MEMORY_DIR) })
+  }
   // The user profile the app would describe to agents ("about the user").
   if (scenario.userPersona) agentStore.saveAgent({ ...scenario.userPersona, id: 'eval-user', type: 'user', isDefault: true })
   const chatStore = require('../../electron/chat/ChatStore').getInstance(paths.DATA_DIR)
@@ -191,15 +210,25 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       return cfg
     }
     const carrier = JSON.parse(process.env.CLANKIT_EVAL_TRACE_CONTEXT || '{}')
-    const driven = await context.with(propagation.extract(context.active(), carrier), () => propagateAttributes(traceAttributes, () => runScenario({
+    const drive = () => {
+      if (scenario.entrypoint === 'im') return runIm({ router: require('../../electron/im-bridge/message-router'), chatStore, chat, prompt: input.prompt })
+      if (scenario.entrypoint === 'schedule') return runSchedule({ scheduler: require('../../electron/task-scheduler'), store: require('../../electron/agent/TaskStore').getInstance(paths.DATA_DIR), chat, prompt: input.prompt })
+      if (scenario.entrypoint === 'aidoc') {
+        const handlers = new Map()
+        require('../../electron/ipc/aidoc').registerHandlers({ handle: (name, handler) => handlers.set(name, handler) }, ds)
+        const sender = { isDestroyed: () => false, send: () => {}, once: () => {}, removeListener: () => {} }
+        return runAiDoc({ ipc: (name, options) => handlers.get(name)({ sender }, options), root: config.DoCPath, files: scenario.aidocSources || {}, prompt: input.prompt })
+      }
+      return runScenario({
       invoke: ipc.invoke,
       builders,
       scenario,
       chat,
-      timeoutMs: suite.budgets.agentTimeoutMs,
+      timeoutMs: itemBudgets(suite, item).agentTimeoutMs,
       modelContextWindows: contextWindow ? { [model]: contextWindow } : {},
       chatgptContextWindows: contextWindow ? { [providerId]: { [model]: contextWindow } } : {},
       onTurnSaved: (messages, chatId) => chatStore.appendMessages(chatId, messages),
+      onMessageDeleted: (chatId, messageId) => chatStore.removeMessage(chatId, messageId),
       compactConfig,
       stored,
       workingPath: work,
@@ -217,13 +246,18 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
           ['user', agentModule.readMemoryFileSync(scenario.userPersona ? 'eval-user' : '__default_user__', 'users')],
         ].filter(([, content]) => content)),
       }),
-    })))
+      })
+    }
+    const driven = await context.with(propagation.extract(context.active(), carrier), () => propagateAttributes(traceAttributes, drive))
     // The handler keeps working after the completion event (usage records, loop cleanup).
     await waitFor(() => agentModule.activeLoops.size === 0, SETTLE_TIMEOUT_MS)
     await new Promise(resolve => setTimeout(resolve, 500))
+    const codeRepairResult = codeRepair ? await runCodeRepairTests({ workspace: work }) : null
+    if (codeRepairResult?.error) throw Object.assign(new Error(`P03 test infrastructure failed: ${codeRepairResult.error}`), { harnessError: true })
     const { messages, ...evidence } = driven
     result = {
       ...evidence,
+      ...(codeRepairResult ? { codeRepairTestsPassed: codeRepairResult.passed, codeRepairTestError: codeRepairResult.error || null } : {}),
       events: sanitize(evidence.events, secrets),
       error: evidence.error ? sanitize(String(evidence.error), secrets) : null,
       question: scenario.userTurns.map(turn => (typeof turn === 'string' ? turn : turn.text || stepLabel(turn))).join('\n\n'),
@@ -240,6 +274,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
         tools: scenario.tools,
         files: input.files,
         history: scenario.history,
+        replyBanks: scenario.replyBanks,
         userTurns: scenario.userTurns,
         turns: evidence.turns,
         events: evidence.events,
@@ -247,7 +282,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       }), secrets),
     }
   } catch (error) {
-    result = { outcome: 'error', error: sanitize(error.message || String(error), secrets), response: '', turns: [], events: [], violations: [] }
+    result = { outcome: error.harnessError ? 'harness_error' : 'error', error: sanitize(error.message || String(error), secrets), response: '', turns: [], events: [], violations: [] }
   } finally {
     await tracing.flushTracing()
     tracing.setGenerationSink(null)
@@ -260,7 +295,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const replies = result.turns.at(-1)?.replies || []
   const answer = scenario.agents.length > 1 ? replies.map(reply => `[${reply.agentId}]: ${reply.content}`).join('\n\n') : result.response
   result.judgeReply = sanitize([answer, ...delivered].filter(Boolean).join('\n\n'), secrets)
-  Object.assign(result, { itemId: item.id, files, durationMs: Date.now() - started, efficiency: summarizeRequests(requests), requestIssues: findRequestIssues(requests) })
+  Object.assign(result, { itemId: item.id, files, durationMs: Date.now() - started, efficiency: summarizeRequests(requests), requestIssues: findRequestIssues(requests), replyExampleCounts: replyExampleCounts(requests), imageRequestAgents: imageRequestAgents(requests), prunedToolResult: hasPrunedToolResult(requests), toolResultGroups: toolResultGroups(requests) })
   fs.writeFileSync(path.join(directory, 'requests.json'), JSON.stringify(sanitize(requests, secrets), null, 2))
   fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2))
   await tracing.shutdownTracing()

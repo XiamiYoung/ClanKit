@@ -421,8 +421,9 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 | 字段 | 含义 |
 |---|---|
 | `agents`、`chat` | 代理配置;`chat.type` 为 `single` 或 `group`,`chat.mode` 为 `chat` 或 `productivity` |
-| `userTurns` | 多轮:字符串、`{text, attachments}`,或轮次之间的动作:`{compact: true}`(手动压缩)、`{setMode}`(切换聊天模式)、`{awaitMemory: true}`(等记忆提取完成)、`{newChat: {agentId}}`(同一用户开新聊天) |
+| `userTurns` | 多轮:字符串、`{text, attachments}`,或轮次之间的动作:`{compact: true}`(手动压缩)、`{setMode}`(切换聊天模式)、`{awaitMemory: true}`(等记忆提取完成)、`{newChat: {agentId}}`(同一用户开新聊天)、`{deleteMessage: {role, content}}`(删除唯一匹配的消息);消息可带 `stopAfterTool: {name, count}`,在指定工具结果后调用停止 |
 | `history`、`filler` | 预置历史;`filler` 生成确定性的闲聊,用来挤满历史容量 |
+| `replyBanks` | 导入聊天样本:`{agentId, agentName, pairs: [{trigger, reply}]}`;通过真实 ReplyBank 和本地 embedding 建索引,模型不可用时直接报错 |
 | `contextWindow` | 缩小模型上下文窗口 |
 | `skills`、`tools` | 技能;本机模拟的 HTTP 工具(`rules` 按请求内容返回不同结果) |
 | `mcpServers` | 本机模拟的 MCP 服务,调用记入 `fakeCalls`;调用需要在 `allow` 里放行,如 `mcp:mcp_<服务 id 前 8 位>_*` |
@@ -432,12 +433,26 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 
 `{{WORKSPACE}}` 会换成本题的工作目录;文件工具只能访问该目录;未列入 `allow` 的权限请求自动拒绝。
 
+`golden-entrypoints` 覆盖即时通讯路由、定时任务执行、外部入口的用户画像隔离,以及 AI Doc Wiki 生成和图谱关联。定时任务直接触发生产执行路径,不等待真实 cron 时间。图谱固定检查放在离线测试中,不计入 golden 通过率。AI Doc Wiki 使用实际配置的模型,缺少可用提供商时会报告失败。
+
 ### 评分
 
 每题按维度打 0/1:代码检查写在 `expectedOutput.checks`,LLM 评委由 `metadata.judge_<维度>` 开启
 (评分标准写在 `expectedOutput.criteria`)。同一维度两者都有时,两者都过才算过。运行未完成或回复为空记 0。
 
 ### 整套基线与对比
+
+T04(在 `golden-tools`)要求模型在一次回复里同时调用两个工具:检查长短两条结果是否一起回到同一个请求,以及下一轮能否答出短结果。判分读取 OpenAI 格式的请求记录(ChatGPT Plan 使用此格式)。
+
+P17(在 `golden-agentic`)的分片编号只能逐个读到,模型无法一次读完,较早的工具结果会被应用裁掉。“上下文压力”只认后续请求里确实出现的裁剪标记,应用发出的压缩提示不算。
+
+单题需要更长时间时,在题目上写 `budgets`(`agentTimeoutMs`、`workerTimeoutMs`),覆盖题库的默认值。
+
+P03 需要正在运行的 Docker 和本机已有的 `node:22-alpine` 镜像;评测不会自动拉取镜像。它只开放无参数的测试工具,不开放 shell。候选文件的副本在无网络、只读、非 root、资源受限的容器中运行,随机输入的结果由宿主机独立核对;评测结束后还会重新运行一次。运行前会检查依赖,不可用时报告评测环境错误。
+
+新题及其评分在真实运行并复核前只能算已编写,不能当作应用已通过的证据。固定模型与评分版本后录制新基线;单次分数波动较大,比较时建议各版本独立运行三次并逐题查看不一致的 trace。题目或判分改变后,只比较定义相同的共同题;缺少新基线的题不作提升或退步判断。
+
+验收先检查所有关键题,并逐项解释相对基线的退步;已知缺口须以实际证据确认,修复后转入回归。分组和维度分别报告,不要用一个总分代替 agentic、对话和入口表现。模型判官须经约 30 条人工标注、达到至少 90% 一致率后才用于门槛;在此之前判官结果仅供参考。当前回答与判官默认使用同一模型,其结果并非独立评审。
 
 先启动本机 Langfuse,再跑整套(跑完自动把结果下载进 `evals/suites/golden/data/`):
 

@@ -20,7 +20,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 
-const { loadSuite, listSuites } = require('./suite.cjs')
+const { loadSuite, listSuites, itemBudgets } = require('./suite.cjs')
 const { syncDataset } = require('./datasetSync.cjs')
 const { buildEvaluatorSource } = require('./evaluatorSource.cjs')
 const { ensureManagedEvaluation } = require('./managedEvaluation.cjs')
@@ -264,6 +264,20 @@ function mirroredScores(items, suite) {
   return scores
 }
 
+/**
+ * Send every queued score before the process exits. The client's flush() returns an upload that is already
+ * running, which leaves later scores queued, so a second call is needed once that one has finished.
+ */
+async function drainScores(client) {
+  await client.score.flush()
+  await client.score.flush()
+}
+
+/** A failed run may have no model call, and some entry points call a model outside the traced agent loop. */
+function modelCallsOptional(output, item) {
+  return output.outcome !== 'completed' || item?.metadata?.noModelCall === true || item?.metadata?.untracedModelCalls === true
+}
+
 async function main() {
   const { app } = require('electron')
   const args = parseArgs(process.argv.slice(2))
@@ -376,7 +390,7 @@ async function main() {
           {
             directory: itemDirectory,
             resultPath: path.join(itemDirectory, 'result.json'),
-            timeoutMs: suite.budgets.workerTimeoutMs,
+            timeoutMs: itemBudgets(suite, suite.dataset.items.find(candidate => candidate.id === itemId)).workerTimeoutMs,
             env: {
               ...process.env,
               ...(sharedDataDir ? { CLANKIT_EVAL_SHARED_DIR: sharedDataDir } : {}),
@@ -417,7 +431,7 @@ async function main() {
         let verified
         try {
           verified = await waitForTraceAndScores(client, {
-            traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' && !localJudging ? managed.judges.filter(judge => judgesForItem.some(own => own.key === judge.key)) : [] }, log: console.log, attempts: 160,
+            traceId: itemResult.traceId, startedAt, scoreNames, optionalScoreNames: (suite.evaluator.optionalScoreNames || []).filter(name => !scoreNames.includes(name)), managed: { ...managed, judges: entry.gradedBy === 'llm' && !localJudging ? managed.judges.filter(judge => judgesForItem.some(own => own.key === judge.key)) : [] }, modelOptional: modelCallsOptional(output, suite.dataset.items.find(item => item.id === entry.itemId)), log: console.log, attempts: 160,
           })
         } catch (error) {
           // One ungraded item must not throw away the other results of the run.
@@ -523,12 +537,12 @@ async function main() {
     console.log(`Experiment: ${experiment.experimentUrl}`)
     console.log(`Summary file: ${path.join(runDirectory, 'summary.json')}`)
   } finally {
-    await client.flush()
+    await drainScores(client)
     await tracing.shutdownTracing()
   }
 }
 
-module.exports = { itemJudges, requiredScoreNames, parseArgs, describeCodeVersion, runTraceAttributes, itemTraceAttributes, applyTraceTags, scoringVersions, pickModel, buildSessionId, llmDecisionScores, mirroredScores, ungradableReason, ungradableScores, DEFAULT_EVAL_MODEL, EVAL_USER_ID }
+module.exports = { drainScores, modelCallsOptional, itemJudges, requiredScoreNames, parseArgs, describeCodeVersion, runTraceAttributes, itemTraceAttributes, applyTraceTags, scoringVersions, pickModel, buildSessionId, llmDecisionScores, mirroredScores, ungradableReason, ungradableScores, DEFAULT_EVAL_MODEL, EVAL_USER_ID }
 
 // Run main() only when this file is the program being started (not when a test imports it).
 if (require.main === module || (process.type === 'browser' && process.argv[1] && path.resolve(process.argv[1]) === __filename)) {

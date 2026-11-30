@@ -62,6 +62,16 @@ describe('group chats and preset history', () => {
     expect(calls[1].payload.pendingAttachments).toEqual([])
   })
 
+  it('retains image bytes for the current turn and the preview for later turns', async () => {
+    const { invoke, calls } = fakeInvoke([...reply('a', '1'), done()], [...reply('b', '2'), done()])
+    const image = { name: 'number.png', type: 'image', mediaType: 'image/png', base64: 'QUJD', preview: 'data:image/png;base64,QUJD' }
+    await run(invoke, { userTurns: [{ text: 'inspect', attachments: [image] }, 'inspect again'] })
+    expect(calls[0].payload.pendingAttachments[0]).toMatchObject(image)
+    const stored = calls[1].payload.messages.find(message => message.attachments)?.attachments[0]
+    expect(stored).toMatchObject({ name: image.name, type: image.type, mediaType: image.mediaType, preview: image.preview })
+    expect(stored).not.toHaveProperty('base64')
+  })
+
   it('compacts each agent and sends the summary afterwards', async () => {
     const { invoke, calls } = fakeInvoke([...reply('a', 'after'), done()])
     const saved = []
@@ -131,6 +141,16 @@ describe('fixtures', () => {
     await expect(new Tool().execute('2', { operation: 'read', path: path.join(root, '..', 'b.txt') })).resolves.toHaveProperty('error')
     await expect(new Tool().execute('3', { operation: 'read', path: '~/secret' })).resolves.toHaveProperty('error')
     expect(refused).toHaveLength(2)
+  })
+
+  it('keeps a message the user deleted out of the judge material', () => {
+    const text = buildJudgeContext({
+      history: [{ role: 'user', content: 'SECRET-CODE' }, { role: 'assistant', content: 'NOTED' }],
+      userTurns: [{ deleteMessage: { role: 'user', content: 'SECRET-CODE' } }, 'What was it?'],
+    })
+    expect(text).toContain('NOTED')
+    expect(text).toContain('deleted')
+    expect(text).not.toContain('SECRET-CODE')
   })
 
   it('builds the judge context from files, history, attachments and tool results', () => {

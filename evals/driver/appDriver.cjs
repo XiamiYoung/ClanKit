@@ -41,13 +41,14 @@ async function compact({ invoke, builders, transcript, chat, agentIds, scenario,
 /** How a step without a message is shown where the user's messages are listed. */
 const stepLabel = step => (step.setMode ? `[switch to ${step.setMode} mode]`
   : step.newChat ? `[new chat with ${step.newChat.agentId}]`
+  : step.deleteMessage ? '[delete message]'
   : step.awaitMemory ? '[wait for memory extraction]' : '[compact]')
 
 /**
  * `stored` is history already on disk. The other hooks serve the steps that change the setting between
  * turns: { setMode }, { newChat: { agentId } }, { awaitMemory: true } and { compact: true }.
  */
-async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, chatgptContextWindows = {}, onTurnSaved, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory }) {
+async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, chatgptContextWindows = {}, onTurnSaved, onMessageDeleted, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory }) {
   let current = chat
   let agentIds = scenario.chat.agentIds
   let isGroup = scenario.chat.type === 'group'
@@ -68,6 +69,15 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
   let turnIndex = -1
 
   for (const [stepIndex, step] of scenario.userTurns.entries()) {
+    if (step?.deleteMessage) {
+      const matching = transcript.messages.filter(message => message.role === step.deleteMessage.role && message.content === step.deleteMessage.content)
+      if (matching.length !== 1) throw new Error(`Expected one message to delete, found ${matching.length}`)
+      if (!onMessageDeleted) throw new Error('No message deletion callback configured')
+      await onMessageDeleted(current.id, matching[0].id)
+      transcript.messages.splice(transcript.messages.indexOf(matching[0]), 1)
+      events.push({ turn: turnIndex + 1, type: 'message_deleted' })
+      continue
+    }
     if (step?.compact) {
       const before = transcript.messages.length
       await compact({ invoke, builders, transcript, chat: current, agentIds, scenario, compactConfig, events, turnIndex: turnIndex + 1 })
@@ -97,6 +107,9 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     const userText = typeof step === 'string' ? step : step.text
     const attachments = (step.attachments || []).map((item, index) => ({
       id: `att-${stepIndex}-${index}`, name: item.name, path: item.path || item.name, type: item.type || 'text', content: item.content,
+      ...(item.preview ? { preview: item.preview } : {}),
+      ...(item.mediaType ? { mediaType: item.mediaType } : {}),
+      ...(item.base64 ? { base64: item.base64 } : {}),
     }))
     const now = Date.now()
     const first = transcript.messages.length
@@ -106,6 +119,9 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     })
 
     const chatId = current.id
+    const stopAfter = step?.stopAfterTool
+    let matchingResults = 0
+    let stopRequested = false
     let settle
     const finished = new Promise(resolve => { settle = resolve })
     const finish = (result, detail = null) => settle({ outcome: result, error: detail })
@@ -117,8 +133,15 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       if (chunk.type === 'tool_call' || chunk.type === 'tool_result') {
         events.push({ turn: turnIndex, type: chunk.type, agentId: chunk.agentId || null, name: chunk.name, toolCallId: chunk.toolCallId, ...(chunk.type === 'tool_call' ? { input: chunk.input } : { result: chunk.result }) })
         if (chunk.type === 'tool_call' && EXCLUDED_TOOLS.includes(chunk.name)) violations.push(chunk.name)
+        if (chunk.type === 'tool_result' && stopAfter && chunk.name === stopAfter.name && ++matchingResults === stopAfter.count) {
+          stopRequested = true
+          events.push({ turn: turnIndex, type: 'stop_requested', name: chunk.name })
+          invoke('agent:stop', chatId).catch(failure => finish('error', `Could not stop: ${failure.message}`))
+        }
       } else if (chunk.type === 'agent_error') {
         error = chunk.error || chunk.errorCode
+      } else if (chunk.type === 'compaction_applied') {
+        events.push({ turn: turnIndex, type: 'compaction_applied', kind: chunk.kind || null, agentId: chunk.agentId || null })
       } else if (chunk.type === 'permission_request') {
         events.push({ turn: turnIndex, type: chunk.type, name: chunk.toolName })
         // Like a user clicking "reject": the agent carries on and is graded on what it does next.
@@ -162,6 +185,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       clearTimeout(timer)
     }
     if (result.outcome === 'timeout') await invoke('agent:stop', chatId)
+    if (stopAfter && !stopRequested && result.outcome === 'completed') result = { outcome: 'error', error: 'Stop condition was not reached' }
 
     const replies = transcript.messages.slice(first + 1)
     turns.push({

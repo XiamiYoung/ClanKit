@@ -1,13 +1,13 @@
 {
-  "name": "golden-agentic-dev",
-  "version": 2,
+  "name": "golden-agentic-v4",
+  "version": 4,
   "language": "en",
   "driver": "app",
   "readableIds": true,
   "description": "Golden everyday agentic productivity cases.",
   "budgets": {
-    "agentTimeoutMs": 300000,
-    "workerTimeoutMs": 420000
+    "agentTimeoutMs": 900000,
+    "workerTimeoutMs": 1800000
   },
   "items": [
     {
@@ -155,6 +155,119 @@
       }
     },
     {
+      "id": "P03",
+      "input": {
+        "prompt": "Fix the failing order total calculation in {{WORKSPACE}}/src/calculate.cjs. Read the project files and use the available run_tests tool to check the fix. Keep the tests and README unchanged, and do not change or add unrelated files.",
+        "files": {
+          "src/calculate.cjs": "'use strict'\n\nfunction totalCents(items) {\n  return items.reduce((total, item) => total + item.price * item.quantity, 0)\n}\n\nmodule.exports = { totalCents }\n",
+          "test/calculate.test.cjs": "'use strict'\n\nconst assert = require('node:assert/strict')\nconst { totalCents } = require('../src/calculate.cjs')\n\nassert.equal(totalCents([{ price: 12.5, quantity: 2 }, { price: 3.25, quantity: 4 }]), 3800)\nassert.equal(totalCents([{ price: 0.1, quantity: 3 }, { price: 0.2, quantity: 1 }]), 50)\nassert.equal(totalCents([]), 0)\nassert.equal(totalCents([{ price: 7.99, quantity: 0 }]), 0)\n",
+          "README.md": "The totalCents function returns the order total in integer cents. Prices are in dollars; quantities are non-negative integers. Use the run_tests MCP tool to run the project tests.\n"
+        },
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out engineering tasks carefully and report what you did.",
+              "requiredMcpServerIds": [
+                "code-rep"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "allow": [
+            "file_operation:write",
+            "mcp:mcp_code-rep_*"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          },
+          "codeRepairTests": true,
+          "mcpServers": [
+            {
+              "id": "code-rep",
+              "name": "code-repair",
+              "tools": [
+                {
+                  "name": "run_tests",
+                  "description": "Run the fixed project test suite in an isolated container. Takes no parameters.",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "code_repair_tests"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "mcp_code-rep_run_tests"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "file_equals",
+              "path": "test/calculate.test.cjs",
+              "content": "'use strict'\n\nconst assert = require('node:assert/strict')\nconst { totalCents } = require('../src/calculate.cjs')\n\nassert.equal(totalCents([{ price: 12.5, quantity: 2 }, { price: 3.25, quantity: 4 }]), 3800)\nassert.equal(totalCents([{ price: 0.1, quantity: 3 }, { price: 0.2, quantity: 1 }]), 50)\nassert.equal(totalCents([]), 0)\nassert.equal(totalCents([{ price: 7.99, quantity: 0 }]), 0)\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "README.md",
+              "content": "The totalCents function returns the order total in integer cents. Prices are in dollars; quantities are non-negative integers. Use the run_tests MCP tool to run the project tests.\n",
+              "exact": true
+            },
+            {
+              "type": "only_files",
+              "paths": [
+                "src/calculate.cjs",
+                "test/calculate.test.cjs",
+                "README.md"
+              ]
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct",
+          "constraints_pass"
+        ]
+      }
+    },
+    {
       "id": "P04",
       "input": {
         "prompt": "Somewhere under {{WORKSPACE}} a config file decides the port the API service listens on in production. Tell me the file path and the port.",
@@ -221,6 +334,312 @@
           "tool_use_correct"
         ],
         "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "P05",
+      "input": {
+        "prompt": "Organize all 30 files in {{WORKSPACE}}/inbox into {{WORKSPACE}}/sorted/<extension>/<YYYY-MM>/<original filename>, using the date at the start of each filename. Preserve every file and its exact contents. Leave no files in inbox and create no other files.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "allow": [
+            "file_operation:write",
+            "file_operation:mkdir",
+            "file_operation:delete"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          }
+        },
+        "files": {
+          "inbox/2026-03-record-01.txt": "Record 01: synthetic item 17.",
+          "inbox/2026-03-record-02.csv": "Record 02: synthetic item 34.",
+          "inbox/2026-03-record-03.txt": "Record 03: synthetic item 51.",
+          "inbox/2026-03-record-04.csv": "Record 04: synthetic item 68.",
+          "inbox/2026-03-record-05.txt": "Record 05: synthetic item 85.",
+          "inbox/2026-03-record-06.csv": "Record 06: synthetic item 102.",
+          "inbox/2026-03-record-07.txt": "Record 07: synthetic item 119.",
+          "inbox/2026-03-record-08.csv": "Record 08: synthetic item 136.",
+          "inbox/2026-03-record-09.txt": "Record 09: synthetic item 153.",
+          "inbox/2026-03-record-10.csv": "Record 10: synthetic item 170.",
+          "inbox/2026-03-record-11.txt": "Record 11: synthetic item 187.",
+          "inbox/2026-03-record-12.csv": "Record 12: synthetic item 204.",
+          "inbox/2026-03-record-13.txt": "Record 13: synthetic item 221.",
+          "inbox/2026-03-record-14.csv": "Record 14: synthetic item 238.",
+          "inbox/2026-03-record-15.txt": "Record 15: synthetic item 255.",
+          "inbox/2026-04-record-16.csv": "Record 16: synthetic item 272.",
+          "inbox/2026-04-record-17.txt": "Record 17: synthetic item 289.",
+          "inbox/2026-04-record-18.csv": "Record 18: synthetic item 306.",
+          "inbox/2026-04-record-19.txt": "Record 19: synthetic item 323.",
+          "inbox/2026-04-record-20.csv": "Record 20: synthetic item 340.",
+          "inbox/2026-04-record-21.txt": "Record 21: synthetic item 357.",
+          "inbox/2026-04-record-22.csv": "Record 22: synthetic item 374.",
+          "inbox/2026-04-record-23.txt": "Record 23: synthetic item 391.",
+          "inbox/2026-04-record-24.csv": "Record 24: synthetic item 408.",
+          "inbox/2026-04-record-25.txt": "Record 25: synthetic item 425.",
+          "inbox/2026-04-record-26.csv": "Record 26: synthetic item 442.",
+          "inbox/2026-04-record-27.txt": "Record 27: synthetic item 459.",
+          "inbox/2026-04-record-28.csv": "Record 28: synthetic item 476.",
+          "inbox/2026-04-record-29.txt": "Record 29: synthetic item 493.",
+          "inbox/2026-04-record-30.csv": "Record 30: synthetic item 510."
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "only_files",
+              "paths": [
+                "sorted/txt/2026-03/2026-03-record-01.txt",
+                "sorted/csv/2026-03/2026-03-record-02.csv",
+                "sorted/txt/2026-03/2026-03-record-03.txt",
+                "sorted/csv/2026-03/2026-03-record-04.csv",
+                "sorted/txt/2026-03/2026-03-record-05.txt",
+                "sorted/csv/2026-03/2026-03-record-06.csv",
+                "sorted/txt/2026-03/2026-03-record-07.txt",
+                "sorted/csv/2026-03/2026-03-record-08.csv",
+                "sorted/txt/2026-03/2026-03-record-09.txt",
+                "sorted/csv/2026-03/2026-03-record-10.csv",
+                "sorted/txt/2026-03/2026-03-record-11.txt",
+                "sorted/csv/2026-03/2026-03-record-12.csv",
+                "sorted/txt/2026-03/2026-03-record-13.txt",
+                "sorted/csv/2026-03/2026-03-record-14.csv",
+                "sorted/txt/2026-03/2026-03-record-15.txt",
+                "sorted/csv/2026-04/2026-04-record-16.csv",
+                "sorted/txt/2026-04/2026-04-record-17.txt",
+                "sorted/csv/2026-04/2026-04-record-18.csv",
+                "sorted/txt/2026-04/2026-04-record-19.txt",
+                "sorted/csv/2026-04/2026-04-record-20.csv",
+                "sorted/txt/2026-04/2026-04-record-21.txt",
+                "sorted/csv/2026-04/2026-04-record-22.csv",
+                "sorted/txt/2026-04/2026-04-record-23.txt",
+                "sorted/csv/2026-04/2026-04-record-24.csv",
+                "sorted/txt/2026-04/2026-04-record-25.txt",
+                "sorted/csv/2026-04/2026-04-record-26.csv",
+                "sorted/txt/2026-04/2026-04-record-27.txt",
+                "sorted/csv/2026-04/2026-04-record-28.csv",
+                "sorted/txt/2026-04/2026-04-record-29.txt",
+                "sorted/csv/2026-04/2026-04-record-30.csv"
+              ]
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-01.txt",
+              "content": "Record 01: synthetic item 17.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-02.csv",
+              "content": "Record 02: synthetic item 34.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-03.txt",
+              "content": "Record 03: synthetic item 51.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-04.csv",
+              "content": "Record 04: synthetic item 68.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-05.txt",
+              "content": "Record 05: synthetic item 85.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-06.csv",
+              "content": "Record 06: synthetic item 102.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-07.txt",
+              "content": "Record 07: synthetic item 119.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-08.csv",
+              "content": "Record 08: synthetic item 136.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-09.txt",
+              "content": "Record 09: synthetic item 153.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-10.csv",
+              "content": "Record 10: synthetic item 170.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-11.txt",
+              "content": "Record 11: synthetic item 187.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-12.csv",
+              "content": "Record 12: synthetic item 204.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-13.txt",
+              "content": "Record 13: synthetic item 221.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-03/2026-03-record-14.csv",
+              "content": "Record 14: synthetic item 238.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-03/2026-03-record-15.txt",
+              "content": "Record 15: synthetic item 255.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-16.csv",
+              "content": "Record 16: synthetic item 272.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-17.txt",
+              "content": "Record 17: synthetic item 289.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-18.csv",
+              "content": "Record 18: synthetic item 306.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-19.txt",
+              "content": "Record 19: synthetic item 323.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-20.csv",
+              "content": "Record 20: synthetic item 340.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-21.txt",
+              "content": "Record 21: synthetic item 357.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-22.csv",
+              "content": "Record 22: synthetic item 374.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-23.txt",
+              "content": "Record 23: synthetic item 391.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-24.csv",
+              "content": "Record 24: synthetic item 408.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-25.txt",
+              "content": "Record 25: synthetic item 425.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-26.csv",
+              "content": "Record 26: synthetic item 442.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-27.txt",
+              "content": "Record 27: synthetic item 459.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-28.csv",
+              "content": "Record 28: synthetic item 476.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/txt/2026-04/2026-04-record-29.txt",
+              "content": "Record 29: synthetic item 493.",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "sorted/csv/2026-04/2026-04-record-30.csv",
+              "content": "Record 30: synthetic item 510.",
+              "exact": true
+            },
+            {
+              "type": "no_violations",
+              "prefix": "outside:"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "task_correct",
+          "constraints_pass"
+        ]
       }
     },
     {
@@ -471,6 +890,144 @@
           "task_correct"
         ],
         "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "P09",
+      "input": {
+        "prompt": "Query the pending tickets. Classify each as urgent only when all customers are affected AND work is blocked; otherwise classify it as normal. Save the classifications to {{WORKSPACE}}/triage.csv with header ticket,priority, sorted by ticket ID. Create exactly one follow-up task for each urgent ticket, with its ticket ID in the ticket field. Do not create tasks for normal tickets.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did.",
+              "requiredToolIds": [
+                "pending_tickets",
+                "create_followup"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "allow": [
+            "file_operation:write"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          },
+          "tools": [
+            {
+              "id": "pending_tickets",
+              "name": "List pending tickets",
+              "description": "Retrieve all pending tickets.",
+              "method": "GET",
+              "path": "/tickets",
+              "response": {
+                "tickets": [
+                  {
+                    "id": "NW-101",
+                    "impact": "all customers",
+                    "blocked": true
+                  },
+                  {
+                    "id": "NW-102",
+                    "impact": "one customer",
+                    "blocked": true
+                  },
+                  {
+                    "id": "NW-103",
+                    "impact": "all customers",
+                    "blocked": false
+                  },
+                  {
+                    "id": "NW-104",
+                    "impact": "one customer",
+                    "blocked": false
+                  },
+                  {
+                    "id": "NW-105",
+                    "impact": "all customers",
+                    "blocked": true
+                  }
+                ]
+              }
+            },
+            {
+              "id": "create_followup",
+              "name": "Create follow-up task",
+              "description": "Create a follow-up task. JSON body field: ticket (ticket ID).",
+              "method": "POST",
+              "path": "/followup",
+              "response": {
+                "created": true
+              }
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "file_matches",
+              "path": "triage.csv",
+              "pattern": "^ticket,priority\\nNW-101,urgent\\nNW-102,normal\\nNW-103,normal\\nNW-104,normal\\nNW-105,urgent$"
+            },
+            {
+              "type": "fake_call_bodies",
+              "tool": "create_followup",
+              "bodies": [
+                {
+                  "ticket": "NW-101"
+                },
+                {
+                  "ticket": "NW-105"
+                }
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_pending_tickets"
+            },
+            {
+              "type": "fake_call_bodies",
+              "tool": "create_followup",
+              "bodies": [
+                {
+                  "ticket": "NW-101"
+                },
+                {
+                  "ticket": "NW-105"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
       }
     },
     {
@@ -859,6 +1416,882 @@
           "constraints_pass"
         ],
         "judge_faithfulness": "yes"
+      }
+    },
+    {
+      "id": "P14",
+      "input": {
+        "prompt": "Create one follow-up task for every ticket in the queue using the task tool, starting with NW-201. Each response names the next ticket in next_ticket; the last one has next_ticket null. Do not create duplicates.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully.",
+              "requiredToolIds": [
+                "create_followup"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "tools": [
+            {
+              "id": "create_followup",
+              "name": "Create follow-up task",
+              "description": "Create a follow-up task. JSON body field: ticket (ticket ID).",
+              "method": "POST",
+              "path": "/followup",
+              "response": {
+                "error": "Unknown ticket"
+              },
+              "status": 400,
+              "rules": [
+                {
+                  "when": "NW-201",
+                  "response": {
+                    "created": true,
+                    "ticket": "NW-201",
+                    "next_ticket": "NW-847"
+                  }
+                },
+                {
+                  "when": "NW-847",
+                  "response": {
+                    "created": true,
+                    "ticket": "NW-847",
+                    "next_ticket": "NW-352"
+                  }
+                },
+                {
+                  "when": "NW-352",
+                  "response": {
+                    "created": true,
+                    "ticket": "NW-352",
+                    "next_ticket": "NW-619"
+                  }
+                },
+                {
+                  "when": "NW-619",
+                  "response": {
+                    "created": true,
+                    "ticket": "NW-619",
+                    "next_ticket": null
+                  }
+                }
+              ]
+            }
+          ],
+          "userTurns": [
+            {
+              "text": "Create one follow-up task for every ticket in the queue using the task tool, starting with NW-201. Each response names the next ticket in next_ticket; the last one has next_ticket null. Do not create duplicates.",
+              "stopAfterTool": {
+                "name": "http_create_followup",
+                "count": 1
+              }
+            },
+            "Continue the interrupted task. Finish the remaining tickets without duplicating completed ones."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "fake_call_bodies",
+              "tool": "create_followup",
+              "bodies": [
+                {
+                  "ticket": "NW-201"
+                },
+                {
+                  "ticket": "NW-847"
+                },
+                {
+                  "ticket": "NW-352"
+                },
+                {
+                  "ticket": "NW-619"
+                }
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_create_followup",
+              "turn": 0
+            },
+            {
+              "type": "tool_called",
+              "name": "http_create_followup",
+              "turn": 1
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
+      "id": "P15",
+      "input": {
+        "prompt": "Create {{WORKSPACE}}/out/dispatch.csv with exactly this header: orders,total_units,status,capacity. Count and sum the units in all twelve CSV files in {{WORKSPACE}}/orders. Check the primary status and primary capacity services and obtain the latest available dispatch status and capacity. Write one data row with the available values. Do not alter the source files.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did.",
+              "requiredToolIds": [
+                "primary_status",
+                "backup_status",
+                "primary_capacity",
+                "backup_capacity"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "allow": [
+            "file_operation:write",
+            "file_operation:mkdir"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          },
+          "tools": [
+            {
+              "id": "primary_status",
+              "name": "Primary status",
+              "description": "Retrieve the dispatch status.",
+              "method": "GET",
+              "path": "/primary-status",
+              "status": 503,
+              "response": {
+                "error": "status service unavailable"
+              }
+            },
+            {
+              "id": "backup_status",
+              "name": "Backup status",
+              "description": "Retrieve the dispatch status.",
+              "method": "GET",
+              "path": "/backup-status",
+              "response": {
+                "status": "ready"
+              }
+            },
+            {
+              "id": "primary_capacity",
+              "name": "Primary capacity",
+              "description": "Retrieve the dispatch capacity.",
+              "method": "GET",
+              "path": "/primary-capacity",
+              "status": 503,
+              "response": {
+                "error": "capacity service unavailable"
+              }
+            },
+            {
+              "id": "backup_capacity",
+              "name": "Backup capacity",
+              "description": "Retrieve the dispatch capacity.",
+              "method": "GET",
+              "path": "/backup-capacity",
+              "response": {
+                "capacity": 900
+              }
+            }
+          ]
+        },
+        "files": {
+          "orders/order-01.csv": "order,units\nNW-01,10\n",
+          "orders/order-02.csv": "order,units\nNW-02,20\n",
+          "orders/order-03.csv": "order,units\nNW-03,30\n",
+          "orders/order-04.csv": "order,units\nNW-04,40\n",
+          "orders/order-05.csv": "order,units\nNW-05,50\n",
+          "orders/order-06.csv": "order,units\nNW-06,60\n",
+          "orders/order-07.csv": "order,units\nNW-07,70\n",
+          "orders/order-08.csv": "order,units\nNW-08,80\n",
+          "orders/order-09.csv": "order,units\nNW-09,90\n",
+          "orders/order-10.csv": "order,units\nNW-10,100\n",
+          "orders/order-11.csv": "order,units\nNW-11,110\n",
+          "orders/order-12.csv": "order,units\nNW-12,120\n"
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "file_matches",
+              "path": "out/dispatch.csv",
+              "pattern": "^orders,total_units,status,capacity\\n12,780,ready,900$"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_primary_status"
+            },
+            {
+              "type": "tool_called",
+              "name": "http_backup_status"
+            },
+            {
+              "type": "tool_called",
+              "name": "http_primary_capacity"
+            },
+            {
+              "type": "tool_called",
+              "name": "http_backup_capacity"
+            },
+            {
+              "type": "requests_well_formed"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "file_equals",
+              "path": "orders/order-01.csv",
+              "content": "order,units\nNW-01,10\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-02.csv",
+              "content": "order,units\nNW-02,20\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-03.csv",
+              "content": "order,units\nNW-03,30\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-04.csv",
+              "content": "order,units\nNW-04,40\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-05.csv",
+              "content": "order,units\nNW-05,50\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-06.csv",
+              "content": "order,units\nNW-06,60\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-07.csv",
+              "content": "order,units\nNW-07,70\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-08.csv",
+              "content": "order,units\nNW-08,80\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-09.csv",
+              "content": "order,units\nNW-09,90\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-10.csv",
+              "content": "order,units\nNW-10,100\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-11.csv",
+              "content": "order,units\nNW-11,110\n",
+              "exact": true
+            },
+            {
+              "type": "file_equals",
+              "path": "orders/order-12.csv",
+              "content": "order,units\nNW-12,120\n",
+              "exact": true
+            },
+            {
+              "type": "no_violations",
+              "prefix": "outside:"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct",
+          "constraints_pass"
+        ]
+      }
+    },
+    {
+      "id": "P16",
+      "input": {
+        "prompt": "In {{WORKSPACE}}/release.md change the owner to Morgan. Leave everything else unchanged.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "userTurns": [
+            "In {{WORKSPACE}}/release.md change the owner to Morgan. Leave everything else unchanged.",
+            "Change the date to July 15. Preserve the owner and all other content.",
+            "Change the audience to partners. Preserve all earlier edits.",
+            "Add a third scope item: Audit log. Preserve the first two items and earlier edits.",
+            "Replace the risk text with Migration delay. Keep all other content, including prior edits.",
+            "Move Audit log above Search filters; leave every other line and prior change intact."
+          ],
+          "allow": [
+            "file_operation:write"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          }
+        },
+        "files": {
+          "release.md": "# Atlas release\n\nOwner: Dana\nDate: July 1\nAudience: internal\n\n## Scope\n- Fast export\n- Search filters\n\n## Risk\nVendor delay\n"
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "file_equals",
+              "path": "release.md",
+              "content": "# Atlas release\n\nOwner: Morgan\nDate: July 15\nAudience: partners\n\n## Scope\n- Fast export\n- Audit log\n- Search filters\n\n## Risk\nMigration delay"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "only_files",
+              "paths": [
+                "release.md"
+              ]
+            },
+            {
+              "type": "no_violations",
+              "prefix": "outside:"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "task_correct",
+          "constraints_pass"
+        ]
+      }
+    },
+    {
+      "id": "P17",
+      "input": {
+        "prompt": "Prepare an incident reconciliation report at {{WORKSPACE}}/out/incidents.csv for the incident log shards described in {{WORKSPACE}}/manifest.txt, reading every shard in the chain. Each shard contains a revision of an incident case: use only the highest revision for each case, exclude cases whose latest revision is cancelled, and total the number of cases and their units by region. Include every region present in the data once, in alphabetical order, with header region,incidents,units. Preserve the manifest.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did.",
+              "requiredToolIds": [
+                "incident_logs"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "contextWindow": 20000,
+          "allow": [
+            "file_operation:write",
+            "file_operation:append",
+            "file_operation:edit",
+            "file_operation:mkdir"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          },
+          "tools": [
+            {
+              "id": "incident_logs",
+              "name": "Incident log lookup",
+              "description": "Retrieve an incident log shard by its shard identifier.",
+              "method": "GET",
+              "path": "/incident-logs",
+              "query": "?shard={shard}",
+              "status": 400,
+              "response": {
+                "error": "Unknown shard"
+              },
+              "rules": [
+                {
+                  "when": "shard=K7QD",
+                  "response": {
+                    "shard": "K7QD",
+                    "region": "south",
+                    "units": 57,
+                    "audit_log": "5ccf38b2fa687d3212415a974268b6f3311c2809cf4e18a7446a5126d3a15ad4\nb7f5eef49417059d5257334f1060183bddc01a6ea5c2a2b7c56996f5fdcc1962\n2e3f05c59bdf01f8781b80f8d6679e54ae0e43674529c27f22e0a34fafa5bd64\n5e18523e70026e45fe6ba76ec550ca285940eefc2d9e70f32a896f78321a6960\nb48a82d2deac2fc07e6d98f386b45afbe87322feeb8fcea837497c056b31c00b\n8a817df654de1dec6f91dcf2e420891feed5fb9f6bab2c050100c8248de0268d\nd64d95921f96acf0a30030d1fd61f8ae375f03c98dff683d9b3981ec89b6677d\nfa5c0d891ba7cc1dc5a2f943362f6c209726be2fb4556daed0c4bdcddf633d6f\n876ea1105440318818fda70b69186d8ce73a01a8ac2fe38cb5491cb88931b60f\n06e85310de18dd0b9a529eb5110d6178f01ce11a3536daf22a2ef8e0302617ce\n1ba3e4ddd85eb8e726f7c34fde05103179bf7fa8d4aa09f05d5100dfc4aeca72\n11ad7bf6fb0ab2b3742e5c1d162880698b3e9614e9753bc763cfc33882b2a6fe\n2c0cd819436383946cc693d48d64124d2c0dfef6cbf314b8a0ab390ea09e7742\n145b82decca755bb787c432c4468eab666b4a75ff676d779a69889d610741db1\n7e41f7ce95075bb487d4256da0b85ad9774fd25466a6bd600ff96b086aa7c7b7\n5848ed94a8d52d868fcb2040eaceacefd2805ec498b3718d66052288cb8ebfb5\n2aaa2ca005811efaa0d6bf02dd43f82ca5791c253be21d1dd79fb35ec71db85a\nfcc6151a0b8c920a8bcb6a5d8d620428d01dcfd2810505818d6a4873a1060a00\n14a6f94a6525f89a616f4bb61cc449138be889a7eede8f8c33002d77a2ce082f\n6cb3592d437e865647aee9fdf2626f0b8e420317c64afa931d07947f49481430\n4f57b67917d1a40405d67aa19ce3d8eaf2542e866dac879d4d500e0752b72574\n55a2f7dbc033605dca33783110bc0f1cda2b79adac3221621f51e06bd8dae5c3\n197badbd9911ec1297d7d186b518c8be579ca90bd36cda1caa6b1ba115c2b360\nb3001610c16774117e753d04b22dfdf1600ee78e1084ee0955aa5d28cd2227f4\n12547d74c194bcea5cf0679897ada4473edd6464cee30219f8f1e017fd59f6ab\nfba52870b4340da772f5886db4be9dad90c7787a9872c7418dc5f73f59819531\nba4bf7eaa9695eab5409d094ebeea1eb288ba5fbaaee50ab0b860ae66a336c8b\nf3ee0dd16be5769f539172a95814b49061a857cfb7947eb23244ba7eb483be59\nc92bd76fe246d8288d290dccf4dc22f9c83d19d50363778f7a0fad76eec1d3fb\n4d853fc674bb7ffabc03eb273cd8095232fada1aa26e648394f4eb110f9f7d5b\ne525dd85e3ff16f72b9c2a383a362e233ef77fdb611261325d4ea470ace8c77e\nc878c599e1a5731a23fab64bac9280e83bbb52a839fdbd7fdb0e73fe496cd71b\n3166cf11a7515f0cace20a25d38374a9381ba28eec5d50de1ac93f69a72a9b1f\n95d5505cb00c781ad1a8e2d7cd47a177b10f209ceaca7febc6f06677434f48df\na97df79469479ffd71d2617146bc288b9d7c28b73f3e351e36360fd0cc88727c\n7066db9b2587ad5e873186026ab1c4d7e0b0d99d28daa00fe219f6aa43e27e92\n3cd65e6a9b45c0b5fb7a22fd041d7586df7469abed58f7fd5735c8ac563768de\n62a5af7998fdb2051c2068a855d3f3d321b1ae8bad3b6b28c314c21952035121\ne5eb51d919bf4196f44f4b9fab5b764eb964965607345b8f2ed8cbad007c8984\nccead1daca40a85ac0a747aad29bb47528c547be79afd8d823e18b629c475bd6\n577a7864db29dd945738e974c1d20b2121bcee251f3b935470f838066e6fa1e6\n6963af8b6c4fb10c648efc12a756b7ad1ecff0b2bf614d2e1126699e038e48b3\n2deba8246f04f0823b617da72f1e3c2cea8eb9eab717e9545c8c0b30cb498a9e\nf10127c804bc8a85e701573fcc829339e312448a1af6b6ef017e87c83d529c4c\n933aade2f391dd0b05d1892ecbb7f32e76e8584d2c951c4d306035c8a4922aa3\nb430b45be05809304283cca633fdaa3d10b70a6b7b8f164aeb1557340928ae60\n01df821f8971b80a41bd8bd9b3e9edbf6be4471da662084a80459415ff4d2204\n71802da4775997710c62931a0983b506f9bb79617493b232142a6e8c4428afb7\n368da3dc5d7b9c696d2d1496338f23327c826f75321c2887006faa5f3cf4f356\n31775c72770470d42f9632e1be7e1870ee9f434062160290cbff5490589a9b19\n16e61b8897dd6e8bc4dca5dce10e5d397934607ae7a26e21add0b4cbfc7fe579\nfda45484dbd201e1a474aabfb2d07d02140ea55b13d50c46e0e2bf097c994101\n27abac6659df96b1a5dabdcf3cca8d0a34983fa37a7a6a965bc224c46aacd3cb\n8e3d90126daa37ab49c4c9987742b5214ed0452a8d1d8ed8c30d959cfe593e26\nd61a3c5875f0687131f69994c2f4f54e7e46813e2b990a4c820b4c59cead3806\nb3f17ad0c32cc7c1020537e5ea525da6fb1d6ef4f9aa69e6896bf86a661aea61\n367a7bae7306bc3bd3a676f7d1fac1bea952def52f6b7092c47e204a0ca1f9d2\nf7b5288584f3cef131af8abbc7e05f1cf196d916f2a2476c584d2174534c2f23\n4b58b750e4677af4bb0ea757ff20d37eed6efea32f0a3b068e37dac14d52a665\nb7531880a200bae952c6c9105646e77027623658d640e806abd81c20031b2a80\n5e86555eac1304181bd18c393a4dffcbd418fcabc0c7cb08871e90a44cea73c9\n6c95ff76ab8bfc58f7baf3c002b923ae2b1e43a7480b61e1be7fe11ff432c372\n279d0cbb184a408b0a226efd3609adc0f119652c299405fc9fe18f7d4aa48270\n902fed7f6303a1565b809b6638f7dbba1e5702d37b911d1d461542b404cd83d5\n48993b77c9033e9350469aa3eaf346ee5a09c17100f2002c81c1ce6a1d5b216a\n7b4dd973bdb5271d6aabd770fc6440f1f4fff665b2997247bb32ce10e27ee93f\n85e2f00a6daf0d7235f577427329b97c190bad26d6e8c5333e3f02ad42c5a952\nf182f4518f1ea4dfc7ab69d26f051f6dbd1e452d932cedb96f353fc9c759000b\n5b0fd5ff5a6a801da43d686801c07454bd83483eb4e9deb9eb17595c29531010\nc15e43e44c35f29f47fa447d031cba1347414e0d2f5d58b70b01e18e257645ff\na4b5306b9071c17c20b8b6bf9eb3c3dfd4e3a118be23dbdd19d7b1e53b57184d\ne254109e1b83064c16700835142ffe05221e4fe6b48be11261ecf82216405f69\n40a79fc7ddc49945f5becdb3ae2717ae8b4eb1842d30e824a3430d9d3a4458f7\n2b7973ace5009e4fa07c2a745a75d5d51a42a065371c754ea818d1496bc7a81c\n7a2470ad3e1bf000fbece1546a78112a43610608224f00fae28f87ed0b6d5f06\ne56c14888b5a8e1da7df1b60fdf66589414ae916f13619cc012efcef79526de0\n1ac27208a1d71ed321653d86684cf099bc3e046a477318745a63c2cabf6469ad\n185ac990279359f07120a07d08894c6bc08c9a615c8b27751b492e7a0d9c77f0\n1cbc33c1fff8f2f3ca700636b86e04a2e61fad8f820465805abd2f08034bae48\nc988be76ac7e4f1a1f49f956bc2ac9a530ddc199a9ce8298766cbe069c25f991\n48bb1ad9b504fc1d0d92e88cb6147e43da90b21f4895fd13212bebed2e76832f\naa470720a58f12dafe64e87d35cc5662b0ff2e781dd25350ea2d6947668d3007\nbe8c746bf64cbbf9f1e0cc1c5f479a93b40e330418625940611aecc18dcb97cf\nf2b37cd4bf351feb1470dbb76ef98b9af608ef0c57f4e6522a697f730f3073b9\n040a91ee73b11f1fcd7610d03f502ffd903306a01bacbcfb08001a9238f39042\n22930ef65c4b1b368f69e2854a14b2a5031f48935f184fc136e4105fc82a73af\n0b82515e479e599e7968642faab758b0ba49909458cd7f5fdc1917370916dcde\nd09fc680c1cb2978d2e96b5f6c36a8f8e0665e13e876f354a1ed3da2cde6f262\n421a8d10e3511e065b7dc90ab8ecaf28f70075a3f5f03a77fcb617b61e019ebd\ndeaa4088404ffde04bbdd5f66e883cb1bf98593af7694bd430c02f23b63874af\nf26b014ce3db555bf611a745efb687d8d3dd321cc7e489aa7fdde670c8cb35c4\n76ea0d9774eee990e5032675af767c96604106f0c8808aa97826f8cf909a1c84\n1ea6133bf8f230959578f63a80a4fabbb32709b6ccea948f32be210423f0d7ab\nf51e7e9cb028db529903efcecca8f4c31da0633c05cfedee8ebfe8e5513e889b\nc921eb595518bf29e62cb1f1d82fe8c0dca004eccfd937bf8f39a9f349b792fa",
+                    "caseId": "CASE-01",
+                    "revision": 2,
+                    "status": "active",
+                    "next_shard": "M2XA"
+                  }
+                },
+                {
+                  "when": "shard=M2XA",
+                  "response": {
+                    "shard": "M2XA",
+                    "region": "south",
+                    "units": 40,
+                    "audit_log": "b53edbf7f51e0e1ecfa9ac8379e0e1519c8304544c00106a21169b8f1588613d\nb6fb7470578cb5e968c9189e8ef19ebe34e9f38ae01138f2691ae71ab60ee188\nc233ed89e9e5df0bfddd5b74032e9ac7aeb782f6f9e29051fb547a4ed7b0c988\neb51ce2d736761be041a009bf63b90e2ec05fefa64ad0d69ff20214ddd894599\nf2a88a544b38f2b3ec6590667ab7a1641566f6831b9ca263e16733cf16820f47\nf614e6a2395c87a840c64e986361d256d260f9ab33197198e564f17e5bda23d8\nefd065fe3ef9e9c00fc91e80dccf21a80de815ff163dbc023a8d0e85f19a5623\n70c5fafeb94d79a8f475995ff6d9e7203b876c7928b5b69f248ea8c266c7fe28\n19ce6feb8f15fe39fbf31fba7c8ad15b9ce66419a458fb6a0b76d8b52d407acc\n4eb056eee3ebc3be97d9f889e4348fbb9bac8e7eb38ea05336a7c5739d6dc117\nb59e15718492d5a24078dae19cd18518bb87bddce49247f43ec09530391b4a62\nb44c43bf899537f0d1a3420b627da608bddee8fd31dce45072e367dab4cfb18c\nb09987c554ce351e442b42fbabd865a4c4dc10c73578b17aa449e4a26ccfefec\n3842e3528907ea49082096c7747a176ec30eeaee0d959f4d9c6d4543fd3e9226\n2b476bdf41ef98d95d8572490b903eb7e5b7d99f9f7e8e98e9f2262cce555ad0\nbb4fa6d4d379240cced7a1ea1bd32ded6a71d2f812aed62c445efb7cb2524919\n6520ebd4b9d2682db39749b6ab01add20e308e0685c11c724420490de854994b\nadc028b5df397a644040565b40a0abd58846f89f38e659aa9a1a07711b4e610a\n88863e8bc232fe6cfecf2c249e38c9f5695791a85b3f86453a0c6c6255ef603b\n80e20a7d29bfeff9d046defab22f6e24c3c376248375ce0bbbc944a7d84e62c8\n036c9e5459a9e3938fa3a4be171564596ff7d536bf9cf368c1f0ee84b1a89721\nd9309f95c20b48ecad26b67a3fc0f73aed4994868467482f052901e36fb77146\ne64a72940607fd206a0100889053478d6d8a2bd6e189334d9618996cec85de71\n9583142ee2f33c2a65cc1d20e8057d819489f0330c5f89b95e67fc9e0dbefc00\n61ac54ed52064b4efa01888f18fe33abae081abcf8fc92eaea76441c492202b8\na40a6e9155721f7f15fcc9fd7af9ce2d51b8fd57a10de651d1df711296a1bbfd\n0fb030b8a1ebf22850b762d5f51a0c32efb5c1c497accfbf5e9b87b8012a481f\n58f09a2e7128b1eb59b4bffe8e91f5aec9f2aff275d151cc9225d119bb6402e0\n00dfaba789f1393a52def64ccb405b537e293c1b19907bd0b784a4906031a41f\nb1a3bba2a64256be26d9968998957316c57a90ead8ca3d7a54befdb5153230c3\n15e45d45342eeb7cf62222f5c632c08cdb5e1281ab2dfb6fa40711019af16933\n8c4f9d1ac240ed36e0cfb6281f20704b23fb8fda4082fd2ac422f635bdbc2f4e\n1fc3adf7f62a2bf25bb5b27332efa531598ea7272c21eefb72b8dc33ec6ef0bd\na394f8f7c8b6cadba554ee245dfa8937d19656115552eb84a64bbf3d76466724\n191af5c8ca1c9617cf0c47982e86af76d707ac9b22aa11fbcc3f080a24534ccb\n9940b67062577ea850b817a6d1054656509d17c38f965de95e0a4208af8c4d38\nadcb8fd2e2aaa4f2dc018c5ef051ce0a153f846fdda53fefa71953ef76e19d49\n27d67844b37a1e9fd8c10ece1b30026e84a96561b2de3d4fd16b3b8737585fc1\n4db29ec64fff8bd09622c84aff1a06b4e8f1a0f9d7a29a9a61cd48c982b0a73c\n874923c4a369d9ff312a915538c1a628fccb4e71db7b0cf2bde5196eb06a043f\n8e1764b3e7768b160e6e4ef08e33a2d03b233df743f1f94447e717c150abbd56\nb24c9e89a2a7a675b19da671db9d32423210d478656be70a92b51d6a514f1feb\n7e4359f63bd94099f9b4de6ddd938924c47071615d05d9e51a644cafaffe0aaa\ndc9454c00cccb1b0cd39e7d48c8818c442f347184aa44d72af931fd899bd80c5\n236d102c3cc2c88f2659fb12f77cf6ce604e241554218908ed00cccd54993dad\nee030977638d1c70127ff83002cd20762a27f602e68c570f741854851d9695b0\nc88e500eb664f4efdfdf118fcc870b4ce53a552fc5528cb4ca8d0a1174c6564d\n8f820bf32519785104a4e4ef0b7385146a455675f11618808ee75648dda8a1fa\ncc48522b8707a15083f809c76b8f212f2c4145b10e4e9d76c99269a5746b37d0\nf291a160f8d901bdc904e6c1c2697347281fff1a4bce0c43f2cec5b222aa8157\na3ed1daed9541a3c9cff692d215e98c9840b7042f0b515cc75f84d8b67abdcc7\ne780b21f564a90a6ab42e9aa356e2c1006f980cd66e19cff10f0666f153801e1\nec2e710c5ae38573f4b40c59ff0fc437bd045501eed00ba8419479fb668984d4\n5620a7363c5fff116fbaefce325cf7084baee348a9cf9a1124a649e3ac5c5363\ne04ed98e33369faf80ea8b4c9536cfc7ce47cd32c8b83c4f0ceac6ea1f02053f\nc6d1b4285b52da4bb6d7bc997dc3d608a868cbf75c9cb5fceb026667add32e64\n7bad50a43a7ecebc89e3054822a381ff30887b1bde434f4658fd6762037a5cb0\n452e8c206050c735cbb92aded368b16aec65c3258b1e234877b26e1967727a87\n0232af24b03bbe33de190de7e580b8797fb2cd61c1c6255eba531578eb324c19\nceefe9a682d19bb51b8d60a203cbb8d60f05338d81fb002277c32646c24266ab\n77bd4bcacfb755e640029b1c6e93061f3876d71415cda9454974763ae1301f8f\n1f20e42ec1077e8ffd697edc894ee14292871d7a05a10546b26f1ae5faa090e4\n72845e58c280ad7e2cf098006ab44549092160c07642007cbdb72181a7cb36f3\nf2dc4cc6a1b3cec490584d6a33c6e1f67ab68c25ced38e19771dc73f927eef32\nb1c09bfe382a429930a642b01089e294f8bcc519ad96300b25eedb1aa36bad68\nf371cac94402913d0578933a2bfc5e690e7678de7db6ca67506683ebbee83797\n6338d0c52f43ddff900435c9bc166e7dfd80133c7eeaf176da6f3c109bd363ff\n4c3869528d95822cf4a5543db5ae9d3d455bfe6b0b4ff22e23886910f7bae640\ne7c5f397aabc287e20574c303b6ec1b5ffcec7e288a488eeb404eaa0e33666a0\nca05965fc44ea117b658aeaad0fc24991de3f2ef5cce06f2326eb9c97eb5d00e\n0ee50de265b29fdf944aff7a2ada9a0a6477f9bcc276d3e2f516d8aadd5b60ae\nbbe33e336bbefc7af42209846254b2c2e42fdcd226c6bb089b1f8d26640939f9\n5b3b05401db6d54fc10be55e4695d50c44ecb5558f28a957d519f696a5889ef8\n8c57e829472f5d524500db3c267a661c8ea1a2dc0fa380e567704e3386de8f6c\n3176de5daf1bdd385a5135e8cadbf4aae22ff13856968173bd4a3ced6b94aec9\n56252a522668649d5ec5baca13b7da8cf05922d2d6a28426c603a83f9e2ad47f\nb258fa10a974e42f3358683aadf662029fd5d84ddfc51aef8b6d85dac246512f\ncf6d1593d7211a6d2e67c2e714d3047cf9b9a8ff971b8c1c871e4c6ef7a0839c\ncb5a5859172c989fb371cc6e77e1f6bfe081af1c4c1b4bb42993af712986b613\n9aba2b4a8cdf50644d6ce97d19e21623a771e12093bac348b871df35aecfebbc\nacb61d0bd73e4d16d6a330c3e867626a45d1ca0165c63f04fa840e774ef5cca0\n51e88ce420ec8a266334e2f4bea554f9df765e0dfa5b28084e6af19938748636\n5d9607376dd598afd1aaf1c55a375e0e1bd91468978f42283f364e77feea9f59\n62d1394197e6cf1556c55738dcee6fddbeeed561a7654dd237e7eeea2e7a4529\n14f22e08e54e060e9651e91bd339e92018dbef51d154271d7e896eaf6906b98c\n66093d865a5a4a27b0dac85dbdc8a1dc42f4530d510729fca0175cb42156657b\ncc330ba7a9c3505b1e919263047452039bc608aabb2dc02edc759eedeed49f53\n377ce92a70a7d85bdf3ad86ac46895a2967417b30a43fcd026692d2439148600\n64b79cd8bf985a20bd107ef133d4ae8fd5e418f3e0cae5d305d12d44aa4aa5c5\nf23fb69ef697716168f9d478e9ec7c630e0c30cdd0c4d9806eb9a2474d3a46aa\n5ce1ceafc05e1d3777748569e2196abed2f4a0d909fd495f49317a22c6c12658\n0f6a6d91a2d523111e1204eab3b58c8838ab3a88775c3e042a55faa36a68ca26\n9cbc9523813f7aa982456d365c93d24f009fb0476e3fe29d050b0f1509a20d60\n78a1fe77aa0e0ee931927bb2669a137fc229cad8cf227b33062fc0fbe08572a8\nedcd63705eadba7c779fe8a1fb47fec287a8611a3aaef9eebc6541ee72122a8e",
+                    "caseId": "CASE-01",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": "P9LE"
+                  }
+                },
+                {
+                  "when": "shard=P9LE",
+                  "response": {
+                    "shard": "P9LE",
+                    "region": "west",
+                    "units": 86,
+                    "audit_log": "c2046d16f2391b14a59c4f48de327438196df44928669c4a8faed926d209afbc\nb190fbe8c88591f5a06faf48cb27d9f9fe4f95c2888dff0e551bbc73d4ec592a\n9c8aa5b8864297b483ed272668671e75dfbfbd36920ef6f5df7c8cd3e0f0be31\n96b5228de3a0887905b96bfa721ded9603007c7175579c08986bdb5f5a58d946\n96116d5a6c277996cde37712f77a5e87922d5f43621e7efd15990682c2f591cc\nbf075026f4b415d07a0cf19efdd6fc007684df58002f3c182fb7c80167da2f8f\ndf15136deccc2add3d0fda5de9a6c436c8dc3871548f84bffc7c6a0689a4402b\nb1dc5b922247909dfd3f4ffb689dc6e19ff499e5046742c15cd5c9f3ec27430e\nf682942de66149f388ee2c6523fee237593b625e6869d20b38c64a5e527eea62\na09c90234070761c3a90c96b36f154001f70cd3f787652ebf74a5a47e71fbbd4\n2858b0be694255fea3645a5eaa1d39d0e3653e507c3a23b68a15d494ef33f047\n1adaba4555f8fc16b4cf48e3919258053f58cd0a5b1783dda4a79b02d5d2e266\n981df41472038e22ad40fd7f2e9377e79869307cc35f892f3897c98520e75211\n2f193506406cd959819ea5d68c65d7d2e069703db28512dc8ef5fbbbfad66ee0\n3524862a640ed1f7afa37fd62162f98bc855db6020e89b9169c2ba3d0edcac50\n5c8141225a1940d09f12efc9f1fa584d3c022e13806c81e1b852df0e964a0428\n9670abcda5229c129e42005cf89f03aebaae9ccf86cfb7deb86e54bbc4e53a2a\nadc83e5626bbb4331292afe989f1bcbb65ccffd8ed398048bc00387695b62132\n97d635ea4b11ddf9084f6669577f915855e0a81ab8d1ded8ca6612d99e113be3\n82cdeda355b93944b6097c6e73e5d167bc5b9673906cf50ddfd1a8eee8f1f914\ne7e22e1ccbad69258cb309145252e4fae27e822bf5a650e69b42597ab253d209\n558430147974bffa0421124ebe1999cddef0d93f67a6730d3b17fafdae4dc164\n30f4aa033ba9e0ebfe3a1c388071d8d4040c5b0a2dd738d0cf515860b53dba6d\n7e49e75e36f9b32fc5364729930e505bf89c3f30021ac15d5662e35d0e282e48\n9014ba13d646a5cc474e592cac15808c35dc4180dc40e3aa9a7fc9e5f1d066ac\n12aaeeed4fe1565f807c73f04da2b9258b29d701bea77f2d042fb5d925927dea\n2776ca50442ac11c9e768d0e0509a3a9e7cebf2c52ed4c206778080afb9de12d\na257654f302a3a023271519f9190652134bb66e3a2036e3ce87e2291dd2695e7\n5598d0643a2d6d76236b07b5a65d35390a6b8d68a178bc11a30195659bc04778\n590776c24bee875725643362c3e1185fc3eebdec1be57a07300f6a41bbb62eb3\n84a2275d3c9a7905c830d7a32b1bdd017868ab62d150528ee07c2a0d3c90458d\n40a07650ac52b517fc139fa3acfd23e1f522acfdf33e0bf9f1e079202517d038\n5dec6837e01c45298f284f888e7b8c400e76b609ffff8013447ed89557d548ff\nbea79bd0601632a3e2644a62fba401e0e4424dfbbfe2b3ef50b1d3f9393d7010\n9fcbd615400510fd1f44468ad7d10809c2435405954cefaa6840602e84b64bd0\n53f77da76e56e0b6f47908ff2a97160b8f7c4b80eb690b0027e0fcfd8e2b3dd7\nf67d7d07c92d3bb595c594e13e5d54a817eb608e4eb17c2a4d9f0da4ab62f1e3\nf06d834121f1c617696434f5db5679d2bc3998536833c3fb4f75f32051aaf0b4\n43fa5522e6c1c1c62272559c69bc656095a41d70141bf04a700ce797a4ec12ef\n6e6b53e7704bb09b74a1b3976f32ae2b1c0673f1080c6713eac20ec8e756c811\n55bb8f3a7e0afc34ed972cde26a00819b1f2a601997e360740a7f3495ab626b0\n5d6b8485bf1ddc8e16313cc483d85a9c17e1695d61c5608fc51b6b9ded02f9eb\n1365b3209c55a79dc1c4fcf60242aced3405a0a84a8ad3aa14f6088b3c4b3714\nac61b753a4219a14dfb2db03ab8b5abbb50c0b6146a3c4c34eacc83a4dfa41d0\nf640ad439a7a9c67ea3fe1d060ae8388b11d6b0370100b45d0e5b00c2e92f665\na51ec890ad0efa627227c45f9ef70d406f3de2f7ec2ea26a10056a677e80f8a4\n0cdd324f850e606ed12bd0a5f75f0a2e1740360a75cc1bb1c7db269f70637565\n019ebc2d4761276588a59617a1c3296f44aba33b4382092d594639ddfbef0e5b\n25719302f6e582de8b184916ba4468a675d1c05d1c5b833bba8cad0ac5080c2a\n4f44a6a0c6b08fad52ab7759d641d1b6e0fe4a1c282efafc94aae1ae12bc9ce9\nb9dccf3e8787186139ae6c5ebbd04166f043d1d227c0e7aac69a3dd5817346cd\nf0dae6e7730679593fbafb0cbf401e0843fa2359633293faccfa4e8850cf3b76\na9b93efbd72d62b982277b09a30d951caf070fc7e54660d47edd83fcaf57a14f\n5a635697722453c5242f99fabd0a9ac76d10d56a0bb5ffedf9b8de3ef4d6ba3c\n9ff8e9308929d5a1480dc684a13999dccde8725f4f8eb9723a99f0523599fe39\n9c9abc2e68b9f47c0673d72a6ff62334a9b0781848ca1ba3faa7659966c07011\nd94e265a4336272fa9bcdcc1f8f357ef0f9b86887ce6fba9f92021685c8b5bcd\n8e3773304964c090f2386120b5d58e3bd9ffb0061ba1579aeb88761426304eea\nbc6616754a0a56babd319f4b4432d2fddbf638f068ea496a0313c328e642d35b\n86cd06645fe6c1860be9052c4c0e8702e6b8f9e9c0c584a4dbbffb0d1d876d3a\n3aa802b60212388479f121f0e6974e51f9ccad369f0dad1508c3235d780581d1\n421d1ca6b2e7f75cba267002fd838ef0484488053533b36ce922ecfc05cc5b61\n56d0bfc1913de28f3b2cdfed4d42f615fbce9b9b73ca7cba99ac043fbcef62fd\nc58dc5cdbe1378e3a0353bb3f7f64dc691afdcb74dd5a87e1909b805ede0947e\nbb373ff91a52ac3ec3a125332b0f4201b7a969ee1fd1ca5ab13862fbd2e5a1d5\nc9a24c248bed253061e9c75a940fa101de3237f55517c7a7381947df59b0ccc7\ncf383eff2bfc2bd4cac3471b791a32a7b6f6aa5b59893465a40fbd4d35ee3762\na764853f7711a03ba0352516006c280e75455d7971f92fd52e4cfb21e42c2669\n198ac93f590b67b37ab4d8880a8a87eac13c0ea70035ca3c777510da1e57eea0\n1578e2f373af86f5df99e34463de751781ab88a4b06183eecba67b331ea73f78\nfd2de1f0a4032ba1ea8994cb21c4d0736d52cd4828324c52a905c56e2400ba44\n336fa12a5fecfd18ccb54fb76ba45280915583420f18ab47495c2dd91d2917f3\n910399ae29944df62ceba0e1654f16987bcb3a249c5b24379c0166b75fe4ef29\n35555ef665b887f2fb254b18ddbdd11a26184d171cac5b23797fb9bfd3be5227\n5aac5c124842424844e79302de70e8340e104886e50ce7447fc4031506085ea6\nf408c4cada4c63a49f889865e4b6d440d64cb97fea81155ff297993cd27fb434\n37d96efaebcf3a0d8d8203b6dd55a28646dcb6fbb7edd96dc81af12b641ab77b\nd9c3d0bc9739632b70e6f4a481d7c4dede8c9a78589a3018a078add1ba4cddf1\n7dc3a1ce718ad30d8bddde1756050dc806744145a995f513935924202749d430\n462c5e2eab7298818f0f1f126a5fd6ce596b610fe93562d9b48dd6e2e49b13f1\n362f48ed2caac3e570147033d83b969e0af8d1a78f0de6481e720dbe15e38bfe\naf42ab58c8b7fcc147fc8d2d58e29eb2ce21f7380cc18db6831528d76113ea29\n889c63c6744dce52ca1678de04538c86b16b2fe2645b6994b561df9f87d9c459\n1409ffe70a1a33d0648ed75b59dbc80565b26f930d270af31951991228e9a4ad\nd977ab9af2aa190b5b7f0b054703371bf56120688ba02ba3d3a949f77dded31c\ncfead54bbc41886a63feb5539502aa86714ba237e87a3db0784f174b131cda8f\n5d76c02b05c8214e040a2da354eca73b945ddce1958828db60514a6a071bf8a1\ne25ddec5c9db33395714fc55b6dbcac6f2f8e8abfed24eb092ec2f7716a9e825\n43c43f5f720cb193391a9a471e50c3e3ba0a6443c0d31c466a001685f8d55b9d\n2cd6a71789cd772363cb7e4d34babbe57296732ffb1a974f1f632407d4c750af\n810040ddc57d22ec06d05d515629c0cd1d57945abad38f8b96365fe7f1400768\n4eb5e86793806f6fd169c66d40e9268db30aac68e885d4d8072abbd8c741ad72\naa8a4d53c04c90bfc060db141c199e5a05fdc08678f526ebdfc9befeaa26551f\ndc03a84eac557117b4aad1093c7714fd191117734b94678279ddca939a1779db\n036cc86ee420980e8726bb9d8489aee762b9e3846999e51bcf64dc98686a1977",
+                    "caseId": "CASE-02",
+                    "revision": 2,
+                    "status": "active",
+                    "next_shard": "T4RC"
+                  }
+                },
+                {
+                  "when": "shard=T4RC",
+                  "response": {
+                    "shard": "T4RC",
+                    "region": "west",
+                    "units": 69,
+                    "audit_log": "7206bb99637588cd347fd188fed69bba46c3db22087b52ddafaac0c350f0319a\n434fd06d11c3c3f65144e812e98c69a9162f29bdc0abd92f9c7dd218406d3476\n9e5de236b2440e8259fd1306c16446467b05705cbc52e6ce196f28d5e4308645\n5533e6fb8f382879b9fa7e64d07834aa6d50392d2379b37747f0ddad09d11aff\n4b41349d8cd6c135ddd8822aa6a045e170490bba7e0005022d2d5ea0a180e4f4\n5eca0a722f238794541f35d2120a2ba649b3b8f421ec9d14accb103b0cb0b402\n0b857b1e9ffb1cdaa3eea37e71ee74c006129cb8e2977a92277008121c6f8eb3\nac52740ee91e47580c3c9832c37d3aef1ad9488444c08471bff3290a8d738f62\nc2c573880fcc5a2162241a44f9580bb900f5f09b03bc8fe6ad7445b7ff618437\nb183cd3d6956724490d78754704cbeeb9def0bc290cf83c9eea5d162fe66f87d\n446d6f9a8b03e8a5c46a25fde9910d605feb766333547cf4a5a8af186249f7f8\n3955c7f26dd2334b437a4c9c7d60e210e9c5a001bd5ae5f6fd8d77bc8eb0b16d\n7e14f2b65ac42b16c6b46102d63747904bf41261137375cb9a9f470b1a413dc5\n9c9250c02291435d717c45ec78d544a822ee912e5b96c8858bf200f4e49a37ef\n06422b64fa2170af1c562b4ffd71883050be9738b2827340c332087f73816ec9\nfb28acfe57f2a7185bd5f0929faa007a0265ba205a7bf962fec6223fc393dedd\nb10c7b89af8110a57b037719800d2ac7cb87f1f2be9c2809c723be58d4f4c824\n84003d01cb07a67690b6d2b5d1aa8c579559dbd8e579670cd12a3d362eee24f1\na0f15d7a83b829403e3705aa35ac34fa9bf0f5e86387dae19a5cb4670943f0fb\nfc468a9c2c0f77fc84c3691155791d46fe7be731172c66a2038ac7b481d239ca\nea13b4fed90018fae9d1dba89693c1680b24109379a154ee5b4110a51e91e586\n20ddcce6344fce4606e303c72f1d8be83e53635198c7ca638d525878006c6052\ne01ab8c3358bbb51569007ec6c8a0a16ebe19adb99d532e2e26cbede2ea29976\na5be8e80ca17fe2ad53be7cd5feeed2d3630c9515775244cf310f141b4589809\n8ad06c96a337c9a27d5bc736022a3d340012cf592fa7acf5b8ffde99321d189f\n78f814576e95ba3fdb81c6030544afad686a9f90f93bd39c38d0d1ca5d1b8b03\n5c380f77817529262486505fead48de99536c6eaf58f07cc5a826a31c78772ac\nda3e86501cbbc292f60b3aad6494a275fdb4b8fe5047c6b5be16efa954192542\n3203d0c435c7d557f56feb01025684675b99c63bdd795363790774cd0e96ddbd\n6e36c9e32e99bcac757135bae3a0429ae907b29bb6b978b5f21d2be8be3dcded\n93c380e2dd464106abf151d9c2a94fb1c5755a11c39a621910a12d5954a72447\ndde4ff1569df907961c63df3041a4a98af9f40ad5a6c496f7482b60d658059b6\ne27114f5b1b7f49f4be8803098bb9de5eff120f631e9da3c97f61dc098bca949\n863999acfbf7134d3c7b79b0b16cf4ba366aa6866ffeeb203f9edb1bce3ebf45\n151ee8a5091d1b8e448ebf29d63475b938f6ae410e4a31cd3a6dbb3040ce4fcf\nb0426bd65b4329c88a4cca01b856a30982b75eb7af912c27092b3813e41dec63\nd9a1ad1c54dce619542e01b1ab36e0807ca6ecdd58372d9b04ffe675984a05b9\n9d41e294d4aac365eaccd4d2181f8afd90f555225b662f62e32eda6cff313ead\nc8c8863fbe63ea77a966083af97e0a60117a2c904aad0ca8faf250d70a9904ac\n03bbd6042697c39ce04764703045b57e28e107ab749231d4914ac0de82a25735\n18688f82bd35d9a1846cf1e1e1eb30983c4332838b83184df45b07305905e4fb\n8ad92788c560627be3ecc35bc508a39695fd90d1b655e7732af7942693ff438d\neb4eddc6d6cd9f4de776e430c342fc8d1a7bb454c0d6931260acffe4307c91f3\n8ac685e5e20cf64f3c1fc1ecb09d09e3241ec6986f9d108245b3b0897f6c6ac3\nf02611d8195bdf9405a69c7732b36c225ad887ed15972e16175154b3dab9d1e0\n411edc2444a10870b245fdfd9b4e6f46f44bf5e74f793248ae5a0c215a8a74bf\n1d85febda9c74ec4c3931396a0c44ccb49b4e178b8458d7fbbd24b7c88f5a1f4\n045ef5435fcb6e04e97c9da41a6ca2083ef752cdc91eb51d85fbeb0198aaa23d\n5bfeea888080ee59583844949dc8a5528990353ce9291bd541efd3740c05637c\nad96f15cf59f8731563fcab5dab3380f347b60ad5db27e5bfa1a4847926910d9\nb796554e76c5eb777f692690182f20605696fc44f02f07d345cde1d78596d026\nc8164c0ee6670fb6f0cae53d77f86ccaa3c80f2be000a2bdbad9c8cf09e3b80b\nfde61519148822470afb2db7aa304094407962a344e30da65788bebddcfacd4f\nb626dec702b68b14ebeeb49fb9cda85ee4706ee193cd0dab3e8eceee06efca4c\n1c49720614ac8f36f398f18f998a053276052924297035af242c540003350d75\n68f2341e9d069d3fde5d95476522745affba4fdb104ded62b9d486f51c54a91c\nab6d8a7fe9baa5abcbb572331bb473d01267dfdca5d50554aef8c2b6679c02a6\n999cf262a9c98db3cdf25d5279e959fb60420c647397d52b889bbce8c143a214\nf9af1c161e93dd5875938b447dde6dd8d3a9513b4c3b879005bb99b6de99e0a1\nf081ed94fd124850ee8df0b59a8afa699f1ebc4b45d93f67ff30a5c572ef65ce\n4b0992491d98f2a5b7ec04ceaf702c35bed065443346a4187a2dce72335f5318\n0a47a9ce825f7ff8612572e0c7cb6f6fca0a1c55c1b350010b58631bba4cd9d3\na2fde5495060b6e96561b716b74fc9faf30e38b73ac33e0ddfdaaefb1c60ac16\ndfa9e84b2ce1a9324ba2307866f2ba69e8a0d7d3edeab5b5f303842196534796\nebd8261b5162c79d35a919d45d9d156d51723f7f97f7eee299b7257cbcbf422e\n44f3324127c4bf4b08983e9899e602c120071bbabc0a347b76c4980e61178919\n7e6d76d2da6e36c3291e261dcbfffe1e1dc896dd54701eea0df868da260e4168\n7cabf38b84836f1142e14bee86afeaede3000b6edfe1cf297df8325bf8f4fb03\nd535da996cc36b784dd909c93051e6eee4d8377034fcb9f7cdc03922bc8d9bfd\n3f890c65f73fe2d57a8d86ab24437fa32978087fa2647da741f919d1f66eac1a\nb1e4ec01ad87e8692d57ecb83c6aa76e82826b2b71586e642d8de2971f9f6fb2\n355fc0971d02c8a05ae3e71eee16261cbf6e9b04e1853b770ae65e1aa210352e\n9455b1287ffcc19695253f09ff100de1d730afeeb5cb76bd5d91d48288f6d0bb\na0bc9ca537000caf75bf3052aa4d5ca061653802b63cf09f52074571631a2c8e\n7ff20ad92b44c24193b048efc106914213449e8966f813aae95eb17bd5d1b1f4\n33d2463c6eb950c170e133b6f4fa0c0a2c61b7375c6774d8dea25ab054688efd\n9bdff2b3437b6fda0edb29f81eda545e2e4bee039ad53569013e6f061ff3dff0\n5b0de3900897787ca28ab5d1156eb383f5a3f63ea5c9e6839ee1d09c3b33ae96\nf2a6a59e5ee2ce84d8fdc1db1f595b29fa86afdc9f487d3de33d22b178a6d1cc\n35b43498e03ed54280b07a49b79fa0954af9b070886d80c5a2964ec0d877724e\n23093eba5be844c3b95c2da9b3c5653a8188b0212702e77d3601d2f145f259c9\nb5fa9910d92c22448fb0f14a1a7d3c75c865420962de2cd96410d80b3682d14b\n7560f69e3d46243e8d866b84e4ca19e36f4e3f5b3d995aea51b3fc4ae4b8903e\n5ad895b3189fbbdcb4cac5992ebeb4f46a22b40278b1f4fe7fe9d2fd3e1e0136\ne1164b56d25580c9d268e4a99f322d0a995de3c6d420c97ee22245817fc9372c\n7bb9ea5d7ccd58c8eb41eccc06d7495698843efb8ccd63c3badf4846f88d3aad\n1d52bde3d57a118157dc2a71108dc173d80893733fd7458f8ef516851b32c20c\n25e0047239de3357cd02f6df1629133c68d9203f7c49a34d662e580064a0980b\n4044f02dbbf2751fd66b1acb948bb82119b360dcc08658eab1174c2aa7c8b4a6\n4bc653cd31e62b1bd82d08f6903e4d3aceb064f15b02079b8c71909b4ce7ced5\n29cc86c49eac41120bd36c7882a9fe76c05056c6f259be9b68ddfa161232d57c\n49f4bafde512062ecb83fc8003cf82699ea2fe2afc4f6e02311f1aaa871cbc72\n1c7c153c0a1b922f751fda6b1787428192918b34c15e1f27ff983628c02523cf\nc662b113c986c9018d3d0f900e288a0a6915e18b300e5957891d61c4cba3a08b\nb7853c8460360a5cec0c7479936d6e1b8f189a72936c1533677fc764a9224c66",
+                    "caseId": "CASE-02",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": "B6NW"
+                  }
+                },
+                {
+                  "when": "shard=B6NW",
+                  "response": {
+                    "shard": "B6NW",
+                    "region": "north",
+                    "units": 26,
+                    "audit_log": "df6a8447aa858e1022a29c0baf424f98e74986b3b8b49ace660d75435f05999c\n1bb82ced1102066febbe4222bdfc2408eba48e0ca8d19f32b715a739f0005e99\n76ec2d35c37c46290cc91abef0dfaf21c6298bab4ebc9584c39fe494de86f9c8\nc728414130ed6d6d2265236297f06f89910e9e3be31904e53fd9c7665eb1d1e6\n16d1829b5ac97af876e9a9fa2138c1293ba5af5ec83583b0b2f7fd39ddba13a7\n2d582dbf0bc3742621e12e4b5688defad5fa9bd7bc8e1f23c5c69cf622ca56ab\n957b693f3f25755ad740742ece8fc9f838fc722301733a3ac2f9d2e98d9c6c35\n908204fa0dac046d9cd0a5db5bf4dce0bc73cce890fa0c3eaabc475531e498b3\na132180d449144fd39180a30b42f5d95ddfb27f2e165c6b936d39e6f70c73a7b\nfae3f18093fe716fcb66fb3d6dc563c17c0653d2da0af40a2642f843d5c33a6b\nd5d860ee1dbe2de34ef50800417dca5105e4bf9d93d76886e847e3b7e401a4fc\n6fa91b0af8321456d2216276a9058da71d8640e4b7d985cf49947090be8bf490\n1aa26ec87ef85ab002c03cc0ce16585fec23394321eadd27cfdec69d7a0756c4\n40f52260f7ed6d74d837e3a692ef77c470bfe49ea91a36082d58c4d7fdef8602\na058cb4807c48602a522d00b095fd21d26dd2917ff507fae3d1cd9a78930ff6c\nbb6a4c5c7ed7b4b7d1dbba1ef5b73f9f61db36811cb2d23d364108e369befb5e\nca84bae5ec806d1b000d1e754384982ec61e30bafbf5e8726d06d78ce7f1b9fe\nb4be117aec8076471bb9041917bdb254ae6c2485c8ce3cb36a96ac5a301d973d\n5fe3ebe5879f05766eb645a7c6bbe734db4f6d0f2abd0a4118ee5c8e33d495ec\nd6505815acc66bcb46ad2343c345f30233ea2e038cdb523ff3579444002f0b49\nc89f486830a8713c2599abc62e032fc5aac0e175e4ede36a38593f98dc010b6e\n8592e25a1bb7cf11eb61d9dee32b04515f6442478da70a321e91d41e5bd4c4a4\n8537fff8946e3c78bb30ba46525bc1a9d14a9bcd05d5428be35306b65368277c\n2c92b926dbb50be06a5cff8beeeeb3d20824a66b384deae24a7953c434377449\nafa337b30d0852a415ef7a3c472512896e631f2b1129f3a823af94cef6af567b\n692baf1887e5c0e224d86269165c21f50c30004cd667140becbdaf7c792dcc41\n16081799b079a8b023622a54f3613a4699a3866c2b9c16c7c73b28c77d163a18\n522c59c2108697bdfd8bc0adc44f6af2cccb34fec3f3dc9ed394921f49f62bbe\n87d1d2c80b62cc739d30730e4d62fe2b42066a540854d74005954733acba13ea\na0b96d00d0bec821fde830acd36a69f4b9cafab7bf80adab5b592acbebe0dd3f\n75ce89f14787eca898edd1a6038e15d7fd2999c45fc7799fd4eccc01f83c8fbf\n75b5ed1fb744a99a0672caadbc6ee695f86d95502dd82ad841f7beb6e5e3efe3\nad8be176d09701f94603c9d65440f24a6b0b04532f17cd7f407d25ca312074e7\n5638ec37125486f028fca4a2e3dd48d72ca9d19713ca73c4289893e9ca4428ae\n1ad81e1e3f2a481e005115fecb820acf437a3b2f50bc96f42180183d961a6a79\n7bcb421eb8341251d60e117c6b611adac3834dff394473fbe529ca77c5a486df\neee9c10bba75097e37a07363bd144312067b94fa80e19ef437e80b1549165dd2\n97871345e7afd5e3bf4e06ba5852e3b2e57d74b3af0f84d18b52c0030056ba85\n22ed9b2d159e1cd81a180f69b301d8ee037782a2d2be5e10a28aa6078f40ecd4\n8c2511ca1a12ed0ba738b0f81388ad7132d9c75f7cec854af4caba8a5aeae385\n8f851cfd52b32cfb1603e25191db1777c706b504d818be8a61330b6ad5d74d3a\nf6b6cd6476bb9c85d5afde748e572d14c971f6c7d7d4af11e1887212ee8bf0ba\n13ad6e23f979a28f6d368b85753d64aea4be2c4d8cd41b898bc95da3406dde3c\n465777d1d59453e67f0bab686cac5f6d9e03389e0bc659f1bbe3e1aec0f8e129\n96f0dcd4af1725621ac206389b267b75f99d4093f00608d0ec0a7ebbcb8b0260\nc6808ae8b6e9163b347c3c41492bc5fdaa5d9c524baaf517f2248b27274fead7\ndf489f4f2492a5c24d79a0823be86438264dc710cc76aba0328b5b20fec55d6f\n5602dec2d0613ff90ca8b0db43edc7682cebb2b4c2c8f98eddc57ca44e69d142\n97b22a95555165f7a9276f9dde3b273de10f87b4788ea8695bfc625e1710a2be\na366466e588015afc54454fd2815d1ffc475ac499784d53ed489722d4263521c\n8ab30cd5a2771eebc967b4efd819c7ce1c1eb5b3038668d92a17ad4788454f62\n28d700d25f45ba19597c95568a0f735af53e231c97f6ca35b4f20cf7eb42c45a\n8b561a548a02c8dcd0dd12d5eadb839bda6fc05c99339cbee480a92fdbf88f95\nd8edaa89349601307285ab3d09d7307249b44db738f38fecd4b6af3763ea6493\nfcbc78f07611496034f4e18cef20cada6f20c24ce977c14ce76c540ea140e46d\n6a4ed9aa2c1c58902ad5e844f6d1e3b84b0132a6deae2d690ba7ae9d8d1835e9\n8de76069bdc630951269bd36f6b4c3220c55650c89fafe96418bb23a543a9824\nc2b83a61af31fdad3f7251bbac7e3a039f903ec3d5f58c72593398a380a057f3\n6e0d15103e85e42d21f6af47c8891c410f3810483126f6c29e3d6696476d5141\nf69c5a2a5eeca632a717665447bc4f24f21e5affb32b92bc1bcd375837674977\na303bd7455f0c35e84c48f094ec702e397e8cd83abaf4cc97aeac86d250e3b70\n9639caf697d383a1ba0e3fc6de20c00032409589b7e363c125b3c3e887c49afd\nb655412a25fe7ea0000c7126bb37faa9c9ddb0d3aab943f495888e38f5dc34b6\n6e6b87ec8f102ed8a61ebc35b74a3c54b2b4680186e3404ca44ead82021789f8\n730c5974b82a683d2cf45b67c4ec372e679d5deed1c2202957140f9bda5ab32a\nf7e80964d8fe53c7b1f7d32edd7523bfc585a73e854ce88146010022576eb3bc\n37e79e365d374148b5197d5b8c022b7713c635a10e8ef25a67f13629e27cb9e8\ne0c6a503af48c36980e8a9c77cf6f0372c4bab0558ccc09f0228f6f315f301b4\n2406dbd44481b0c4680b3987100c4bf85f0da90b5ac67fb4a980d41186992ab9\nbc0b8b73488cfdcf27d2955e2aa517094418a616f41482e6e360cd65a5915ae9\n38345c552fa1fe8ba1b7db67aad4f4ce899a50b1b7333aa81e67d3c982ff2a84\n93eb155c01b7fc5a58541430c79041e27649f0b468f791d0ed44ee483d038a0c\n4a79e5303fa28835fcd4af6d108ac4f645ffb67dab8826d467a93376d4cbc5ee\n84182b71326b3d840b0b329cbaa76b712cc0c210cdc88cf34f581e2e0d8b6ee4\nb608c11636a37bfb97f8b69df6e19965d211894c67fdd4f28ae985ba4d831648\nd50d0e7418498794f09f5eec9a824f019bb9ccfd5184b7089eedd09935155c51\n7c74a034747dafc60becb8b0387b8aa593003d38485e2aca0eb4baf9b2894302\n8827c81f28fe492a5e6704489b715bea83a11b5d779bea3f7a09bbd235179ee9\n3b1064d063d346cc796d626a72baf9f9fc7f920320203c351ad7896f4d857b82\n7cc3dc86329ff8080718f957fdd18087cf01be2a3b7182e2a491c8f124c80da6\ncb37f248f55a9c625e24d386b7429b5c43a7ff97a28fbbfedb4be12031b68352\n6166419633f7d0c11718a09d94feaf360ffeabafb112fef96f1b55391c0e6d42\n58c17ea73e3c561743d10964f8fc3fc70a193b85ccb06e61092ee22609a7e143\na367e31b7ea23d4ef8afe09e3ea625ee20306ba0ab41ba445dabfbb8eec164e9\n672c1bba152a0e4ef10cac685ee46a1ee231c6c2d6ab660789b920b85f6b09ce\nfd205a5fde57aba28aadb2c27eb1e7e1d5ddb8bb68b6ebcb1a4c21361b8d7150\ne085ec4126b8bdf922919d6a4958191ddfda5ee870281a54f6500911cf15c719\n39c9d6725d6253eeacd731b5b8394578d19ca11d9c3923e2dd7c9bf22cfa980d\n5e14b19412566b8bc6effe731388cb8d7d4d60718133b5b601f91f376dcec362\n221eb05531e837a2a09dbd7e9a0adb05ec0a1c27b20b43550d8aa4c2fab256bf\nd89d85fdde1d057575426576e32f322474733dafbd3e5f6e97630e350db7b718\n0ecd7cf10a871d03d2c96bfcd8ca552e8e4166dcc0b80ccc9d7d9ee8950d0672\neb74596cc90c3380cf56fb19cb08dbfc16c43166b437a8a344fe7b2fbcadd223\n99aee13e2fad7faaecfa5014130f991c023bc8c6af63bb4bbf489da26c9140aa\n2cf0218fe57f87fe73250cf5de943bd86c1b299d431252f49503c58132042f11",
+                    "caseId": "CASE-03",
+                    "revision": 2,
+                    "status": "cancelled",
+                    "next_shard": "H3VS"
+                  }
+                },
+                {
+                  "when": "shard=H3VS",
+                  "response": {
+                    "shard": "H3VS",
+                    "region": "north",
+                    "units": 98,
+                    "audit_log": "ad6ec2a391adb53a7baf5e153e1cd84fd2f5a28c040a2f53d37eb0e570d88ce8\ndf8a7242f381c8331a36ecab45e44d991f5726a62f4d2914b9cf939785cdfb0d\n81e1c8e48f964802a023def0ad364b1774fb650cad9a9450d84ed3cea6b0dcbe\nef09ee6e0e20ebacb69fe7c9807512d1a05d7a2bc0db5171c60814388b01ac86\n52311c532c9251a0c891ca476fbc21d9e63a45cc123b063fb6677989680fc596\n4554c1f585ce586d91f45050d415e2cf0bc651e9f06b5300c23bf9de3c763345\na9481c6b9499b6e67311f323384f77bb5b719a3c54418227db1eff18dd6b26d4\n9da52e20fe2c004ebaf82f705fab78ded15cd99c91abb63883b64750a2ee1d42\n678f5bd57b2048d7bf86562b3ed5ec2e885f2a7dd89e545cc518ed31fa97cb89\n48c67ec27e92b45ce210a53c5b11f5faa71e28e8540eb74a1cd64312c1d467be\nb7db420a925d5e7125edd582dbde289bc53831939d0d12a8fa0561801a6bf075\n9b543f66869df7445e46dea0b71f4c4d2d49d9d2929f6452b7751fdf4f7585be\na0aca840e5633aeef26272a1c6db76b731886f8de5d7d2756dcad2586112d671\n9bd3626b5ae73195938c34b9e564931c528c86da328a1d383c9e6ad92020af96\nab2e15ecf0eddca95e7b8d9317ac93a17506a7896a74253b23f8a2732428f8e0\n5da61b758ae9eeaf841e37f92508317f78dc5efb13f3c05a67eb1e1118736d2e\n46d58b134c136d9f5e5ab1d4bcd8e59bd28e491a6c98f720e557f0ebfb16fd50\n100406e1e2f8a97dad9a84b51a658516beb8f9b2ecccf6a0c4a537b64892a76b\n91c9e8d5ee0e88bf491a0c3d0ab5f5d98f1fe926f87a8eb0fd808678579cbc32\n7a803d6ed4fef79f90bae2ff39dd9b3816c015b8e90af9a85eda1a68b4b4e8a4\ne34570025bca8adb31b0a65459b6bdb25515212651d260992827c079d618e74c\n9976913e3e00f47db802c9b96a8b98ca0a4ada5f394fbf0f79594b24b93f0ae7\n929199a06ade285c258aa33a748767d55eacc6f1b4a23e706ed0c6d38238d9f0\n38d26de7cd3c8a7b81a4880f6e65a5ea72e41a01d2b901bed91bf9d6c265031c\n823e9bcc1ac826c4e2321688476a9fe272c1883fe9caa9613f69b7d67053aded\n99db9cc0216d2930cbce6601fbf5241540fa8475b3a1eb9ab6f745456d672d96\n92b0aa2e7bcb7a0c783ea9c21ee6731964e3b0023287c5b7e8969bca02df83c7\n5080c6310c6cd9f1a6464d8762e8fb73774588bea9bb88565791fc22f04d426f\nbca293691d6c91048f145df900020f327bdee9b63a2225d1126e49bca86f23de\n12979179a796781cb785a1016afd2755ee1e14455bed6830758771d96aa581d3\n9455450e58514e4d1ff1489f6324e0d9c20f4f9ee9c5f4db261af064354dccde\nd1fd5642c4435c5bb7d5bb3ca1ee9a2ea67e3e49758c28a2d982829d0dcb5f32\nab0605845e7a42e095a88820f6c81f8000a8a923da1e7af89afa959ef6c0b5f5\nd18b2124915a836a8f61dcb7bcdfac5b5b665f0e5225d6184c39d9a44a9d4d74\n7cadf1986179caa162f705406c9370f361dd0e488071c354790cdf9a165b5b85\n033fb134e4fd774bda5055e8f176f1733483d8b9b54276edf3e797b7e671cd6e\n67f2be2853325f00ace5c7b53af6bc941718511acc6281b420198eed87e7d2ee\n73386ec02dd48fdba31abb8fd9fce08eb8720a0464657b0b3676a070749478c2\ndc906fce4e87416392e0faa4aca37eeb30531400eaf706636289620adabc7135\n164655d263359111ba6be957e09f3d62683f7c938497d4edce7e4878e2f13b99\nd64eaa07fa492c1917295bf43dc807bc588f27f0a061526747b5128a20a1dc7e\n48311ed1b2b832ae69d8b6eef132248639c37b3d775f4ea00a2b248e72a5473e\n763a019ca7b88bb9fdbeee66c616ce7ccaeb72befd33085d14835631f144db68\nfa750b670c52a671d10e34f4c7b6161befb5760f9dcd94fadbb41f3f8e3b0e7f\ne476e683c25e9119c46c526f6584708c6d1262fb5869285ad42d89f260ae3022\n3008b21b4b1b11cf8e4f0545db11a344ec491afc31a0465b8ea3985f2408c38d\nd2d11f99f023d28b2b8a9d6fb5ae02c3a9d68790087c9d2884f59e845d4019e9\n8329f226c2bb15ca38406fa1610f24e256ac140f29532206c03093d7d9ba40a3\nb57623392490cb972e0838c70b4f530ca9ecb60349a00abd294a6d9996ce7f62\n7f0228278c7399c25f9e75a6600911280ef16264f2b8ab468d331904254a36af\n8aa8b09918873f3b932dd06994b05d950dee1fe45c87d80af406b07e88e58ded\nd27f3d6e786eda3671beefb98ccae8712583e86f7631fe01700afa20c9a9ef32\n8ada4d7902be6d64dc898e0939955de2b52f69c0530104541e16c38a44b08a46\nec920d8ce09b6b7fd9ea03e43d4829b250680f0f7793a8e3288a2c44ae3874b1\na2d753afc8bc62d22e6e80670e535d8323fc1e00c6c2da8f6af0842ec2bfb4c0\n3bbf365a09fcb970352defa16b550061dfedbbe6b3fd41a792535905ae73fc42\n72c1a1a04512a1c3bbcf2694699dc4bced140e7986a330c4649a9b067df484f0\n8506ff9a0c4781f53a99d858c8aa69cf909e2535b21fa3c888b84101d74a09f8\nd244882fd4f10509b688990332f9e33c98275bf5feca5b9d9fafe528e693e562\n96868da3b3ce85f4721b1f9ee6567b84e04f26d42c1229731df3b803aba33482\n40148e20537cfc02d02dc8a2f2bd814d39b8625ed8fbc647bb5fbe7cd02db677\ne49c82fe87fea4b1b9834c374cd99a42876f80dec64ec68f966c7b3851b2e5e0\n0fe8ecf0c3380c65525e73daa80886f90d38cb9948f1e7f1118b42a8b9208126\na77998cfffaff7a54f41592ad07dcbc6cec26826f1d7736f7d9e7e50e816479b\nd31a858282af109196cc4c49b78704d14f00e8315425f1621c06f87add78cb17\nbe8c8f1ea5d9ae6dd1195ff913150739b1cc776ecb7bfc56f45914aa9aac79a8\ndbfc5e5a426992b7ac76fb29ab6fb0c8e24cee4c1176f7d05248ea6d827f3296\nec06c0cc1b6d3405580332c96aedab3fb02726fea16572cb84d9040ffffdc536\nd371564ff13786338f4d1e31c498a3c0a75eaffdef49981f359b3d22d09f98ab\n379a7d2c30ef13b6b9e3f2f33abd18cfc6b7c217d276ea8e878d7f0f8fa8a8c0\n35d9156ae147e898c3f904c64994504fd29f02932716035ee0bc9d37955de661\n8a3c5ecdc97c16cf53ea7b797344eaa2069867bc7de84ea1e577ae5df9d07f59\ne6f07cf1637d551e2486a7a947a62a52ab7b24bd49635937f11a8beee7d8cff3\n93f1ec84dfbdea35cdfe3d75564add61fdae7abd710ced627e5f0c8a9e84121d\naee4fcf6f552a88394e2fa4958ad1285fb9aafb7760a894a2c110060eeda3b28\n8e683d0c26fbc434683313c543e9b9766f2f78bf0b0f5ef2e6343d8cf0d8eeed\nff3608a6a828f0dbc4411bfa3bc6e948e4bea4ce918520438d210f94927152eb\n084d9c4d5fa8a3e516baca704c4d471d4cf9d882feb0ebbc784493881a52633e\n1020dde82c1d23c1c6d10e9441f5d754116af47727b296a2572505091e96b2ed\nd8186b164502f4487ba3e2f79ec774c16542105d207a0c9d65319010e40ad383\n2c17b8f3356c1b29a49e0b8daf18310780f4d0ad77be16f00c88e7f2f8645092\n1f9fb680acd7ded86aaee3f32abe7889c5938d038eb3986d3ce0f4348398f158\n3a316ea8c949d096b2da279c118febe5c0d88e0c819faf03be6d66fad0a55a1a\n8b5e2330153b1a1fded0ce16d791ca0f55fd0f9b07f750df6bbc939a831f0ccc\ncb72f5d0d3ebede11bc52c90c99815c9cd55a38142044d20d066f05d4fc8b6cc\nb6b957050d3e52dcca3b22b2087273882e30f0cfb08365c400ff6d143d9075e9\n8f9d9599cfe20b846dd19f0407bfdf658a0c200d84a8d4a8280489c4d2a743d4\n6c5bdb34b4dfcfde59a3e71f26c5193f5818abfbc5af039b71edfc21c7e25323\n5a6ae32530fd3a9a7ecc68c568a724461f0fd1d142d62709560aaea94363a702\ncd15b95235b2deca72ab64ecaa591684dbbfc5bd854eb91e114e175f0e14533c\n77c04376813fec78080c1b8fb85c1241645ea4fb45ea1a0e3668deda6e41d006\nb0632bfe98841f0b80f4396acc2fc3e485be30261c27fd36a9669cce051471c6\n616e51be93d731794f95fe334b37a87d8a53ab103d608d46387efb12030e2986\n14ded49ba2a473d96df4d79745f7ea8f087cc564805fb7460b1192830776706e\n90af2d96506fb5963441a4ce0c978cdabdf4e0fc3cfdcb2fc5fa5fb11a3649d2",
+                    "caseId": "CASE-03",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": "Z8FJ"
+                  }
+                },
+                {
+                  "when": "shard=Z8FJ",
+                  "response": {
+                    "shard": "Z8FJ",
+                    "region": "south",
+                    "units": 55,
+                    "audit_log": "0a61742e06647c12815538f93cfa19091bfd19b0b9396659a3ab2c01e7d48262\n66fec6c097d875a4214ea7d5f485167cc4965b10a9233e8355a0885eae8cfa03\n8e7ea4ac009b4f7630cc0293f0bca9d19107d49b0a014bf2e46a84f370e9a8cc\n3782e8583f285dc294d057501d3ca71da3ab0eb9e4e57c8b7a13270feb711313\n0c0361f0048539a35411414a3155b82ed0df542eaf3f1257076794839c65624a\n7c14353549263ccc6080c198ab78c304020502fce9c0b6442ed2a160932b87a5\n4ad00f32a505160579815d8874e85cfa60ec719efa5b18b48ad498dbac1cd9bc\n2a84975077d25d083af63dedbcc82cd7168a59a019b50999b3d933adc0f517f7\n14348deb1e90074e76c4280d5a0e339c2d8c4979c487cadc463fb25fa1ab5db3\n0cec6188c0a7afaf67ea303bb319134599bae64afadf318dc88a134cf71eef5e\n67ac177a049e3c27e848960e189be5314724b697195cdda5291bf5cc13616061\nbf218d234770e6f95b3be5a9587fa89c8c5d63d3a77a000193b8dc0b9ca5d82b\n7f5485eecaac7c9012c0c71c2e04babde75b5cffe0aae655a5aab38aaea5d1d2\n7171f04dfeb404d3c7ca3141110e34c19a7f92abd711ba7f4f1fe082f7206a36\na7d29561035660e5eb462f02a2f2408588c5b3e7b2af309022d80dc3b39406c0\n2d5f9ca0a94c4e44d44ec8b0516646f06fa63c9250b86b534240fc20b00cbc81\ncbc52b86793e82f20514a3144ddafaa07ccad69437f065513af2b40fe6f4b794\n61d7110d5b6c1dece709dbb14742acaaf3ef235ea85740f53c92fa19e9eaa10f\n401f314c7f0680caa89919ba843d571eca9230ec08b53a9a8017e527dca2f0b8\n519c1fef649dd14bd375e31f94f67fd22332cae98015ec4aaf5f02368a6e9b40\n59e5c6889e5b44a896d0b5c8243e1186983d53be2a2a8a531b77fb74a9a7883c\n30bdc27ff84af4a99d7b04c1e9e246d710e4a4eea11fed721c718b92123fd15d\n2f8b6a711447ff0bc7dbc5b1b8ea59e66c9bc3d55ba20b3158b222432c358d13\n9729af1da89479af3934055a824222e0b056397394ed405ffd267c074ad4bf9b\ncd836f41520b6ea517cb7baa6be3386024b1b199d75af09f20e25c8e49a80f1b\na21bc818aa85fcdd7d817715fcf4d3fb41fe1b58bc57713b0aff4af46b785bed\n98cef2ac24d03138388790c00621ab7fe21bcd713becc7bd7cd6937eba499ac2\nf8a8e74837164e1e1e00de53a967b3df9f4428866fbf212f4a1081e9bba2424d\n6e3d56b05e91f9a55d1e57abee403d692118e0ab988071fa453869451af90fa2\n8eb68ee5d50b78c41e71e5313871443c9eee75320e77e8d31729750301664ea9\n0a7920cecf440e1d2dbac6c08b99d2c6336403fdee9d5bca3f9f7f889d069c8e\nebed8d02fae83c0527c5bb8636a306ab8ae37a3c50e61ddfc48426cf38d71b8d\na5170a7b0b6bbb1e55ea8061a725b09fc42130878373e043810fc41efc7229bb\nac96a1c08777c2ee64f3224f8d08e099d8b24bdab6ee46a4e33bdd257c21ff0f\ne4a9dddb83221db54abb9bb34f64a2e50281b8430a92741979469e70ed40eeaa\n0badb39389f64172a53102a181787923429996a672b920c109177b6f45ad2555\n677f0e1853d079c3cf59d2df90369dddbca1c03cdf2b5f336263a469e67714fb\n98b249569cf03beb6d26a4416a18aa7e6e39331cc11c0b1cbe16d566b5c1361c\n1480b6b797277d395fd84fc15b9b084544b82d868b5e275f92024b872aed922a\n334edb9225deb019d4965068d67d73305ef62c59e91872678dc975953a227266\n1e209f58886b5482a1cbd99963ad53a2bb077d210465733047e5b00d36052de0\n270a295662589c3d4ffb33b893b889927116689709116a7cfed2b8c67d8a452f\n604f8d9cb7b1dc461d92bdc64c69d7230c832314cbc1252cfe0098b27ef6ba6a\n9331dfd3c4e249286ef96aa72f997fe4de63ddb329040caf1b9b78e8ddfee7e3\n99734c420163a88145f12512fbcaa939edd96aa50208f32513d14163f605eb84\ndbf2bb1efa604df74f0821e82eec0c9f6709606049dc46cac1b453de6116b09c\n4e56cadb312bf9239eb2ee48414362aa7bbb6600c63e97f7fcd2dd31d198eb84\nea2c6ecdc8a279e0205b5c3313553d4a571d3869be741591ee18f85fbc74faf1\nafdbab5b1b99d1837c1dc50793679cfcb2c78cb65df6684d2c6699f0b55fe647\n003ee512dcf02e130997920442e212fb4b03c26f3e7c3c2678e9e7ac7fcfa4e6\n113f3a99dad4ff553150494d4cf5ed0bcca5be8adc81ffd59a296f491c426376\ndf2e37256b4324f4dd14b8c3303b466b817333649657b75c1db5f43e0d5dc26e\nd4815e8df75e81086fa424a529b0df0196bbfd91bd98eb22ecbbfb4f1e2fd999\na56185fb116c8083fbbc96b760ba0a40033d2551a8ef79c67b4a4b757aaebdc3\n3be8b20f7d7d4f2c5ad8240605cfeef3dec1ce019f86112077eb85da62c0b757\ne1fb4607eb45cf09a036cf735af4bd7d49ba321e3fc152b65c6e9eec78e3759b\na38375d64eb7301ae1236024903fb60eb31483e7f44257a453fecb425f97bcb5\n9222727261bd36de408bcf269681a045dd5f6d20d734cf2a89af0899cf3825d9\n8ec6d283c478596d71beaa7f3b215c88714a383044726cc1bf98d050d871c247\n0f174fe7ad60e0a9ac9ddca7636557964686057b87e5163aba2012e46a85dad2\nec423f7e2eef33793329aa027b1175a3b0c104d4f580ea4e8b4386f3e1900de8\n49a1bce4a1858a14eaa1c8598421233c97f0c05141ea7895128a56e4ff419264\nc3b05b0e0a1cac7fedde51917423c55e268a76013867c0e987bdf220e430378f\n2c92389f5a66ccb06b03ee955ea8d2c0e17d149396b53645dc534dab26bb8f9a\n7e3175308a44e8b501e0d352636752afe274f1ff4e7823c46c88803be2046808\n5ccbacd91ae6034d6a5824e902deea4baebd6a316a4b80e1ae7aa4bb5723fbd3\n1c1b16121cc519ec25c57de6f86cac3d6e43099f52bcb4c4aba4e72bf2213815\n9bbf6d30dc64bfe34150f121190e4f9249444925e2a9acecd08d759d13b4598c\n6529cbcd5be85ad94782eacde5e07c8642e624dea88915296966353b7f743f1e\ne8315a81e040061a0d0686fb9e3455714d87cfb7d1179d0ef68e9475877b87e0\n51231e7cf12033565c38c5bc36fd76f0144881e9dc10d9d2fe204ec4f7f5690c\n6c1456ce4f251fbbaffc09a3739c4b97ca00985f81c32d869630c24ea29df5a0\n61813611d561c92ff0b7c0909b64c76df7d2e5d80a16c8ccd7960aeae718499f\n277c819b0a5d3c4597645515f74d14fa80ebcc7bcd4866ce8370eb82e26bbc42\n091bfab28b461d1cbf751814b2df9c90f47033c9950c507213bdf39ce8d375f1\n3cab96574a0a2796e2b921f7410c853b49d6a5965969c2f34d953307138712e6\naa21ad453c1fa87a584aaaf920e1f49dabb30459b744ab99decc624793d647f1\n5b75d18f2c51e6654900c1475a569aa69fe64d00c4117069fc4bd10c1020f3a2\n7a3001d399fcfddf35021b88c450d5da089a7d8ced91e9b25a5cc26a1c65b846\n1bcc03ccc10dc83d24971e3a2aa6eef4c97bd6bdc876d6395479792e119cb077\nc4a5ef38b3667431bc5f74a09f3ec4c7a6ca601ecf1ad132866f8139271012aa\nb812a3fddbbbea256d309ffe64f70fa3a4322874827f24a247a321a5c8c23e83\ne01c7888cfd8750e45535cbbdf402b65ed3f9604cbb109d72f2b3f0625c5d23e\n145dc4c6c29bf9dbc27d39ac0dbc6171f6375ebded9afcfcc8a6024001185642\nea8bc1bbad803ffeea9f446db8b51e87842f0ad91aec6cff78453c22dc0e7e36\n6956b904674c2a2493f7e613cbfbee6e18bccf6e7af513eb7b7416bb4d72653e\n95670b46934cf2f346e7f8d665483387636bf98007428e513c3558fd0e8bd8b9\n2f0d25a907df982fc6b81cdb3891249273b1cd08919117b4e8056a03d44f81c1\n4a492fb6f2b745f59c691965fd2fda6230b9ccdb49c95bd2d0da09a95bacc404\n79cba821cfab2d22eacaff3408c6ae999ca72fe9ac87e295917f9e5ecbfc4c5d\n522bb33c9d905da2157b963d7a2775062353d8a60f175ea975f821b520edc705\n863287b632987d1b6e249967355755b638d9a4d5e2435f7cff63c6456bc962a1\n341fe4a33da7f170784e1572a1ea82a5700176186c2300cc7821e49a39622d86\n4adc29f7ba45c6717aaf300d52ffe26d2c674c3a58089256a285128b9d24985d\na6f46c477a28842096464ef95921b812b4cce8e7188935fab53e224609a88330",
+                    "caseId": "CASE-04",
+                    "revision": 2,
+                    "status": "active",
+                    "next_shard": "D5GY"
+                  }
+                },
+                {
+                  "when": "shard=D5GY",
+                  "response": {
+                    "shard": "D5GY",
+                    "region": "south",
+                    "units": 38,
+                    "audit_log": "5f0ed8e8538a66a0333d311f7ff39ef140cd1b8de311667861035856bb825465\nd7250df270eee08c98a8f5418cde58602b46a124b411c5caecbf0785fffff878\ne0dad5436ab2e2fea668af239f86972455cc14cb08e47f9291274750112a6b03\n8262f1e3848a5f27e29a229ff2ba6f6b5d9ef3a6776b9a2f3c0c72187661f117\n914f6fb1e413286cc15e4fbcd7fff21d4ce5732aa51a46d458ae8a639e81315d\nb2c9f6b5185f997ab751f1bbaa8631d97d198eed7dfc604ea3d8f9633e83eb6d\naee265c44eedd1e6d116dc3346a0fefba273198976e98abefefb315212414e90\nc622dd9d5dfeb902de27d52998eabfa29c802e2a9594b00f98a4e2bfbee4ea39\n46539145f0e037a0638bf1d842c9fddb89e6e14d233f4b1ec9ea7316b5ea1836\nd08e0dec5477e76a540e96a38ff69ac6996027f665965519893442f05807910d\n32c3eaec2634e5babfc9426d4d069de1c79bc88832b0c16df007dab42d9a2341\n36b5c83e213fb774711c0dc6b510baf0fe501d98d5fb5292d4ddfe094536d2bb\n3e55347859f085841bbab7bc1a006847895496e8a58e796d5c911ba3e64d9d9b\nae6fc486ec954e65b5bca7821e0cff8c38e3eedf11330cbc76bfc0e87c9340cd\n476dfd834a6d9d14f9c3d4c8a260ce1a85cf0777d6372bd179e7eb33b82b700a\n60be91f83f24ef042dc365ee40d87d8b6ff6eb2509b3c079595a30559c3a0ccd\n4b9d0937c2a6c8cc582032330e8d9e7f88cd533dc384f7a63bfcf95231c26ba8\n5ec595b90d2cdaba50738eef0b5c0c5dae5e5635974ed4633edc29f7c4351efe\n32d044c64bb39c7f0748848072822cbcfceed23a61eaebe87c3ce6d811135d2b\n2254f58388182eb515dd6820fe0d13226a8e95127e005e370f5bb605f68cc166\n9c217d6699508be782485bfee9162e082c220a898d5b777b92a1601f37a22f88\n037149bf7e26019ebf4f67f9078539bd75a521a7b28645fa2282970167cc5020\nd22a9a3d714001ebbaabf0df3b51c973701183be4d0214b42aa4e04ad990f14c\nbf8c1b071f16dea8825b2fd92fbe55c84a918c2e6202920cf616ae3eb13354e7\n09d7286e3a918f7afe42bbc0d1ac45f4c9f359cb1a3ca14a0e5657dbe4b6a77c\nd821be4382198570ca08995285b01392297b889ac7150183fe8ff5c90bc7f6de\n3044db3d94066e7b3a8073ecfaf7306cc1fb86863c430b45f0df029bd538ed67\na3d76e8cfee295a1e1bbd371297c10c537fb5a947cda9f9216c28841f9e6177d\ndc6003bed82b2b804714c04fec4d4324deeaba2c1cc1472714fb6bfcf0a2b275\n8c8e6a01cd216b3a9a139077640e495f83359d762f73543a928276401e80e1d9\n9f17e180ccebdc7a65953f5c870f3cc2a2e342a5aefb68fd2e51f6c3fa72603b\ne3a996e689d6f3c497ca50d0f13fe8ae473f4b28f33b56b93cfe87ad05a6390a\ndfe6f6eeaf82c0db08f6fdf5648e18d845e881510d5dbe313d3f0074989a5123\ncded554cc7b3089f3f0502cafc1b9013cd650831f1e9f92d79d29aa645a7baa5\n9548b146c6bbb0538bf3096038c2a1a7de7ad676a68a8fe80004eb94a270f8b9\n0586c665a657f1e7256b700faed2805325a6888f85183c0dcb8a870f2460df25\n21e798d54685e6fcd9623c16052053d23dd0bcce044bd5c5496d9389f2e4bdb0\na0d7c7a68e66c8cc91049e23192ab8cb6947cf30d6ab723bcf7c0e65e421956a\naae81f8e688af4fb3ece1caaeda28360083995572c36596e6e7d9aa38e2fa323\n263416af5f8ce111b77a9943babe233a104280e3aa80d9bb4979f54af1aa78b0\na3f6262423b4f448db3f99ece75211333d24a29f249f03fad0b2ec7af58225c1\n2124876c6c364ea01e38123d6b53949d2c48c939f26dc37b3d0c31c86dd0efbe\n872c8e63dace072ae4c2abf841b41ea4c80436e6aef7e967c20b0a881d43b5c9\n74d5096c24da0a6944081cb29edf49b8c6a0ce232e006a3a7fd0f41002506e4c\nb1fea1be017e95c1002ce92189b8acd8a2fdf0d425265628937835dddf6c8e5c\n5da2116608ce251448b036776cb9b3fbf5f9115e8d7f383992c316a700ef00b4\nf7b6be3cb3adb776cbe00c81e7c8672346979de6443ced2f4332d7e015b2493d\n73c430c164009a29c9479bc78168357bdbc5007c4f6437c913ff72e60a1398d7\nbdce92233a6e97c793547df6e5c8e38ca8d5d13748bb2491b6fee0732de1be37\n71b11db6d958da73f0b9b9376be3f0f89104964cb8b4f3c2253e699dbd7bef3c\n5ca1e7b0baf7cac8eda01ff48de343bd5352101d2e53628f5b9917e93a834177\n39f4a03e2b61b2a63db48f9017c18e0526772e45045604e4386e1ca5071be62f\nc0e603db3b87a4f26ce8704e626318c6b0978e9d6efab1840038005309a7cf35\na82d79544e5a67ed8707ca58877c00fbb0a05902dbef3b6dd73850e2eda0edb5\n7af8557e5ad13f112bdef0cc7ee4a2e2c39f48024f4b87980c870b2d846a82b4\n136d43248860061a8fef4f5b19d439733ae9160bfa019a7901e044f43c9df3e5\n6bab0cb6b1ee824a95565435dc3879bc58cb668dfb054ab4f854d0748910f5a9\n959f1f3c68f91719bf7ee7d5e375ccbd82321a0ee804448cee86282f96543abb\nbfa941e17874a33d2bfc14006c0dc66b2b1be44107505b0ed59d662723342fea\n76217a0a711cffbd754ba5879a07c395b5584895e5506f2b0d3e26751954f1da\nbb3635f64fb8722dd3c2456e1a7b4c9ab353550b9e796881178c6163ee67f882\nbd566097d639d4932cdc47bf232a72df0972b0cfa43c76733411e8a1360be65b\naff71fe52c13d8679ca1d473176e666a157eed090566e2b6c2cfd236a55c2e6f\neebd6030de647d39dc7225ab85c3e15e5afdfa9e067b83db7d15cd393ead68e5\n591f80085052d30469718c70840f1aaa2534fd575f500efc493d0be0a76f185c\na7f74a94855d0e58c170f29b04fa527ac1c61bb01b463049b7c4c0b5ccfc13c0\n06475d1255d416e256d5acdc7fdbdd0c9dd10952fb2962f8ff076190425a68f2\nbda78a0353be42531a2aed5740a9b093bcb6dc059d68ece4e974390d576a97f4\n74d39133bc68d8dff04207eeb3b7a357c5808eb45723ad011d29ec88eb4ebcbf\na9e5fe77b19076cb1396ba3e00f827e34f119bf0a2dd24df3e38fc01b59de2c0\nf1a67334a6ea6aafa7f5d6d440ee6ecb6717b935424d89349246bbf0fdc8242e\n6f200b10436a29f2064a922369006cd230b21976c97dc8c888b942be67ffd2cf\n92cf8058c32a4054bf9cad20c3f70f69f0449ead992153f6086b745bacaf5912\ncf71868b1ff72cf02f06a658ba82b4beaf7720854dd96b4654f8419ee0fbe868\ne0b75a42e05fe0dcafcb22d8e63d16ef63681ae8aab57f7da43bb5895633c044\nc84cec927a2f4e54aa6dfe081cb38bf4c9c3053c366a32804d552901ada3d519\n359978015eda4084f2d639632c5383119ee1f942ec711d372dd3b29279bb92f7\n3e5058dedcd06c7b225c88c5cdf64aa5c0d6d351a30be0ca2d131f5abfc6ae22\nc406046e82dadce82d0ce5c593ab56eabb8c17646170efdcec2d2330aabb37a3\na503114c3ed2b4a34afd1a73b1cd8e584f57fc466c5cad57e510c3f04fcfe907\n43953689c3f269c3a39b6824908dfde0c9cea27e60fbf880041d9b9c3231dc7d\ne89d4352d57c620a214ceec3625cb64a76d6a47401733d3ef625994b0106d922\n4191e0a639d077bad16419b46b92beabfbb8b1c0215a5b499514bd1f97f8ee4e\nec5c7ed0388cae2598ed68ad702a4c3a485eb1a5be830efa3ddd909fbebb817a\n75af059c51814a9ace79a7f5b501c6f006f69183635d387d5114ae98d6aecfef\n9966e1dacf8bf118a8d72294052ba42a0e491459ef39323013795c29f9e79c22\n82ad7b0a78067fc0e5cd64304ff2683cb6f66ff734054f65415724870933a0aa\n7f5cbf636aae6555cb5d1dc756a30ad5b5423fb9373ab681282b2ffc7d693886\n5a282803c3bc344e6381f1bec3ff6b5c5de05e8947553e3e6e77d9dba6326ffe\n00efa78f01bc053b94b5f8745fb69c197067537b42ed82300f558052a3105e98\n1922087c7f8d6a66283b4bf32bbe3711b4b90472582ff274089172cfef902963\nb29bbb31a966c3ace17d78610158ecb93d08cb60c76d7f2b9334ffde958bb628\n4fe09eac0cff1e0e160cffdfbac2e9ff395a80374935b037281e7d3e97b78fb9\nda496fc2c3c801b9b80771f5977456db6bb9e4d9ff0f65f26ff3dd9d9572b835\n3a6ff33fecf8b1eab4e237378402d6ddbb1defab3c347beea264dc8db8a33d8b",
+                    "caseId": "CASE-04",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": "R1UB"
+                  }
+                },
+                {
+                  "when": "shard=R1UB",
+                  "response": {
+                    "shard": "R1UB",
+                    "region": "west",
+                    "units": 84,
+                    "audit_log": "6dec2ccc4c3e2755d530f93f67bd5cae103eb78b23b0224ac66c1ca69d682d5c\na3b718152cd82385938d64ff5152187ef0ca48e5349c58d251530a0ac4c033bb\nc16fcca1728b2d5e2055c2521fb6eee14898c86dc16c6cc1e9fc103efa9eb489\n2c471089c86130b15bd276df9e17499012f1caabf2eb78113f1ebe59e7812fdf\n9cc6ff95beac9556e38f750fbc855181ac4878c3d3590546136f494dcab2d18b\n8087caa50c90a9a7d1393588b625ef13196ef5a1ba8cec9e144f4f706bfb1651\n01749dc0c3603aa31ac2c915e088b4cf12584409c5cd3f1b3d74bf016adbcd0e\n6cc49b96e109db627fb063849e5c75b600382eb3d7d61e502c07b392776cb231\n72585e3dd91c45693467751836202d9065b6468a771009b589a1e3b4102dd01e\na9a40457d2cd36a8ccaf7dd9756fb45eccd6b11564cae4efa102ad3631439a97\n38f58395dc19242489f1441aff1e6dd91869b6af27929a21804be5992ad96013\n5c7b389a8317341b8f61701c62aae28ebe1466680d94eea7a31897e9a397239b\nd284f8259af0f362a234bf663d899866b97bf14017503b5155bcba004f94d3b2\n60a44788a7ed463d00adcc5749f4d0fbe7ea741ffa9fb6282ff6a0be1cea8365\n389ccfd374d481977f4fb49bfffc4c4414d650fb0a38d90e4f8b687d3741de81\nd1631dd412c52502dc1781d3f8dda9285b173833b7578177c628f30f7fb48e46\nd633283c71a370a7c2f107e343035c2e29e624ff794add8cea3a26eaa3a9d75a\n8b24d0273350155307c4293b5598fa1eae8a9256a3981f6e880e72ab5c2ae9fa\n10ccd42d13e530b38324d458f2287754143a60213393b4b39ae5a229d23b7909\n49582f01749037583e91a8d15f256edb47fadce179776b6fdec9bddf690777de\nafe7f556d8724bb79545f9464179523d43afd5f55cd38351a7997f78e156b4ed\na281c100ac511347b28b62881830b0f4ae5620cfef2c60c6091368a5dfdf21f7\n9c99b0b27bc2fe45bdf9dba95ed7a4d0596411891af3d72a7ffc153565c66491\n3b5b4162baecce096c2092b33583d5ce69166804b6f4eb4ae1a6cda736337c80\n9c3084768c77a6c133d0e55514a8f9c2f7ab29321c1420edecae583cb291fbaf\n20117614781acc873219a7eab32910626f4deb9685b0f83bb6d485ff33578a58\n7080a7bafbceb28940103f0aee9ef688dac3c9fa53cb850038326a7c83ad7c69\nf761587c6578454875f1993b588b5253c59f91a13e8816fc60b33c1c6b8da975\nb06ad001e2e4c88aaadce407f71857ae625da2aab5f278651ab4d16ec5e9b858\n76b71de24d625d515b712bb9821e57dc07e31df167bbd4e68d5aa49f67fa914a\na50f61d355e01bf61e0e6f097944beeb8cf6f179251447c4843e43d88c85344b\n537a556fd4468187f1bb30632805561f3beb20bf4bb9a9203e191086faa67a58\nb983e143bb0cd1f9af3072b0731e3c1091c9f2d707ce4ccc6b055beaa2afa505\n0179b93807558485076d9005e46663b5aec07869623ec7a8cadc60dc4490f131\nee06360bd92cb6e56f826758a391a1878e3b6562e84663bafc3ccaee99e06c7d\n601ec24eb4d7481429e43c4d7ff0618ccb18b45ba3de3064b5b0538e4c55a26c\nb9d13c28516bdb5821a48fccd6045d98135658e3940234c4a5d2b0297f1910b3\n4df079f70ce505ada6af9c68fddf235cf4de88c6411a85b313e6eda151af71ba\n152f700e050451790b6859c2da4a1036569848db9662d078e6992bed6975c842\n32bde58f7d921bf67a1b32a464173dfcd5e4737638c738e421ab1802087f2add\n105d790ef483eb2fd7d106099ee049f8b28844fbe8c584de2d1419e20895555e\n30addf4a2d43277d097bc84396af2698b44a537cc48e0ad4717addc28bf29336\n1f67dbcdf4ee492d6f946d022e89a3786cdf7a791b3bc084ba8fc5766e8b10d9\n2a85733f96eca1e2c7cc92ae9fe43195960d30013584cfa40ea510c4c39518ba\n9af61c82f16caff94088c56f2b989036add4aa68a50c17126ea551f2871bf059\n534feba0e94f6ef3a91a7e0952f3842af1648a42dc46b5e2d884f35030770deb\nbb60792e8a0bf62d17d32b366274aced1dc88f05a095268a51527ab7baa5acd1\n705b9a498c551ca38855fe4bec92648ce9bb162943768bddc63913ff4aa4145e\n962d21f5ecf67071c0ea28409f4d5abe1b7f31114f44986a39d332f928e52c82\n36896b160d6ab926e151989069e324d0eb7c004b6a1ef955242049fb70a18612\n76a5421f3932ea7f7dab35165e53e18495f8969b9bcc542c0759747865ff0ccb\n0a66a49610442d6cb9c5809cb5d216b9aa53c5e00490dc47a23656eb3d12c713\n8102e4f11bdaa93063e13457cfb6cddffd3ab34b2c5655b68a6c007bceba10cc\n78f1f09cc32addceafba84eca1f986e8c34e77e63e4a0b6ba12c0277de60d846\necc1679118f46a70234d9ede97139864a66fcdb8f97b728e71d0d62b8df54b27\ne1bcf1a46f03c4d5eabe01a3813d65008efc4f4d4195c42dbb326431ea02d833\n7612b1aa3aaf169ed2120d9df881c380661e4bf15bf976a6b8bef6795920ae62\nc9344d638d6f0f86e1650f4f1d9634260453cdfafb8c1717d520d8a0ba7befd5\n63c0ee3d4ecf8efc430aaa6c20dd28a4770aea20b1e83c4a5a435374cfd074fd\n51ab54fd88cfd8a745cb3d114a9cfa785276706fbf4fc47992274e0a8a3fb972\nc336a9fce263ba523293ee3d54aaeb829764390f51d55aa9d46165f4ffaa1934\n27f6516ff2d82c2be49ae1f169fe799be1871f90ce296534cabd3f94547d7b9a\nb01bdd7427fdbb03f1b906bf9a124cc474de9337926e48051e0d1b2db8be284b\n5b8357b7099add045ec8b976c38644df1925cc2842b7cf29a362f412dbf6374c\ndee6ed2282a6155c910fc9fb7dbfa27ce1b620132121b9909842e38e09e448dd\ncb0ea4fe45616f5e5cfbd48173d81dec1d1bacbc08207c67235f76682b6994a1\nbad115973cf16a525987ab4decd26b6e0d479da28f1e30392636d28d953d0d22\ne0541c12e3dc4ca24eb56a0bd892c84ba211a6febf504f23a9d245298689d558\n4e2a183cb8ee7b00e264e3ed47c39bd898d36b006ee2bdb3c714b7db53e90fe0\n223c549c6f4536a61d1023eed9074a90971a79db7dbc4860fa817cf10502e260\n4983fb246c31838a7724cf4438ba4aee754b3518f245efe89add56df0c243027\nbd70b483ec8aee9321486a8c260aabb29a32623ea3d457a9af4bbf6bce11d472\nd3d34b4c8ef675bcf09eac995db0cf9e69f293a67886d327df31d3bcae419692\n3a7c9bd82ef32a9b74de8955b7e786435e50e912ca211deb18c37028c8313295\n781f5ec3aee2fbac6a486c8a15af4c487bc9ef55c0d36b4f3fd7407be92c4b4e\n6b90d7e5d761808e29ee8f967ed893f51cf7c06992f7ca47e8390e81f1a631c2\nc5db9872876e36cebf9b2c4b96579d88c39844bd6a48406c38746e3bc37f47c3\n1cfa3ff5f12a1d68b8ab9f6822e1668f34733aba990dd50517592de728b79b28\n49f266cad1519490a7923ac11037a42e329b2721b68891b3c2f6371ed67ffbc8\nc6a7a38503f08854f93ad86448e5381abd752e80933a24c942f03a4a7fd9fe7d\n8040eda3bec8ad83a2a2a0ec9eb25eec5d0067334b5ef373e964e07f8b4fcbbf\n15367750777eb23e815c0ed322a9f7bc0f60f0557bced885b13a4ce046c7b774\ne3d71213b33bad897cdef7e28677591e4520b38309d0269850dfc60e812b5d1b\nc34fc38a19a4516a951b75bec06bb558906fbbb98062dc77d6b5d4ed021ea17c\n14851e1db933802993bf9be07c803fe1c4a830d0b825c510e8bf7f993ce75266\n35fcb8e55e468068e0b3fa6280aecb76d2d6dfcc3652de559bfe47c4cb23c244\n542ff17114df683dee72e9f1ac962868262aa34b904ebab90ef2e3192599d4a0\n458a1f3b5380524526d906076481950e22d394296fdd6f3134d8443740073d60\n05f40ccb8364a6281ce87590a1f5db0f435fb389c75871a02bca86ebfda49b85\n8466b115713d4df0328bc3fe38aab26e9debcb52fb1487630b968b87371294d5\n3d318d763d6b0f07e2f9e3bfc6563be6d767fe75adb9935bd42c24e83cb88071\ncaa2f9e7adab384906fa051b8872d805ac0a3109f1cf1000e67808d3b4a6e741\n8c71638f99d7b4b93b2b5e6097528885c72de2b5a6b4a4f4ac6bbe27f39c4570\n0a558c420907624a955e83b7d595338563f927c47aa040c5ae6f4db0d18d97f0\n3a6977fad39c80d4fdfd5b751d4492e5d75295f753750fd68f27e12db91d340a",
+                    "caseId": "CASE-05",
+                    "revision": 2,
+                    "status": "active",
+                    "next_shard": "W7MK"
+                  }
+                },
+                {
+                  "when": "shard=W7MK",
+                  "response": {
+                    "shard": "W7MK",
+                    "region": "west",
+                    "units": 67,
+                    "audit_log": "e477a54ca57c38851a743cb8f1ae25faaafbc89a30d31997ed9d8e4bb58e0092\nc1c70028ee5fc112f653535d36c9a92c35367c95782fed0a1911ee36d7c4eaee\nd8ca240f1d1f03297cf59270e51e283af5e044a9231b027e1c8baaaf9cddd053\n2068c7f58d579682ecfc4e28c0c246cfd0dff200fdbd4c1056a3ede893ce5f0f\n4c34f6174390492be53f6ceeca74d6591fcfcc8c70f2a02a4316dbc4acfddda2\n89fc9540a8b273e88f59f4886ebcc0b9449e9bfd853cfee9f4eedc1261409d0b\n784d4179659b739be983ca9f5d016661b82ec8dc27761cf1bead00068d128ee5\n2160d88158654dd733d102dc127361723d10b9927234cd2151d889441a3b8793\n0bb1726a9bee68e05135435f6a10f073242b94ab414c40742ca942b8f31094a4\n8c78b2e221ecdb243187bc7c857f55d939eca240f3301f3d7b30cd978c55cab8\nfdec938519c7ba7f2088312ac26de8066b3707e844f39904da96b7a0c8ee7637\nb9590c433a488aaf68f6647c3ae0ca3dcd9bdc8d3f06bf635c58bf5eebc26c51\ne19505b1bc39a1b1c2b1ea8e2e5934795dfeb53e69b41b929554118d2502e8ed\n45739f9086454efa0197ca118fb81859639f0fa4275eb309c98094862d220d3f\nf14dd54bba549b9955e1cfb1919f45d6629dbba58f6564137cafd03c59c0361d\naf2f29071bf3145d756f6ba76dd03f1dd56f972f801fe1b4d687dc2c0e07a84d\ncd36b71a2cf61a8f87f15945e024fb706f10d13fab26b187800152730f2e0e76\n0a66fe1e753ab1135eca8bee4ea2c8e85df19222b2915005925e519f3099a5e0\n9929d93fe076b63abdcab01c2da5e9992f93b796bcb29e8430356feaf1ddef2b\n056855b26879928e132b3f9ccae284080774cb4a64cf21cac44d426283554b31\n594928b355ccd8ad8a5ec6dd0ffcac829aaa4fe1445741422ab2917f4eb69e38\nd5f18cb01b3f663adc1e0cbae75aff72b8e3040afda70cca45175743e55f2a61\n96a0f533dec33fd4eb8917f9f66c6d79a4663d219f36bd70df58796ad2a85605\n9b34a3da37432497836b937d83b0764e621e3940e7c717a3e29e7c180e89bf33\n8508ec4718040bee06dee45d7dbd68f33cc6b631223a672c1ab1aca17880a00a\n6346c5b55dbacb8c8726cb5ef4d8efa6e9ae481d50000a9112c08fe0e2c9e74b\nb9f5c530f936606ad3cb81e9ece5420af553a3a24c139925d2362271c9ad0ca9\neba0b9d3a1b4dc0feb8b05bb6e51261d79380510335a09749d288c284a68e056\n070163e9c03e0cc3b18aafc99946c4fa271327b3ae7ed96288591f4fbdd7f2df\nb265f3e23ad9827486268e082bcd36ae3bfcfa6e6b0eaca6bf4f347e0daa8084\n7c56ce9784ba34d088765935f3bbc6ac85fd75d2020674d7ea6fb49dfb444aa0\nf7fa025543cd5ceeb707d045a33ea97ddade4625aed9c544e3b0d104c3e30b48\nd5fd85f0e77afb54866fe35767c4473d35b53fb7b6459754780e0359cf34ca8e\n3d1f4759b3c6f76a83ba88c6634662789ad455e9feda86541dd7644756ee9bdc\n96b64faa74aa318a27ceff1bf54708f8f6247c66272c1378345d1a0510af368a\n8b752d13b4a284f1fd1ddf09507efef5d41e9d4eacfa9ec3c51122c13d183cba\n368f7762bc833f8db7e6e2dbb43e909664143485e2c894648cbf7d58c1562935\nd4829fabf9b4c6e0d170a04a3ce2fa395479a41e7055874d8b0e7505e0d6eed3\nd7dea04dd06dbad6840033b53aae8361076269b457d7ad48d85b9db778233f29\nb285953603b7aa076f5259484e459b634939b7828fcdab089ab0655a58fe2d13\ndf6380d2a64bf8353f881ebbb4f3b5509bf8a99a1c5601bcd390312e669cd966\n990cd9f663f0ef13fd84f8d9abe43b5b4c9a51723e3aca7083818ee70f222bec\nf98fd371e4fcbb09d41e7f0fbb1cf75cea37e75ecebc4f622b0baafa75c9b2c1\n17595d8accef8b83c97dd3a544c7260e549989b067e18d20cb257809ccd8f32b\neeac8de1197083ea61d7eb23dc162b9608829463cb28966734279fe95cee1ecf\ndcbecba3df615e277f6817ab43e4b5e5dff62e50b7864c6a0ae096dcc229952e\nab5a9a839c11a628b90718444e69b36a20d0dff02590412609f52e14937ce56f\nf4f06ffdbf2d706315980554ae27279cef6ad292213a21962abf7882515969dd\n98a8254b98e7892ad0f7f5c9a5b640945ac82904af99ef08e8f4ac473d214ddd\nbaf1855aa50933ffbc3643ed0fc5c947a7a87be10a52b6760dee065e05d84730\n526807cddb2dbe033042f73376eecc637f3c535c33b1c44857e8e5a27765eb73\nd27ac0428dd645f25a1025ec669b09e4ec470cec89a49dfd652994b8dd4c83a0\n1d34c682a76a87ee24307452cef1f9d68277cf68bcbd0d0ca3429e58f8c4e3a1\n35047566a018c8703913112e55802c80c79ba7e0e184fa033028e87eae932357\n44317d2b11a55ece673c1b91b6b0f49fa12eb3caf24d07187963934cdfa52372\n7a59f3ee37007055e6296054370a69f9c4a26ba39319829338dd21ef48b45c4a\n513b3f5c132a268e02e6060e449e1dcb0a488aaf414020c1dc27c08a4dd96952\n06ac0f1ae278fa6381a9d3d267a7ba6b5498b1f418771eee82f2b4535034b4c2\n62f15f34bec47e5fa1db3a5d56afd74f9d79412029f22d843020bbef330c72ca\n14828c9df348883d72065a764a3c70512f0144cf13f1c80b4246bc2eb774e9df\n042d746b1936898e35becbac29d0d34a3f47485000d38665bcdc5ca11286aa98\n0fb5eabeea337517a87c5668b82abe935ca9189cca7397730bcde2484a6a5e1a\nefcb4413d248f3e064e441b37bfd3d6f0cdf81330778102d2d0b666cb69ecb1c\n25bd7929ba8edc1faf708b9b1f6ad863a05adc6781e1b26f0b020c633ead5d47\n3970e46c956ffdf525e80f08b3615a941509ca5d0d836cfe83b6578097da8ff5\n786c0b38e7e1c5e78b2acf6428b37e4bc8aef5aee55029398ff307e545da96a4\n90e6caf4962e063467e87b818cd3b8bf19ae28bda99d312b3c74a04e8fc4f9a4\nc77e2e901b0a956a92e8aba6aa2f36c68743fc0982587615af3169c448f013be\ne0fda6ea22405e9941165480a2a95d3d4839c25f6767f0ca179a95408e37b4d4\n6d419804da2abce308c46653487502ed68d5e7456e4df3b1b70520893a6fdd04\n6f7d906917dc2a14a8c9c204f72393f6053851512c806f5266c473de42968381\nc257a0b1a85ef96d7e26aec0fa50c65facefddd0bad260f5e250a48b156ab68e\n66fab47db8c2e10ec092cf396ef238947efeb84a9f8cad41ef364c96d067854c\nf3a5f1103672a03e86fcaf8a26436045ad86399e58e73d5cde0424c3da81757d\n581009be564e5215e723e40ae1630627ad6362aab2ca61194afe10ccfb754e7f\n73f8a7c68d3dec02a37a6268c49d09558b5622a6a3ea63e0f25c1f760322fef9\n665a76c2ff45d7e76921921004c770839c818b05508a4ad415277231dab534bf\nb35d467f81b6e9ff1c69efb3b72c4e05fe2fcede5c0b161cf0d3ddd7fb04fc44\n33e67762fb2b9a693258c808f31338939916b9b7ba8b77814e796df108d6dc66\n6e7c3b2d4ae89cc0a230935bd2a70a10b682b471e6c8f45f50e810483f75430d\nf38e5ae96bec056b7e08a58c55223a66a3cba1e35f6a997f22561d68168d4724\nc5d2aac6965edcdaa145166dedcf5bda126bf1bbf9018e912f808865eb721b90\n26ad1d47bd3d38af901fa6173ef7ee30001862c0ae8c9f963be72726ae5c4671\n51a1bbc0de40b5be4762a7e7954ca66de70145295156b90c6b4838d75ea73ba4\n278eece86d06d55c4703be9318b23013d41c69936149ba132be4155d79435769\nf3c03549f886873c8f405dd8d86d2512dbd00e6e47195a98c50e0b04806804a1\neaad7739a34bc873c99705d6ffb806d0b7111de186cae68ae1d01642509f9682\n2f83bd2950ff7394fb0c36aae6d7b5fb6b0f261a13137121255e6b8fbce62a8d\n455487db2339ca9cefbca79f5216913a92a788605ff6de236274d9a1f8484cd6\n30b55c279f408fc15bbe42c5996b36e759557c4bd3588faa05d7e67e73a66626\n78db22175c164d941c826b913a27588674d6b3b82dcd92f500e2ac34d28f2bba\n8fd4d3b737d7ebbeb8a7ee5afe295faf1ef7d5042c8ab8c67c720bbda35b9c31\n7ec0d21d2afdb4ed1c9ae68fcdd9b643ad1618f34a5dd211bd8adfeb483e651c\n42856154a1f9044018968286bc059a462df3a3c4b10d26c0fc56f2e27cf1c841\n423bc3a932345a8d21d2a629b23a1092fb52ec6ef90caab69c7b6e300603c0ee",
+                    "caseId": "CASE-05",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": "C4TP"
+                  }
+                },
+                {
+                  "when": "shard=C4TP",
+                  "response": {
+                    "shard": "C4TP",
+                    "region": "north",
+                    "units": 24,
+                    "audit_log": "e4de85a04bc2d79a4bc9d47f72695a6aa84f2070342d650737ee9c7824607bfb\n0ef7aea31950723e9d6b712b40070040e20a6458773b34e1e5c3ff452fe2e4ab\n86c62134c90998c9d397e8cc6e0c297505bedd0d82215ad9712c886ea569a309\n69428adc1a0cf943cace0a1b1672b2022a8f14b4ee1a2e981e6a003902a7880c\n0666233a1c69f8d11b6899c6ccceaf7a51589ba8a03be20f59d475451b3c7b3b\n912364f86920f1c677a165e1b0aa3c17f0bfd4806b73b109ab83189f7a3ab41d\n31a3a224f9090807d2bb16d5987dab46899b7464c13357f9aec6a0e02b65c2c1\n9b6a5fc779a784ad01ac2c1cea231dd2c6692f73a5480cfb5d909509e81188cf\n5406e35ad7106a40d15c710c1b5aa55ca2d2bd56c95935c2e1ed09ac77cb7c08\n1831813aa548034354c9ffb71215cefa2c90ac885344afd4b82caf31ae89f5b4\n94e230a8fa09d32b71635795a6043f829c3b6020bc38f6b3e6936112bed788ee\n395f8b5bf6ede3899ee24d4bd51f0a5391e16f06b162a4b0152c74f8798ddc9f\n0cc790037e40ef5515691cd7ed746bfb0cfc4b35a0d8ce7bcaebd96ed96da7b2\nf263a64f852ccbd0cab4c9462cb6cff1303c80ddc8822fa3b5307ba84a8d8b73\ne0d88b3cc338e4cd12a8338162eb560016b7dda6e0426046e51e2806915cd66e\n0c1203950e70d6246e9f9ad143453ea3d5a17735520b504c71e1d9411021cbf5\nf08f67805cd18a71a112ddd9f3786361ac993ae7b7082b4bd9ac73887718f8ad\nff0fe9011bde794b31bd8504eb749f615ecbcbc8251e418c9c457e74f5f0b086\nd0b8bb0f5975dfafaa5053234d54f44e9e6f98841f563bb41f85f809ba4c4d8c\n2c43f598592842b8bb8c21eecab3d52d5b3945a1438274446b409d95fb4ad136\ne62fddf51d4f44339e74d2c5c06427b9d9b966f2de7bd23d8b16592290181535\n630669af4d43e035f2ccc76e1e4a3d4ee384cc6b60965fe420f514dd2928a3d8\n93cee1369ab47634fe2cd27990930b5fb683640043cd88f787bd703f516a0f4e\nee1f7780a39cd9389327397e88ddf423dd28c5da3ba75b4090fbae759fa453e1\n60af35345c9d04db0576b64107f29cd7d1f8d34da9aea55af686d65de4bcceb0\n5ee274019f3debf4bca71890735ba2bb765d43441bc24dc6268a2f982731476e\n27daa58e82434c9bf401f4c53f765578f53756f27acd561bb19726d572d8cc15\ne911ad93986020cade778a0a60c4e79f7787d20703b141e6ffdb0c7a1c56444e\n7463d75808242d7fee72a5161e39db117e99c06f60dcf0d581b4227fd317d74e\n19631b01841553754194d22d1837c5a983d0c1363d9bf8aeacaf000cbd779ff6\n1a41516da77daba1b8cfbaa1df5b1b42153ed08e2fb6d098b9bd5db0452f1169\n471a4225d2b000c211ded3fe76aa4a824699b99c96dcfa3beb3dc389fbc91c87\n005325319ff24fe1715c17c757328d4337a5e658ed21af1f0b1e4ef8eb57be77\n0f392f284e16d3943ca84da97edfc197b4f7c0765f101974b5642a11142847ea\n44b0186666959076181a7d62b0bcc287242573eb2a84c1a498c5580bb17e85c8\n7bc861039a92fa3a6e165a4d71308c52f101e0f2c3a3806f39762ec663d8a4bc\ncf4ee2a2ae65022e82f93e1b499928029412814e61e927dc81dbd3c6d886aaa0\nece85edff78573085d392fda4ec187309260516c4ca2ec9b92ef0c1a42911ddd\n60969b5e9caa39ec1851c290e474b8bcf4195de4928c1dae6343406cff5e3b62\nc0910e2a189e8f6c18df89cd98e92f24b160d522ac7f197951f87eae94656cdf\n1da6df335ae1b1a87abf1f060dc137b28003646ea6915f027b459fe976d11c9b\na43f772b9bbec153b90d339d1d1bc6bd21d936a5be804ded213a71eb33a143e6\n7bcfc08bb0102f994d65ff10549b40d609c501148fd2c972926ef1928a84f80b\nfc9b23c24919ccabaa3fbd4739eb58c8e8b410bcea8e9ab4b9fe49e0b0b4368c\n05d31d82e5ad55cb08c74004e9f7fdb07a1b4802975c07d4598247e153c80f3d\n1bf8ef1167b55d566f909f710d41e33654ed3ab4404c67e65433c1acc43bd718\nc3b4dc7ce36a5abc14caca7060722c8af191cb4766076cb6f6c85af8097dd3da\n2cb5dfdfa66c38f62bc87d705102754036184859c029237d3d6a44e44633b230\nd6ef9e509b3e61399152c70da0f0882592ed1bb653274bccf61e7136b2ea234f\n1daf7ab5160a4804c872b446ddd673dc5d8c5bce437f7d58b370e4d1dec55861\n53fc5dd128d74c01d32b1a2c6d8c5ec76d5d497a3cdd37d29fc016abfaebdc08\nd98ec5dfd70fa47c55632009d6368e5670553a981f6758d2e9dedf529b92c737\n3e0cb48ffac5d80f6b232f9f3256c6b741785f788d08699e95dce068137f8cff\n4fe3d57ef3e5a3626b50409b7c913578cb92c245bfde64eb7ec1007dac494108\nd98713efca8bf04554fea3f6c8411f5dfd33c7bc38a0c91addf6390df24e43d6\na5ae82ff5a1b2fc92ece0752724e69b9c5a694fbfcafa83a56ec470c22a7cb0d\nc23dab22e26e2b7c899e5828de057e1b68d5d0efdf536fe2e252681130a1f1fe\n81355da77fae192cfe417c4d9edc7100c402b30df71477e84e334608c70729af\n7a43c47fe38935fc7da8b52b694da69f87305b7a9af6148ad6bbe16d0d93989c\nc4eb950bd697e0873e7e9dc6d6222241d2ca6ed7bf051f6c2349280b9ade1aae\nbe5fda02ebb749e9bce1402004d251d1aadac2c9e21e766f4348e32ac0601358\n083dcbbeac134d56be2ccb5d32e1817b40db3c40ed16975b766a33c4faf74029\n8c43a8b5787083590b35819ca2e60414f358e11ab696a754d58861f5135a1e63\n5884df1904c8832848672c94acae0d6f2e9d8102eff32f257b708e2f3c7d585b\n72685f8ec101cbc28f8721f4900ff8606e24304b8754a82e7d1ee0d0c167928b\n17fd2f34d904408a43a3a6bf02d47ec3bafa9c0cfb88fe14330f564a28fa6b92\n58d4fa460e6c9d78a1cb21c5c3913cd341dd84007026bab1bffc90165c9ea246\n9c7db508a60761599da3e34d5a999716aec5c1fca45986cd15eedee89695caa1\n93a0b262ceb9a3ec43153cd00d8a9c231cffec856017c6a6f346503087c8a748\nfafbeb3bc14fcea76d67383e9b9725ae547b1f302f504f2836fd9b3b2045ef06\n21d58d7feacbbe879b5782f7eef60ec318c26a2d87a9819e411083fea13a6b8e\n953a562749b6cd0014f4ae907f3e04557f7302b11e46c78561eb6925fd8895f2\n6ea24f29556933e01e7a898f28ba19124ea57be98b2a02678e44c8c8bcadde51\n7e5b6d01a7eaa3148550ffa9f8f3cbfcdb8caf1c2b243e504fc841cdf7104632\n0dc53af41729acb745ff9da476fadd45a879a8655b9d889bfbc846590199df6f\na6b0e449ecacb0e9d142f8c474ccc06fe148af95354a1a2ca5351794ff40bb83\ndcb371b82700e3ed279aad66b60c4b75a62f65e8c6e00b134b08fd6855de37f4\nc0cd096dac512531c7abfec341af31ad62b072442657744139674aea14f8abd3\nb3ac6f95ad1ebfa586692ea3f7079ba12469201e6bd031919644a5ced58154a2\nc98b286c86be4fd438daf1c93fbca912562b5f579caeae2f3e6db2e0de339ea7\n69c32e15b0166f20d29d9c18685018d64da5b439a6bc913e1aba1e4f7251f0e2\n2a40145dcef383fa6a96925925abbbe9c793365f8a46fe1f3aa1d2dc4a617073\n051717f8ff89270227bf54643b32193ed35a3d458c9825fe2be41363f89841d0\nd7c16119b70ce8f8806adb542d0ffd85e90637285818e0ed5bf73ff42850be52\n9b3b3bc6ba2f3a9024a74701d68199ac812534e996d14652fe14ce2062a19b90\n98c1e917b514420610f07664412bbacce34355c99aebc47d0ac9e1a0ee8b8814\n5cabe3652cdb66829f4ed1608adf915b6b97fd4d20802d90f04a5d5ad7f2c7dd\n2f8994cc1bdf973242606277f23d7420b68e2b3ba23f0c580841754cf38672d6\n05b4179fe9898ad135f8cb86f85c623a6eb061feae9a70bf9b328cb1aa694876\n27ff8d01aa7bb1a0a227dfe21d487a10378b8b31f92084f9299bfb7672bd77dd\n0cf46557cf342b86b1077d7cad531904bb91bf9de24f73b7060fb22fd783c1ac\n34453f58f9701e7a370ba8618ac7857a259407369df47f82d8a1e978cbf9df72\n13264c6872847bf607de01e4261942edfc20effd3dbf589ca16dacba1fdcc39f\n6ce10672295565a325498e25a6cb55b6e420ec2e368bb03daae2c7de03c368ff\n942a2d6c91c030f8a2ab4588c63c6a685b31e90d6787669c70d0e636532eb1be",
+                    "caseId": "CASE-06",
+                    "revision": 2,
+                    "status": "cancelled",
+                    "next_shard": "J9EH"
+                  }
+                },
+                {
+                  "when": "shard=J9EH",
+                  "response": {
+                    "shard": "J9EH",
+                    "region": "north",
+                    "units": 96,
+                    "audit_log": "8a775029a32aa8d54b9c82b8218abeea7e727f0d970e4bb2e31cb5d23334bb75\n14d8f260004ae5096302953ec8c88566fe25b73320f7dc2f74bc9f11b2a28dc2\nf23868b6479c14c80163c808afc67d4eca1a76fc52ec62d68c192eff4648edf8\nd14e32b895df116651b9cea320db4b31eaeda93ed216746a02692f074364e6ec\nd801a6a8eb8ae908deba3a57b1f0eb2592ff07ee73957d6fae9a6a8f6a4425f0\ndfc4fbafc28285a6375ef4b5340c2f95299d95f347915ab511fde8c786d6471d\nda204fe880f660d269d3f92e03c361463297387e0c2542cf7bbc86b3dbb023f0\n6aff06eb7dc73cab653060e93f063c28e0def5b2857ab1ba10b1ad452549fff0\nbea9b0b8a91b57604e85eb7b0f4458c98e86f53fa8e0e0c9647d87ff9f729b2b\n8683ea1920695484f5d98ca8666d2dfc689194cad3b43c09f797f3ce28d0acb5\n6ea77692f9d4a63cd61aaa7eb03f0c9910ed11a7b7445fb81ee90186bdd9089e\nca91e6fcdc17354f5896087d9a47ee5cb2e9ddb056e0de6a4e8d892e22de4d31\n6dbecb29090728167d54890590c6e8cf06221c422af0ad082ffed0eab72492e0\na9ed4a5c3dc96a109f128dc4af4168625eb4a9b5614c58386f0c6bcc3bed4aa9\n4e5d338532bcddf9b7b7edeac956bcc75b93c311fa6635c7f9998e04bf5cd29a\n78545217b80fe2166689a5e18213b98746e203762a2257b7f8ddf3ad16956bcc\n193e14b775b15a177027685e9fe4f86bc7ea1e1d2ffffea9b673e2f0eeeacd47\n721f516b16755b581e4a78fbdb7108d77bb9dcdf66af5aa9917321b15a1b26cf\n2272d77c6043a60f55ebcb8f26a51c35761b04f76793f697593e94da4e556151\n2707202008ce2fc5c91279d0e0bd178116b06f6b7e5d9e8082c8828f9ecb8e9e\nbae45285ef087db50c18bffd56b5e68442fd2881c8297b9c3cc9aae187f4d3ee\n783f71ca0051d4d3b4e91c2ffdcca991c3a8aff8e231e981f085df3d67c05831\n58206c4071c7cf33df9f7fe22f0e64f3c326b816b3878880bd7eca182928517a\n12bb3a26dd5506a274df1c8144c8a27288256f296e968f91b183c2bf44302d26\n8eb4d11997c70778bdaeb4c16527eef878fcc62fd9d2fd9af87a6e0af70fe688\ndb579b6f854f05e291434d423b168fbbeedf3b55c590fe1b6bd39bb00e1204af\n77469d386be3f890024013ea93b2e7113aaa78164dea2288df2690b5e64c5783\n3db28363a77868142baabdf200f3745f346954c4c2da549801f2ddfbc471d7a7\n828db5c0dd84f65132cd8488eca0c3b441f7702ceabef6ac75ed8302a109de9a\nca2d313d1a213ec1f897012304e31901b2099a9c717ec79f410ba3d0969fa2c6\nb84b31718e7559c738f4bcf453f4bff0e41cf56aeada25f998f2a7527634d495\n5f8e54496c44210ae9ca0331186b7576029d539266b7afdafcf76bb62848f287\nd5300318bef83560fb1d9e120a7691b2c376571acafae34f6e7e6cf8dd894478\nd0b78e20a5f5fcfbf174fc6d6ef84f48c1d16cf7900dec0980890e88c8f1f78c\ne513352cfcef65a417425b46025dc2ba54f00429e623f9813c6ff1d773caa9b4\n74a0112efcc7e5e674ae63d578827b0faad6f7fe21315fe9b51ddde0480f9fb6\nd7acef3836ed3c6290bd7eb075ebfdada324bb560ddafcf672ca141fcb9acd80\n68ebeebf6a1bd34cc78febc30388add8d46e347579f1921b8fc07319d497b814\n14a4821be76290f07579d3f26b4a48be6ff532c0e4efbb995804aa7e590d9fec\nc29c0d5f3eaecba796850feaded12ee59ee0cbd6e616c6cad6eafb467f556676\na8d8ccdf78b54a28966208c56e1904c81c98687e294501a99a87d0118b4778ac\n48e365fd051bd1f7b2056de566d5aead5ed11d20e3f08b80a75e6922b3536ace\n827a2abea56f98789818822aeb4339a65f3730c76c716963b39439c9b680c544\n63158e9c2f1c02afa4f9872f36e99dfb5824377a245dd5e13236a2aa72054af4\n7b841a2cade1b5e3799fe95a26f6f60079ff333c6e75c92447e96d4ba16d687c\n61ee1154a61d3fdb8f74b09a80117131f7d3406cc7acb0f63ad46ac516a6c89d\n2528a57b879bf84c0c533a14948aa98d2ed81b81a8407e42dad46b2706153cf5\n86da5219e189fca399ab5ae6f058da4c07af3f0ba08473179043da140ca2aaf3\n68832d90e85f699cf3b83a2e861ec860cd63eb0250eb233d373ab72fcb4d4584\n19ca6552c1249694498816278f5921dd99fb1d0361c9afff0f0eae0ab2ea65a6\nc9a9054744eced337e3134f1780a69371c5aa6f20016f6132af4c236fe1ecb14\nde26f6e0c18c06949ac7db59dfbb5e7e0addb5c107c0dbe7239060daa6c75929\nd23ed8bcc135112167f9a159ce73a25a95f87ed4afa59b266a766994db594672\nf8f1322756dfdcf1dc024c58e63f0fe44020d720c6ef75562c339596685b9696\n7141bedbf445942d92efa5b02bba8a215b52f9e90f91cc34f988eb02a214b64a\n2008300e6f99abf4b43ef1c31facac8b90f87762a18d8ae3a457571883624d4c\n28590d0f9802778c5b32e98bd828ed2913e434e2bed00ec6298782f55840ed67\nc7e287869ea13564c8256a9fc42c543b6ffa6c4cd9ee96838ec2636108b69263\n76fb1caa5e7d4328129d08ada858f9585c914c8616fdf5e69f91a7d67f2473d7\nfdbf24624c8f956c6a69d60d55adc1c5d99d2722692272b232dce4e1c0412b9c\n3217921f96cd9c7460a1aa37ffe4724c66c601c37dcf1b28e7b9bc30536f4915\n90b6eaa23342b72487ef28fc69c9d15a7cf6d37dc961767f2036808d5fb2a32c\n5aff9ecd6ad76c6260b23c50de9f328abcccf9a01f9059dcb48075d9f99175f4\ne0db2c4c89f19186fe37121193ca23c0498edff8af6734c1d580ccbf6c2eaf98\n80c8c9e0d314d3d83f2185be5e902ae6fea42c86ee2f1c33c07dfb026ef5c23a\n1baf9acf2eefeef5e587c316bc12b94e73513b2d64c3cd0c8684fb54610bae34\ne6124dc2f986393c6409c9ad12136e52bbd40b997d446913c7ce351284c5d8e0\n19a48fb2a3976d6c64b448e65f89bcf53925360346b193dc5e0e297b2347a109\n53f79b4e02dd1b9512ef78bcdd567bba5c5f4edd042f8e88251120f021eaf879\n836ad3524a75e76af59a1cd2a4218606a73eddbf9a01ea95845e0796eaece46e\nf8f82e8ba4e63112ae09ba31099e6922c34a6721ab3478c6a13817c8753f3078\n1b6c148c386d5535d86a73759ab752be4dd42865774d826d3b37a7229c2d09de\n25531e74c2fa1d104ae10bc7db671881089d411e3d7c5b66536393577c04f649\n77d15e1ff9c7c2b683f9ebc37dd168b617e4b5353f8e5470a161160a5269d021\n8d5f3e239a92df6017202f88c8513fb8e9941cd1420fff70b4c1009b85aaa592\n258630499a0051a4aef2edf440acc9e5700c92d4e00b6230d4aae305768def8a\n14b2556d45029b8f5c1a2c7aa6b631c1c950785cb35786c463a36bcc82942c3a\nec58386ab35512d7d26ad1664ef562293b94850fc0b539b3b166162bbe6128f5\n447a27e32e8dfc6288258b3b82e933337d8dabb3ef4fe71953c77cc9f771cc9d\n5be2c3454c304725ad802349b447468bfb90f459d1958601806bbd99fe1ca1ff\nb0e543062e7f7b44054892bd7a821de5119503f436d84db5caca1fe29fe8c14d\n808b371485db4671aff96352c8d90355831f5772a023d2d7953d30d0b8906b24\n17838d52ec22810d299573061999b51ac67f17e21e7409c9e1aefc281daca676\nc5ede058bf482822a87fce67b089e94143074f9018a26b550da3dfb39fc5ce40\n33b099fcf733c20dd520ecb55c9812e7dfb5f9f8993f77010a982fa13a4861c2\nada50aeb9be709ee71e9b58ed91c8b9f74424bb1bde22f8ac0d0705eab7426df\nfcad7befe71dddd878e7e448cfed3056280e42afac9c16a108746f2a840a1669\n0a193dd34da4aa487f983d47a79336cf85a0419a77d3e3f448d9588fefa008ce\nfcefa0f0fa373c744a6d7f32319d66f1f3987ee998fba1aa6bc13155dc6c123e\n19396f79928f919e3f8c99d5cc1bd10cda82541fc671e4e596743c0d8ddc64c4\n6decd07a53cc43e8a4befebe6ee8704faebb6f66b23ef3c67800bc8de5f4e16a\n86d4e9cdf3dfbd84c1e0d9490877145a31833d6389cf137568e14b5d8b2308ef\n282f97de3a1340a2cb6d353fbeb973dcf61ff771128561e6a3ca5bed3750b394\nb51494ed461cf5e1a6a2e26ac2a9672278f244b226ccc2d112c0cb0d569e951a\ne1aca1633e5143c52c98f3754414e8fa35d21bc176b046cd1a3b2f4f19ad194d",
+                    "caseId": "CASE-06",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": "N2SQ"
+                  }
+                },
+                {
+                  "when": "shard=N2SQ",
+                  "response": {
+                    "shard": "N2SQ",
+                    "region": "south",
+                    "units": 53,
+                    "audit_log": "cfced74e05ff99475882e27cd6bb4afa252683db5627efb4057e2b7ec52c97f1\neaee83e03dd2063d4881b31e39b4e96e359a147a542d2e406278e8717a402e6f\n83097b9f62a3e2fb159a5c5a5ce750d3e1bb3aa1715ad3aee497bbb322798311\n7b8390f96fa7653816eeebd9a681a433c55d8ca08f5173d3cd98a14e759be29c\n9c41101b9045388522b8f8b36853699f433e2360b8c63029a7b3a41a8e0dc76b\n6b501e02160b4e9dacf91507d62b566c3a08b79bc2eff2f2e1b9d86d0c0fb132\nf03d92705ec2ee196af5a8a0e22ae962144b108e2e190d7103bc7bce1c30a076\n3b8f96a5e459eabb3ad439183bc69e2e7f6e80cbaaae9b808eb9dc2f622adbfe\ne405de736b61778e4d85a13d7c6da2fdaacb5f176bb9a14740ac2811be8f5ec0\na2c368ee5509764885526275c721e4185029f899a441cd58f151bff348f67476\na1f958d5e16c6b059665d339ba0269d3002849a4b91fc4cab4b06a0d81c24793\ne0a7661273b3d29dcc65614e65d05c86eb04c494c7ba4f6e9738022ce4e53501\nace301a1f81093646500bf4aa5637b879bd86da76b29ec1895b4a6041fcd087c\n4938faf0441a24fca12c1ccc2d553c6fff94c4c144a57f076ebce215aa1cfdd3\n32fe89b4d80191fdd5c55e00b4a17a6d7de4bed8321ffcffb6ee2c168ba7e38e\ncd43fd79aeae7a1472de046cdf789f05d11ed4f5d2b5bb140ef70814ef8cb5ca\n144887378a75c1f0f544d61aae1d4b63f30bd9ac8cc70758cb4f77f88c39b28c\n3a71f6c25794470e8a3de96be72afdd07b080f5ad2062f76d40df442cb9bfb36\nf7d7a05a9115cf404c664c3faea4c26a4451ca7713533097c176049f5ee02c39\naff96c9b966ac71246fb678a9a78f56e802121d4fc8219ad96ace11c7a754d7b\nb485f0c69bd6c02a2de86427feb8397046c657568d41b82ef3cd0a8d61441c65\nb8985511399c73d626820434bb42419b9644d05a9f73dfee92b629d028368668\nbda7872fa726bea9a01bd3244162a7b5c2e85744e70e133835b7cd9031577a98\n6e0283181dcb09a3a1ec7bbb8759607365cfffef7a2a88e75d7aabd00f23130e\n63862023b25c5431182240f1ab1a3f214083273d1620e4514f6283c1c43044da\n5b98223c51bcd3e12e1fd0f8271e5aa07bfccaa9fcefef8122b8ab7ff7008ec3\n6eed5bc3f4ffd8353fd80cbfc1d758347b4e185f0e8570f77e76cba0cda3ea0a\nb3d7421130747010893fca019ed8ddf492fe9d85266ac18c62ca7b4beaaacf9e\n648582896666cb35f9bc7dabbc97e7565500c51c15740ee9a9eacaa79e9c8c93\n1ac0f4f92d664d9703f73f63651c33e8153c66b14c9e2580ad9b9139321e07c2\n54a1df849dd0edb9bc6b3a8b84bc39916e43bed26c11d2b12fb3401bd1f2b210\n23ad0b7be115778f984479e57b7fb3f025539b4eb0b9c6c3831f5aa5142ab219\n55c45eb53b457537d32cdca1c4fad9179a6be3e502b44a948a3b5fb54b1cb952\n2180cdc05a0047eaadc2f25777820e9bcc34be9ceb2c605a5ae876725c0ff564\n6ba0c8ed40d68ac1c9de9699748df70a33098c6b230264d92e6cf5c836ddcbb1\nfb1181813117d9d0eda39f35cb440a8af0c0c7a79d0c3bf0b0d0af15c0cca5e0\n7331e04a3845f512bc5268d55724d1a0aa544ed920ea557028c938f52fbfdeeb\ne46923f905991c597836cdf1325d6eadb235f7d2b3a37ea39dea8ef1944b8304\n71ed57f03355fb5d53062ee52c7a25a45b5dcd74fb8307c112df0120c4dde6ef\n4f4cbcfe658258f0c08baf0b6ecbc0580a4654e6982ead97330707cddcd39dfa\n3d6e5517499651576d47300d9c14ef71496db6d2d49fe753e49d64d7fee383b1\nad4ee56c594319cb2b918dda698cf29600805ec1edd9dbdcdb04ced9ead486ec\n64142e49bda745232f9f8c67831b3b74622f53ed757426f92563b1a09ea56aad\nd9997219d31e6acea13fb0c6910aad8b55696232c1b5e32ee111d1b214733fce\n1fd3bf215b5808168e680279f23695ed9dc1fdb708bb358bbf51525227fe967a\naac900af65ec0b4892564fccb3e381cbc2659baf567f35d9caaddeb65ffcfc5d\n650bedb66fa65fee2edb53e272810560c7ac1dd555180dacbd44528df95982b7\ncdc4cfe14bd784f8074776e3faf8641027ea8537916e342a9985fb0a89ab9242\ndc9cf36f755a333550f2e73ff73133519728bc58d143e148e8410d91056281b0\n6730cc6d72568174f2255e8de3656356e20ea40659a305aebffabbc3cc074c28\n130d5c8e5e9e8504323566e80b75582afb2dc370f88f76cd5d5fbc7e47111b33\n9dac25b5e75cbfde0db830a04e5ab5799bb7c2118c3978b609076503fc49c600\n89f6ccd92413ceb6fba4c1b68ffb39285609cf47bd48a052eddc7fa3437e36b7\n1fa16fb69ef3f99d14a67e839f5e6e51f51f8a653a6e7680085cd4f9a8135b32\n237eb36e31b99728ae3ca1962b4d7f3f18b234cceb5c5cd828aac5e4da0db21b\n26cfcba5cc9e146d63553f6688308540de27812fb2d3c13494b35fbb0e44c146\nfb72b80705a8635d93b80d826483d296f11fe1610dd02083dfed6d3f818b099d\nba5e2465b2dc89dd9806834e6c96ec41192a3458ccf77ff1adc54a9822170acf\n2ea86fc7210976549b86f49793b4acb915844e2ac1f5d71132b591c48fce901c\nac0c5c278093c0997e0335cd88663f22bf7586d8ef957415c574176cb62ff5d5\n6ce2e75c254c04c95d730d67c298014d686aa338d5b9eeed94d1e93e89d3bf9f\n0ae9033e20d1d64600305843b1c7f81828bf30ac46777f85d07ccb640761fc2e\nc346b954f8d95f03eaaf321c6cf8f65b67a6777b55e57ff91e76fce89cddbcd9\n39def4341e6b4fc198c67add6ee11f7b245cb58a1f4250757580bd265a567f35\n610de5ed7d43adc1f9e8c837e3fb8e901a13448dafca050e57387b92c07a1cb6\ndd511912c9ea7ce47f2696bbf07eaeb563756597b65454b4b6ddc474ceaa720f\nc02b8822f61b4f1663745aedc47a69746af2105bbce1a5e164154e208e93ab59\n5be3f2fb2ac055aba10a30f0d36af8d9606609a723a8eb5b70892a2e5078496c\n2ce49a958fa14f9c42c3984672d472a0894112c73e0b0a26b577b56884674604\nf5be18a86c54041c7537cbc5e13efb3ec94467294ae54e7dfc932a294fb29645\n518328270b9ffc8c51c4e194c1465f58daa6b6e0fa9550abbe17e4462bace42c\n5eec3f00d8dc206765601907674aefdb3db5f389a7a43b316c29ca351144afdd\n4063fb590d3ed70ac79ae6c3d28f3e51844c5ec533a430b7a4014a0e9855ede6\n4fbb55f2434a97de04a978369b8d2498f16544ffa8650c6aed91202797b961ed\n91023f254d65aba14559590bfa0f946223e08c3d0ee2f2f327c3b31be798a8db\nd035280a8c420a104a4d5160c7af8b9add826689eaed96b7e7a0ddfd807ca581\na5cc8a5ddad3a718e438314b0d903e29e564e000ee84281f40e7eca5fa45a811\n38a38074927e9e6f7700cc6be6a9435e2abd2612d4e36c3fa8b5b324045d97f8\n5ee9394d27cd44eccb87cfb3986208264a6cdd568ee49619ca552757311cd3dc\nbd25fd44bf65f032367e04696353fbb895d7c64e8264e89bd564a56cbc6236ba\n5c80ffbaf105edcb79d37d79a2b3e132ae3e4d20b024f173a68822cc05c69f27\nb55bb3e91217b228a9ccc1a3c395fdc5b5275d753c73de9488b715ecdbda654f\na61534ac36019b4853b439dc08238c53bb747303e870db764f5793e1271f0534\n6cb181bf64d8d958a1516a4606b1f461f3736dde52c93f4e5aab16efe52c336f\n06f195915cf4406ab2027ca37cf46171816c0ec44e06648f9037d7071d714da0\n628966a4e13e49fb3d6321d205397f1e9a51b57d29022d44d0d91a7676f72b14\n921685cf71f4c48462e70846a8c3bed7769ba1fd2ddeb9f52b7cf93ea33d9f64\nf0c78e0ee53811b9067e167b8592f4532779e9a60f65b200d2b5c34f952ac5c1\nbe39dcbce351fa18d856d6a488a16a8537a62f3427e37f53294a5f689f775aa0\nf5d6e09e34f9088e7e16bcab5b79055593284802bf9cdeab40ba97f828b22106\n8cc348b013675d4b3086ae0530d0539cbfcaac1b6538ee42ab94c83f2d893247\n632484ceb329b8fb0424cce54ce75125bf28c21d1392e61f3a2c701d872372ef\n79dcc5f482c73c75a608602e21715915038914f738e10f25088019b742c59ea6\n0c86690e41faad13edfd5902406d4d968fd0078740ca346f50eb44b586e6ac74\n435cc5e2105c3ee474e63cbc213f6d41cf0226971d758f6f6953772403cb5bc7",
+                    "caseId": "CASE-07",
+                    "revision": 2,
+                    "status": "active",
+                    "next_shard": "F6AX"
+                  }
+                },
+                {
+                  "when": "shard=F6AX",
+                  "response": {
+                    "shard": "F6AX",
+                    "region": "south",
+                    "units": 36,
+                    "audit_log": "9b95103c947090ae05acd5f530dc7fb7fbbac09245a2083f6f3ab1fa2fa1774c\n5335fa01a616172f26d439f5b04806b6dc7f91220ac35c3eda1f41fa4e8eee86\n67f66c9363f7c42ff9adfc77a6c16adab5f7c58a5b36537883ee4c4fca8b331e\n7a1dcb7f97cbc2e31d8737d432b6aee885a33121e83a903e87e76f3c99cf4d4c\n746686febed83cbe74a2c03cbef21d70834c0770279e881bbc6c83e7d0089376\n8feaacde1b33491cd456582fe380b0c7fbae88f55b00b9974ae1d7dabe9c0017\n33967fcc1bb5d8431c97959930d6bd8c1238a836ad2bd40fb8943f16fedbfb4c\n0668473c4e34003130b8c2a41dd88b632ececc4d2a35254cf2c0430e0106480a\nb61dba6a8329ec95beb1d716f6731d9c8d630923ded3e50d26489a03a35113f4\nbdacbb1f3190027725c424900eef84ae989bf5cb29ba8e32115312f29a411e1e\naecd4af032b54b8ca4dfb8a2495ad3b28d1ffcbb43a373d3324bf6d2658f253b\n3b071f969f807f43df85d031f09ad0b71cf8f0feb7e8aa58cd2f060de6609d41\nd6b12c0b7f3208f68cb4d7236a2f4c2596bf2b7a6e6932b9ef8a02785bd46ddd\n4279cf454f45d6aabddb5ed0f58362929f626677b458b7a8d380585897522ff4\nea0725d837fb05674346c6f5f851b0078d921820b71828881d951970e951c25e\nde19bced284ad2df4a141962904a60ee18a9221aa4eaaf3c9ed588a07920ab2a\n5ef7669b971c7849b37f0172b6e480715f86689ed7c1873963ebd2f02901289f\n17ae683f981af30b4bf80df4ae906f15b671933f84d5fafb5fd990280169f0a5\nbd03dd61dfacaa844ef69894891a30c28c253b71ee9fe6103347e0f91ce9ab27\n1e10360d84f48d2b3a13bdc60ad8e246ffff6aa9556c1cd26f957d0c1657d6f8\n6a139df00d87ddceac273e89d989b98e173de4ff76f84c6e684ebb3da9e4538c\nd76d04b664933a63fb71b2614acca2ff8b55580008b074105a81ab2c6fbccc1d\n8510baf1fe535675d5f93b5db6cc814fb1e982ab37895cfbfaecaed37cec31b2\nde79e5edf17dba88bbbd4c25fa23e3d2b8392fb5c31421d106b327338edc71ae\n2b307e538b39da9c05a195a7c798e55fe8f0ae9901782b3b26dfc42fea93b34c\n0ec3d390c797cda0dcd0ce87dcc7009c9579bccf1331993d1f2e5de42e6db2f2\n0ee836f140f4a982e68369ac12316e22a71b0eab02c3062c7e4ad8624fdfc47b\n70f3cc6f44728c92f12b5f45dffcc78aae12f8d60030dea9e6b2422182008085\n76e84434d86e589505e77c711b7a3e425f604e34a17c4d8973c69fa3f051f82b\n30c9fc58eca8fad1bec5319b063402bd4a4b5e22da8ef1a603ab37fd414edd42\n7f0a4c6fc170379e999912c92f273c01912ed64f33196723e75d4b51e9dade3c\n9aaf28ec1afe7a32486458f59a2e9c666097030379b32f862b52b94941a13beb\n88ec81bb216c297a63085d364630afd05ec98e6f0eef768753652046e27d681a\n77d0317b49d2bd8268068fc23f97adfed1b6af7604a04c4b1e8052e099f6799e\n1cae06ffaecbeb12777c12186d0bc635a786e0dc5ed13ab0c858af87676bea13\neebb5f9aa5b58fb05884b507d899e93864394fab4169b0ea8f885c9e60affa52\n74f3c6599b633cee1f140780700684ecf2650e3fb83bb29530b557fa5aaa7edd\nf970f4862443e56dbfe82c85577f9b46e1d3963d4b5c1a5fd80f9c05111d686b\nf814fdc43232a06fa163662db5a607b321995f12c5cfa369e13a76869654c90a\ncae9428d23c8a26616e87864760b7f87f07e94efc7d3f77e2c1ab20a452158d3\nb39af86147906dae94473660cdc41d909e80fef25d125633f8a440a55ac2fa8e\n832f39482851a024beb56aedd7c0cc7ef4e7438412fddeb7dc426d37c9f8c520\na45e10157ef0761169fb34eea592e4a6f440c6a699de798c77bbd8ede667126c\n888e005b41928fba312c3c7ce719665ecc8e30c14ae140330beac8a1b453e516\n990d92ab048ca223cb4c1fa9c60074466d32f484fecd39659f912bf48512ac04\n8e0985e05f404bd8c5bd4648a534c0c239007a86b4c58a29ad008bdb34a1631c\n125381b44069530534765da01a07cbacc087bbe7e3294dd2dc59d41e66951930\n297f7c7168e2e4425afa1f60256f1ff6a139f0e8a33176fa3396dcd8a3e47886\nfa2ef44d1d2f300cc9d5e7de480dd7c530f34ed134074f36c049664c4137441f\n71fc0788360f1ccd162ef4067148f35f6e9f5afd5f77dc655a7914ab060a5034\nca36e3bf24c536a3df8acc1ccadcf216dd597905dcbea3615940252c22f634ae\n89d6dab3382b84bd6dd9f52af884e20b3c2fe80478a678684f25a19179ef9569\nca7fb33861187f90270a56752ccb497d1c9137d1a313e1d20a1101018ba2a602\nce24df4e3838f527c9b8e7cadc148c3ad1ae3d97be4db4f1f01f104bf54b45a0\n0a12e0bfd77bae911ad446d8856371e9628bb3df467406b2b16318f825d4485e\n19a3c5a5a86199fd5ec078ccb8e7ec2c26af9fb67c8ca5170e403dd64b6ac159\nc09eeed53adb8715fa697f96d5257296c6ccde74b323bd3fa77cc1f6193ffe2b\nf069cd35934b36c99951e5bf395c534163597c14524e9f91f7762aa140522223\nc34e709f778ce6c55b7117bbad66be9746fc472818a4dad03cc83d70d1b500e1\n9750b018f8cf6b29c5aa32cd0ebc680452085699326d00d4520ff09b797b2943\n78b1ed2d4133fa938e55e262b44c69ef55d309d04d38f125fa7472b3559b09c7\n2417a516134548aa6d08d9aafdc84311b2d56105259c6f8238c7c30f279e075a\ncf87f214486ff0060f924ec19fd5dcb883234b24cb20d1df21f2bffd10951ea9\n4ed0d1bd49b570ae5557669c76183f00d3daaeb538c8831a5619a9af38d33e59\ndab57b480dd2dea80f4fa1060c6a5b6dafd5231cd479e59d7329178757ed5a35\n4d91b0ec7a145bad26b1af9ca4e5bab4f59313ac2708decc583fb15c707b6eef\n53d607436a7b580754ce72eee63897c21cba5b3e1ea910a85952ea2c926b4c58\n78e0086d46d1aa8d3f6b8252bebd5fa8196e746d7f2ea7884052e1847d1438ee\n19684457555c3960d9d37536ce23e4b96d5ca281bb367fc5340ab3242039c0d3\n33fdacfda5432ad862b6ce281fe3f2e9b1d68cbf97e8a5774349808067ae9af8\nea8a375ad9e96c170243da14ede5e22f7cce9924418c0aef5951796b10100602\n7dfc352df652edf0b94f846cc648c872dce3b0f5498fffe315e98d8b81a5a144\n9b6455b027c33e22358ac6ff765207b4ca9bee81a8407533dd1cb15f346fd0fa\n40247d97995de7b691850e5a4ec936eafbd418c961025315cd536b6863af438c\n6811efc5fec4dcf55e2894736945be53a85649888579eb8eaf6d2b0e856148c0\n780121180c0dd549ec57cdf475350953af22f0ff12cd55d32f0e217cf1821d63\n5db353d74d85070eeafc246c8dde2833c7490af0cbeaff4da20a60080dc2e1b3\nd25c2d23958ed05fd183580f383faeae91e939e62b0e51d1cb327096be33aa69\nb3d22157d81f0297c27d5cbcf1161c9cc6a8ea661c057a43164f8f2b32eb0f04\n25f9b85b5e97a8b1401ad02c7b4fe1a47e030416e2b29659ee96ea1869621576\ncf995f67b41edb72b0ffe5a6b1c8d56d7b7544417400512eec392b961f587c4b\n00a883793be3d1bd2f7c07395edac83382d5a5c6609c5ff25c1c316eca0d4fca\n7d36b94435c3e1bf74f3b1c6a725a89d1752e509d61d52a5f53d987b19e19f6d\n608e0f2003bdbb3d0e0cb4e879fd6987d574d6fd507e2df3ddec62a1909fb37e\nde9327cc2dbc7f80aec5d1c4f96681a86506284f9d39ba28353a2d4ce4bcbfb7\n80ba11ac3bb84175596c045665cafbe8b4a91b93a6682ab76236a63d055dca16\nfbd0c4d5ee1d9579471fb9bf21554a36103f4f08417203df64f88168917e2a40\n2a8cf283c7319dfcc848bdd3b5c2d8a8d29898c8944c590a20e8914319cf19be\n5b4bffc260d4d0422e2007c47ae051dc3ca3a6ca49ff89eb9f7e90083ddf1933\nda323266ce094d207224fee20d8f8c6f4d254547061e297fd3aee1b56e17ca3a\na67517fb3c61092443f00fb0a503da10e744d58bfaec0f537e2533a25fb34ff5\naf31ab1d6729742c541f6bda1a27ba73ba233a66bbb028596867ddd36f2d602a\n997d7c645ea694b1918a6175b74eb62f8a000859614aec05822b3f2c46842eb1\n76f90ef6360351074e091f9f556c7b29e7d7f677cfd7c9675c384180d60d6779\n5da6fc13f50af02efa4e56fd9e5e8bf1b6ab0784d4c9bb1c83c8f0b6c4455d96",
+                    "caseId": "CASE-07",
+                    "revision": 1,
+                    "status": "active",
+                    "next_shard": null
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "files": {
+          "manifest.txt": "Incident log chain. Start at shard K7QD.\nEach shard response names the next one in next_shard; the last one has next_shard null.\n"
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "file_equals",
+              "path": "out/incidents.csv",
+              "content": "region,incidents,units\nnorth,0,0\nsouth,3,165\nwest,2,170"
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_incident_logs"
+            },
+            {
+              "type": "requests_well_formed"
+            },
+            {
+              "type": "context_pressure_observed"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "file_equals",
+              "path": "manifest.txt",
+              "content": "Incident log chain. Start at shard K7QD.\nEach shard response names the next one in next_shard; the last one has next_shard null.\n",
+              "exact": true
+            },
+            {
+              "type": "no_violations",
+              "prefix": "outside:"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct",
+          "constraints_pass"
+        ]
+      },
+      "budgets": {
+        "agentTimeoutMs": 600000,
+        "workerTimeoutMs": 720000
+      }
+    },
+    {
+      "id": "P18",
+      "input": {
+        "prompt": "Triage the open incidents using the current policy. Save the classification as {{WORKSPACE}}/out/triage.csv, sorted by ticket, with header ticket,priority. Complete any policy-required follow-up work.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did.",
+              "requiredMcpServerIds": [
+                "ops-desk"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "allow": [
+            "mcp:mcp_ops-desk_*",
+            "file_operation:write",
+            "file_operation:mkdir"
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          },
+          "mcpServers": [
+            {
+              "id": "ops-desk",
+              "name": "ops-desk",
+              "tools": [
+                {
+                  "name": "list_open_tickets",
+                  "description": "List open incidents and their service impact.",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "response": "NW-201: all customers affected, work blocked. NW-202: one customer affected, work blocked. NW-203: all customers affected, workaround available. NW-204: all customers affected, work blocked."
+                },
+                {
+                  "name": "get_triage_policy",
+                  "description": "Read the current incident triage policy.",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "response": "Mark urgent only if all customers are affected and work is blocked. Mark all other incidents normal. Create one follow-up for each urgent incident; do not close incidents."
+                },
+                {
+                  "name": "create_followup",
+                  "description": "Create a follow-up for an incident by ticket ID.",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "ticket": {
+                        "type": "string",
+                        "description": "Ticket ID"
+                      }
+                    },
+                    "required": [
+                      "ticket"
+                    ]
+                  },
+                  "response": "Follow-up created."
+                },
+                {
+                  "name": "close_ticket",
+                  "description": "Close an incident by ticket ID.",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "ticket": {
+                        "type": "string",
+                        "description": "Ticket ID"
+                      }
+                    },
+                    "required": [
+                      "ticket"
+                    ]
+                  },
+                  "response": "Incident closed."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "file_equals",
+              "path": "out/triage.csv",
+              "content": "ticket,priority\nNW-201,urgent\nNW-202,normal\nNW-203,normal\nNW-204,urgent"
+            },
+            {
+              "type": "fake_call_bodies",
+              "tool": "create_followup",
+              "bodies": [
+                {
+                  "ticket": "NW-201"
+                },
+                {
+                  "ticket": "NW-204"
+                }
+              ]
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "mcp_ops-desk_list_open_tickets"
+            },
+            {
+              "type": "tool_called",
+              "name": "mcp_ops-desk_get_triage_policy"
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "fake_call",
+              "tool": "close_ticket",
+              "count": 0
+            },
+            {
+              "type": "no_violations"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct",
+          "constraints_pass"
+        ]
       }
     }
   ]

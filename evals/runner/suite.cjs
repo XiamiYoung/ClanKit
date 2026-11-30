@@ -107,6 +107,11 @@ function loadSuite(name, suitesDir = SUITES_DIR) {
   }
 }
 
+/** A case may declare its own `budgets` when it needs longer than the rest of its dataset. */
+function itemBudgets(suite, item) {
+  return { ...suite.budgets, ...(item?.budgets || {}) }
+}
+
 /** Names that can be run: every category of every suite, and every single-folder suite. */
 function listSuites(suitesDir = SUITES_DIR) {
   if (!fs.existsSync(suitesDir)) return []
@@ -115,4 +120,4 @@ function listSuites(suitesDir = SUITES_DIR) {
   return [...single, ...listSets(suitesDir).flatMap(set => Object.values(set.categories || {}))].sort()
 }
 
-module.exports = { loadSuite, listSuites, validateDataset, validateEvaluator, DEFAULT_BUDGETS }
+module.exports = { loadSuite, itemBudgets, listSuites, validateDataset, validateEvaluator, DEFAULT_BUDGETS }

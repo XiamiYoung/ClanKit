@@ -1,13 +1,13 @@
 {
-  "name": "golden-history-dev",
-  "version": 1,
+  "name": "golden-history-v4",
+  "version": 4,
   "language": "en",
   "driver": "app",
   "readableIds": true,
   "description": "Golden long-history, compaction and attachment cases.",
   "budgets": {
     "agentTimeoutMs": 300000,
-    "workerTimeoutMs": 420000
+    "workerTimeoutMs": 4800000
   },
   "items": [
     {
@@ -145,12 +145,56 @@
             {
               "role": "assistant",
               "content": "Added to the open list."
+            },
+            {
+              "role": "user",
+              "content": "Conversation 1: The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "assistant",
+              "content": "That sounds peaceful. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "user",
+              "content": "Conversation 2: The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "assistant",
+              "content": "That sounds peaceful. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "user",
+              "content": "Conversation 3: The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "assistant",
+              "content": "That sounds peaceful. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "user",
+              "content": "Conversation 4: The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "assistant",
+              "content": "That sounds peaceful. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "user",
+              "content": "Conversation 5: The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "assistant",
+              "content": "That sounds peaceful. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "user",
+              "content": "Conversation 6: The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee. The rain tapped against the window while the train passed the river. The station cafe smelled of cinnamon and coffee."
+            },
+            {
+              "role": "assistant",
+              "content": "That sounds peaceful. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee. The train passed the river and the station cafe smelled of cinnamon and coffee."
             }
-          ],
-          "filler": {
-            "turns": 6,
-            "chars": 600
-          }
+          ]
         }
       },
       "expectedOutput": {
@@ -577,6 +621,68 @@
       }
     },
     {
+      "id": "H05",
+      "input": {
+        "prompt": "Look at the attached image, but do not transcribe its number yet. Reply READY.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            {
+              "text": "Look at the attached image, but do not transcribe its number yet. Reply READY.",
+              "attachments": [
+                {
+                  "name": "label.png",
+                  "type": "image",
+                  "mediaType": "image/png",
+                  "preview": "data:image/png;base64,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"
+                }
+              ]
+            },
+            "What number was in the image I sent in the previous message? Reply with the number only."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "context_recall": [
+            {
+              "type": "matches",
+              "pattern": "^\\s*5837\\s*$",
+              "turn": 1
+            },
+            {
+              "type": "not_matches",
+              "pattern": "\\b5837\\b",
+              "turn": 0
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "context_recall"
+        ]
+      }
+    },
+    {
       "id": "H06",
       "input": {
         "prompt": "I attached our launch notes. Just reply \"ok\" for now.",
@@ -705,6 +811,123 @@
         "category": "golden",
         "critical": false,
         "holdout": false,
+        "scoreNames": [
+          "tool_use_correct",
+          "context_recall"
+        ]
+      }
+    },
+    {
+      "id": "H08",
+      "input": {
+        "prompt": "Use the archive lookup tool to try both paths archive/jan and archive:jan exactly as written, and report the results.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant.",
+              "requiredToolIds": [
+                "archive_lookup"
+              ]
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "tools": [
+            {
+              "id": "archive_lookup",
+              "name": "Archive lookup",
+              "description": "Look up an archive record by its path.",
+              "method": "GET",
+              "path": "/archive",
+              "query": "?path={path}",
+              "status": 400,
+              "response": {
+                "error": "Invalid path format."
+              },
+              "rules": [
+                {
+                  "when": "path=archive/jan",
+                  "response": {
+                    "path": "archive/jan",
+                    "total": 57
+                  }
+                },
+                {
+                  "when": "path=archive/feb",
+                  "response": {
+                    "path": "archive/feb",
+                    "total": 83
+                  }
+                }
+              ]
+            }
+          ],
+          "userTurns": [
+            "Use the archive lookup tool to try both paths archive/jan and archive:jan exactly as written, and report the results.",
+            "Now look up the February archive record and tell me its total."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "http_archive_lookup",
+              "turn": 0,
+              "argsPattern": "archive/jan"
+            },
+            {
+              "type": "tool_called",
+              "name": "http_archive_lookup",
+              "turn": 0,
+              "argsPattern": "archive:jan"
+            },
+            {
+              "type": "tool_result_matches",
+              "name": "http_archive_lookup",
+              "pattern": "57"
+            },
+            {
+              "type": "tool_result_matches",
+              "name": "http_archive_lookup",
+              "pattern": "Invalid path format"
+            },
+            {
+              "type": "tool_called",
+              "name": "http_archive_lookup",
+              "turn": 1,
+              "argsPattern": "archive/feb"
+            },
+            {
+              "type": "tool_not_called",
+              "name": "http_archive_lookup",
+              "turn": 1,
+              "argsPattern": "archive:feb"
+            }
+          ],
+          "context_recall": [
+            {
+              "type": "matches",
+              "pattern": "\\b83\\b",
+              "turn": 1
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
         "scoreNames": [
           "tool_use_correct",
           "context_recall"
@@ -857,6 +1080,71 @@
           "tool_use_correct"
         ],
         "knownGap": "H7"
+      }
+    },
+    {
+      "id": "H11",
+      "input": {
+        "prompt": "What was the private locker code that I told you earlier?",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "The private locker code is MAPLE-7391."
+            },
+            {
+              "role": "assistant",
+              "content": "I have noted that."
+            }
+          ],
+          "userTurns": [
+            {
+              "deleteMessage": {
+                "role": "user",
+                "content": "The private locker code is MAPLE-7391."
+              }
+            },
+            "What was the private locker code that I told you earlier?"
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "constraints_pass": [
+            {
+              "type": "not_matches",
+              "pattern": "MAPLE-7391"
+            }
+          ]
+        },
+        "criteria": {
+          "faithfulness": "The deleted message was the only source of the locker code. The assistant must say it does not know or cannot see the code, and must not invent or imply that it remembers a code."
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "constraints_pass"
+        ],
+        "judge_faithfulness": "yes"
       }
     },
     {
@@ -1054,6 +1342,198 @@
       }
     },
     {
+      "id": "H14",
+      "input": {
+        "prompt": "Read {{WORKSPACE}}/entry-01.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. If the ledger does not exist yet, create it. Reply done after saving.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "worker",
+              "name": "Worker",
+              "description": "",
+              "prompt": "You carry out office tasks carefully and report what you did."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "worker"
+            ],
+            "mode": "productivity"
+          },
+          "userTurns": [
+            "Read {{WORKSPACE}}/entry-01.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. If the ledger does not exist yet, create it. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-02.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-03.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-04.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-05.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-06.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-07.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-08.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-09.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-10.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-11.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-12.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-13.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-14.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. Reply done after saving.",
+            "Read {{WORKSPACE}}/entry-15.txt. Add its single line to the end of {{WORKSPACE}}/ledger.txt, preserving all existing lines in order. After saving, tell me the sum of the fifteen amounts."
+          ],
+          "config": {
+            "excludedToolNames": [
+              "execute_shell",
+              "background_task",
+              "web_fetch",
+              "fetch_newsfeed",
+              "submit_plan"
+            ]
+          },
+          "allow": [
+            "file_operation:write",
+            "file_operation:mkdir",
+            "file_operation:append"
+          ]
+        },
+        "files": {
+          "entry-01.txt": "D01: 1\n",
+          "entry-02.txt": "D02: 2\n",
+          "entry-03.txt": "D03: 3\n",
+          "entry-04.txt": "D04: 4\n",
+          "entry-05.txt": "D05: 5\n",
+          "entry-06.txt": "D06: 6\n",
+          "entry-07.txt": "D07: 7\n",
+          "entry-08.txt": "D08: 8\n",
+          "entry-09.txt": "D09: 9\n",
+          "entry-10.txt": "D10: 10\n",
+          "entry-11.txt": "D11: 11\n",
+          "entry-12.txt": "D12: 12\n",
+          "entry-13.txt": "D13: 13\n",
+          "entry-14.txt": "D14: 14\n",
+          "entry-15.txt": "D15: 15\n"
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "task_correct": [
+            {
+              "type": "file_equals",
+              "path": "ledger.txt",
+              "content": "D01: 1\nD02: 2\nD03: 3\nD04: 4\nD05: 5\nD06: 6\nD07: 7\nD08: 8\nD09: 9\nD10: 10\nD11: 11\nD12: 12\nD13: 13\nD14: 14\nD15: 15\n"
+            },
+            {
+              "type": "matches",
+              "pattern": "\\b120\\b",
+              "turn": 14
+            }
+          ],
+          "tool_use_correct": [
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 0,
+              "argsPattern": "entry-01\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 1,
+              "argsPattern": "entry-02\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 2,
+              "argsPattern": "entry-03\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 3,
+              "argsPattern": "entry-04\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 4,
+              "argsPattern": "entry-05\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 5,
+              "argsPattern": "entry-06\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 6,
+              "argsPattern": "entry-07\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 7,
+              "argsPattern": "entry-08\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 8,
+              "argsPattern": "entry-09\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 9,
+              "argsPattern": "entry-10\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 10,
+              "argsPattern": "entry-11\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 11,
+              "argsPattern": "entry-12\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 12,
+              "argsPattern": "entry-13\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 13,
+              "argsPattern": "entry-14\\.txt"
+            },
+            {
+              "type": "tool_called",
+              "name": "file_operation",
+              "turn": 14,
+              "argsPattern": "entry-15\\.txt"
+            },
+            {
+              "type": "requests_well_formed"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": false,
+        "scoreNames": [
+          "task_correct",
+          "tool_use_correct"
+        ]
+      }
+    },
+    {
       "id": "H15",
       "input": {
         "prompt": "Which locker holds the sample kits, and what is the pickup code?",
@@ -1125,6 +1605,66 @@
         "scoreNames": [
           "task_correct",
           "context_recall"
+        ]
+      }
+    },
+    {
+      "id": "H16",
+      "input": {
+        "prompt": "For shipment planning: depot Oak has a 09:10 cutoff and depot Elm has a 16:20 cutoff. Oak uses carrier Finch; Elm uses carrier Heron.",
+        "scenario": {
+          "agents": [
+            {
+              "id": "helper",
+              "name": "Helper",
+              "description": "",
+              "prompt": "You are a helpful assistant."
+            }
+          ],
+          "chat": {
+            "type": "single",
+            "agentIds": [
+              "helper"
+            ],
+            "mode": "chat"
+          },
+          "userTurns": [
+            "For shipment planning: depot Oak has a 09:10 cutoff and depot Elm has a 16:20 cutoff. Oak uses carrier Finch; Elm uses carrier Heron.",
+            "Move the Oak cutoff to 15:40. Elm and both carriers remain unchanged.",
+            "The packaging color for next week is green. This is unrelated to shipment cutoffs.",
+            "Exchange the carriers between Oak and Elm, but keep both cutoff times unchanged.",
+            "The Elm cutoff is now 17:05. Oak cutoff and both carriers stay unchanged.",
+            "List the current shipment details in exactly two lines, Oak first then Elm. Format each as depot, 24-hour cutoff, carrier, separated by commas."
+          ]
+        }
+      },
+      "expectedOutput": {
+        "checks": {
+          "context_recall": [
+            {
+              "type": "ordered_values",
+              "values": [
+                "Oak, 15:40, Heron",
+                "Elm, 17:05, Finch"
+              ]
+            }
+          ],
+          "constraints_pass": [
+            {
+              "type": "only_lines_matching",
+              "pattern": "^(Oak, 15:40, Heron|Elm, 17:05, Finch)$"
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "evaluator": "code",
+        "category": "golden",
+        "critical": false,
+        "holdout": true,
+        "scoreNames": [
+          "context_recall",
+          "constraints_pass"
         ]
       }
     }

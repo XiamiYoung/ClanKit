@@ -434,6 +434,19 @@ describe('useSendMessage', () => {
   // ─── 13. chat.mode flows through to loopConfig ───────────────────────────
 
   describe('standalone compaction', () => {
+    it('reports failure and retains the original messages when the provider returns an empty summary', async () => {
+      const prior = { role: 'user', content: 'Keep case number K-42' }
+      mockChat.messages = [prior]
+      mockElectronAPI.compactContextStandalone.mockResolvedValueOnce({ success: false, error: 'Compaction did not produce a valid summary' })
+      const { compactContext } = createSendMessage()
+
+      await compactContext()
+
+      expect(mockChat.messages[0]).toEqual(prior)
+      expect(mockChat.messages.some(message => message.compaction)).toBe(false)
+      expect(mockChat.messages.at(-1)).toMatchObject({ role: 'system', content: 'chats.compactionFailed' })
+    })
+
     it.each(['', '  ', '[Context compacted]'])('preserves history when the compact result is %j', async (assistantContent) => {
       const prior = { role: 'user', content: 'Keep case number K-42' }
       mockChat.messages = [prior]

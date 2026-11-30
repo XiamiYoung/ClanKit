@@ -23,6 +23,10 @@
       {
         "id": "golden-agentic",
         "name": "Productivity"
+      },
+      {
+        "id": "golden-entrypoints",
+        "name": "Entry points"
       }
     ],
     "dimensions": [
@@ -66,7 +70,9 @@
       "../suites/golden/data/2026-11-27T14-44-01-297Z-phase-1-r2.js",
       "../suites/golden/data/2026-11-27T15-04-55-283Z-phase-3.js",
       "../suites/golden/data/2026-11-27T15-34-59-635Z-phase-4.js",
-      "../suites/golden/data/2026-11-29T09-58-34-724Z-terra-1.js"
+      "../suites/golden/data/2026-11-29T09-58-34-724Z-terra-1.js",
+      "../suites/golden/data/2026-11-30T04-02-37-223Z-terra-2.js",
+      "../suites/golden/data/2026-11-30T04-04-32-455Z-terra-2.js"
     ]
   },
   {

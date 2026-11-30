@@ -6,7 +6,7 @@ const { evaluate, optionalScoreNames } = require('../golden/evaluator-core.cjs')
 const { judges } = require('../golden/llm-judges.cjs')
 const { itemJudges } = require('../runner/run.cjs')
 
-const SUITES = ['golden-chat', 'golden-tools', 'golden-history', 'golden-group', 'golden-agentic']
+const SUITES = ['golden-chat', 'golden-tools', 'golden-history', 'golden-group', 'golden-agentic', 'golden-entrypoints']
 
 describe.each(SUITES)('%s', name => {
   const suite = loadSuite(name)

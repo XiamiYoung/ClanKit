@@ -156,6 +156,7 @@ describe('standalone manual compaction', () => {
   })
 
   it.each([
+    { stop_reason: 'end_turn', content: [{ type: 'text', text: '  ' }] },
     { stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Partial summary' }] },
     { stop_reason: 'refusal', content: [{ type: 'text', text: 'Refused' }] },
     { stop_reason: 'end_turn', content: [{ type: 'text', text: ' [Context compacted] ' }] },

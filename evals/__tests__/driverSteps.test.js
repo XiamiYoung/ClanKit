@@ -77,3 +77,71 @@ describe('stored history', () => {
     expect(saved).toEqual(['new', 'reply 1'])
   })
 })
+
+describe('deleteMessage step', () => {
+  it('deletes the selected persisted message and omits it from the next request', async () => {
+    const { invoke, calls } = echoInvoke()
+    const removed = []
+    const stored = [{ id: 'old-1', role: 'user', content: 'secret', timestamp: 1 }, { id: 'old-2', role: 'assistant', content: 'noted', timestamp: 2, agentId: 'mira' }]
+    const result = await run(invoke, [{ deleteMessage: { role: 'user', content: 'secret' } }, 'question'], {
+      stored, onMessageDeleted: (chatId, id) => removed.push([chatId, id]),
+    })
+    expect(removed).toEqual([['chat-1', 'old-1']])
+    expect(calls[0].payload.messages.map(message => message.content)).toEqual(['noted', 'question'])
+    expect(result.events).toContainEqual({ turn: 0, type: 'message_deleted' })
+  })
+
+  it('rejects an ambiguous selector rather than deleting the wrong message', async () => {
+    const { invoke } = echoInvoke()
+    const stored = [{ id: 'one', role: 'user', content: 'same' }, { id: 'two', role: 'user', content: 'same' }]
+    await expect(run(invoke, [{ deleteMessage: { role: 'user', content: 'same' } }], { stored, onMessageDeleted: () => {} })).rejects.toThrow(/found 2/)
+  })
+})
+
+describe('failed compaction', () => {
+  it('records failure and retains the original history for the next turn', async () => {
+    const { invoke: send, calls } = echoInvoke()
+    const invoke = (channel, ...args) => channel === 'agent:compact-standalone'
+      ? Promise.resolve({ success: false, error: 'No valid summary' })
+      : send(channel, ...args)
+    const result = await run(invoke, ['The code is K-42.', { compact: true }, 'What was the code?'])
+
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'compaction', success: false }))
+    expect(calls[1].payload.messages.map(message => message.content)).toEqual([
+      'The code is K-42.', 'reply 1', 'What was the code?',
+    ])
+  })
+})
+
+describe('stop during a turn', () => {
+  it('requests a real stop after the specified tool result and allows the next turn', async () => {
+    const calls = []
+    let count = 0
+    const invoke = async (channel, payload, onSend) => {
+      calls.push(channel)
+      if (channel !== 'agent:send-message') return { success: true }
+      const chunks = ++count === 1
+        ? [{ type: 'tool_result', name: 'batch', result: 'done' }, { type: 'send_message_complete' }]
+        : [{ type: 'agent_start', agentId: 'mira' }, { type: 'text', text: 'continued', agentId: 'mira' }, { type: 'agent_end', agentId: 'mira' }, { type: 'send_message_complete' }]
+      setTimeout(() => chunks.forEach(chunk => onSend('agent:chunk', { chatId: payload.chatId, chunk })), 1)
+      return { success: true }
+    }
+    const result = await run(invoke, [{ text: 'start', stopAfterTool: { name: 'batch', count: 1 } }, 'continue'])
+    expect(calls).toEqual(['agent:send-message', 'agent:stop', 'agent:send-message'])
+    expect(result.events).toContainEqual({ turn: 0, type: 'stop_requested', name: 'batch' })
+    expect(result.turns.at(-1).response).toBe('continued')
+  })
+})
+
+it('records automatic compaction as evidence during a turn', async () => {
+  const invoke = async (channel, payload, onSend) => {
+    if (channel === 'agent:send-message') setTimeout(() => [
+      { type: 'compaction_applied', kind: 'auto', agentId: 'mira' },
+      { type: 'agent_start', agentId: 'mira' }, { type: 'text', text: 'done', agentId: 'mira' },
+      { type: 'agent_end', agentId: 'mira' }, { type: 'send_message_complete' },
+    ].forEach(chunk => onSend('agent:chunk', { chatId: payload.chatId, chunk })), 1)
+    return { success: true }
+  }
+  const result = await run(invoke, ['start'])
+  expect(result.events).toContainEqual({ turn: 0, type: 'compaction_applied', kind: 'auto', agentId: 'mira' })
+})

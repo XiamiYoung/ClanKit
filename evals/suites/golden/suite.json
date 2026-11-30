@@ -7,7 +7,8 @@
     "tools": "golden-tools",
     "history": "golden-history",
     "group": "golden-group",
-    "agentic": "golden-agentic"
+    "agentic": "golden-agentic",
+    "entrypoints": "golden-entrypoints"
   },
   "groups": [
     {
@@ -29,6 +30,10 @@
     {
       "id": "golden-agentic",
       "name": "Productivity"
+    },
+    {
+      "id": "golden-entrypoints",
+      "name": "Entry points"
     }
   ],
   "dimensions": [
