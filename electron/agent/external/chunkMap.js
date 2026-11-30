@@ -54,7 +54,7 @@ function createChunkMapper(emit) {
     const known = calls.get(update.toolCallId) || { toolCallId: update.toolCallId }
     // Updates carry only what changed.
     const call = { ...known, ...Object.fromEntries(Object.entries(update).filter(([, value]) => value != null)) }
-    call.name = known.name || update._meta?.claudeCode?.toolName || call.title || call.kind || 'tool'
+    call.name = known.name || update._meta?.claudeCode?.toolName || update.name || call.title || call.kind || 'tool'
     calls.set(update.toolCallId, call)
 
     // Codex sends command output beside the call, as it is produced.
