@@ -1539,7 +1539,11 @@ export const useChatsStore = defineStore('chats', () => {
     targetChat.isThinking = true
     const messages = (targetChat.messages || [])
       .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
-      .map(m => ({ role: m.role, content: m.content, _agentId: m.agentId || null, _userAgentId: m.userAgentId || null }))
+      .map(m => ({
+        role: m.role, content: m.content, _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
+        // External members are sent each user message once; the id tells them apart.
+        ...(m.role === 'user' && m.id ? { _messageId: m.id } : {}),
+      }))
       .filter(m => !!m.content)
 
     window.electronAPI.sendMessage({
@@ -1558,6 +1562,7 @@ export const useChatsStore = defineStore('chats', () => {
         maxAgentRounds: targetChat.maxAgentRounds ?? 10,
         mode: targetChat.mode || 'chat',
         chatWorkingPath: (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null,
+        externalWorkingPath: targetChat.workingPath || null,
         aiDocEnabled: isAiDocEnabledForChat(targetChat),
         modeTransitionPending: targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null,
         userAgentId: targetChat.userAgentId || null,
