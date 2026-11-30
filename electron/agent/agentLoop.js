@@ -588,6 +588,8 @@ class AgentLoop {
       parentAgentId:      this.config.systemAgentId || this._lastAgentPrompts?.systemAgentId || null,
       parentLoopConfig:   this.config,
       parentAgentPrompts: this._lastAgentPrompts || {},
+      mcpServers:         this.mcpServers || [],
+      httpTools:          this.httpTools || [],
       depth:              this.config._subagentDepth ?? 0,
     }
   }

@@ -200,7 +200,7 @@ describe('applyAnthropicPromptCaching', () => {
 it('sends cache breakpoints on the final Anthropic messages after pruning', async () => {
   const loop = new AgentLoop({
     provider: { type: 'anthropic', apiKey: 'test', baseURL: 'http://localhost:1', model: 'claude-test' },
-    modelContextWindow: 100000,
+    modelContextWindow: 2500, // small enough that the old result has to be shortened
     dataPath: tmpdir(),
     aiDocEnabled: false,
   })

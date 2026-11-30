@@ -195,16 +195,29 @@ describe('SubAgentManager.dispatch', () => {
     }
   })
 
-  it('passes empty mcpServers + httpTools + null ragContext (sub-agent is isolated)', async () => {
-    const mgr = new SubAgentManager()
-    await mgr.dispatch({ task: 'go' }, vi.fn(), makeParentContext())
-
-    const args = stubRun.mock.calls[0]
+  const mcpServers = [{ id: 'm1', name: 'Tracker' }]
+  const httpTools = [
+    { id: 'get', type: 'http', method: 'GET' }, { id: 'implicit' }, { id: 'post', type: 'http', method: 'POST' },
+    { id: 'note', type: 'prompt' }, { id: 'script', type: 'code' }, { id: 'mail', type: 'smtp' },
+  ]
+  async function toolArgs(input) {
+    await new SubAgentManager().dispatch(input, vi.fn(), makeParentContext({ mcpServers, httpTools }))
     // signature: (messages, enabledAgents, enabledSkills, onChunk, attachments, agentPrompts, mcp, http, rag)
-    expect(args[6]).toEqual([])    // mcpServers
-    expect(args[7]).toEqual([])    // httpTools
+    return stubRun.mock.calls[0]
+  }
+
+  it('gives a sub-agent the tools and MCP servers its parent has', async () => {
+    const args = await toolArgs({ task: 'go' })
+    expect(args[6]).toEqual(mcpServers)
+    expect(args[7]).toEqual(httpTools)
     expect(args[8]).toBeNull()      // ragContext
     expect(args[4]).toEqual([])    // attachments
+  })
+
+  it('gives a read-only sub-agent only the tools that cannot change anything', async () => {
+    const args = await toolArgs({ task: 'go', readonly: true })
+    expect(args[6]).toEqual([])
+    expect(args[7].map(tool => tool.id)).toEqual(['get', 'implicit', 'note'])
   })
 
   it('returns success + extracted final text on a successful run', async () => {

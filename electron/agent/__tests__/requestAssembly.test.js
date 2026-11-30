@@ -40,6 +40,16 @@ describe('assigned task', () => {
   })
 })
 
+describe('sub-agent context', () => {
+  it('carries the tools and MCP servers of the running agent', async () => {
+    const { loop } = openAiLoop()
+    const mcp = [{ id: 'm1', name: 'Tracker' }]
+    const http = [{ id: 'logs', name: 'Logs', method: 'GET' }]
+    await loop.run([{ role: 'user', content: 'hi' }], [], [], () => {}, undefined, {}, mcp, http)
+    expect(loop._buildSubagentParentContext()).toMatchObject({ mcpServers: mcp, httpTools: http })
+  })
+})
+
 describe('retrieval query', () => {
   it('uses what the user typed, not the handoff text of the last message', async () => {
     const spy = vi.spyOn(spb, 'resolveMemoryContentForPrompt').mockResolvedValue(null)

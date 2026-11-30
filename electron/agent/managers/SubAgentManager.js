@@ -11,6 +11,8 @@
  *     2. `subagentSuffix`    — appended to system prompt with HARD RULES
  *                              (no @mentions, no questions, your reply IS the result)
  *     3. `_subagentDepth`    — incremented; depth>=1 dispatch is rejected
+ *   It also gets the parent's MCP servers and user-defined tools (read-only
+ *   dispatches get only those that cannot change anything).
  *
  * There is intentionally NO "specialization" enum. A sub-agent is just a
  * focused instance of the parent agent, scoped to one subtask. The parent's
@@ -59,6 +61,12 @@ You are running as a focused sub-agent dispatched by the main agent. The block a
 
 const SUBAGENT_SUFFIX_READONLY_EXTRA = `
 - **Read-only mode.** Do NOT modify any file. \`file_operation\` may be used only in \`read\` / \`list\` / \`glob\` / \`grep\` modes — \`write\` and \`edit\` modes are forbidden for this dispatch.`
+
+// A read-only sub-agent keeps only tools that cannot change anything: GET requests and prompt templates.
+function _canOnlyRead(tool) {
+  const type = tool.type || 'http'
+  return type === 'prompt' || (type === 'http' && (tool.method || 'GET').toUpperCase() === 'GET')
+}
 
 function _buildSuffix(readonly) {
   return readonly ? SUBAGENT_SUFFIX_BASE + SUBAGENT_SUFFIX_READONLY_EXTRA : SUBAGENT_SUFFIX_BASE
@@ -118,7 +126,7 @@ class SubAgentManager {
         properties: {
           task:         { type: 'string',  description: 'Clear description of what the sub-agent should do. This becomes the sub-agent\'s user message.' },
           context:      { type: 'string',  description: 'Optional relevant context the sub-agent needs (file paths, prior findings, constraints).' },
-          readonly:     { type: 'boolean', description: 'If true, sub-agent cannot run shell, write/edit files, or update memory. Use for pure research / review tasks. Default false.' },
+          readonly:     { type: 'boolean', description: 'If true, sub-agent cannot run shell, write/edit files, update memory, or use tools that change anything (MCP included). Use for pure research / review tasks. Default false.' },
           todo_id:      { type: 'number',  description: 'Optional: todo item ID to mark as completed when this sub-agent finishes.' },
           todo_chat_id: { type: 'string',  description: 'Optional: chatId scope of the todo item (required when todos were created with a custom chatId).' },
         },
@@ -183,13 +191,13 @@ class SubAgentManager {
    *                                  parent's msg.content (prevents @mention
    *                                  bleed in group chat).
    * @param {object} parentContext    { chatId, parentAgentId, parentLoopConfig,
-   *                                    parentAgentPrompts, depth }
+   *                                    parentAgentPrompts, mcpServers, httpTools, depth }
    *                                  Injected by AgentLoop's dispatch_subagent
    *                                  tool-execution sites — see agentLoop.js.
    */
   async dispatch(input, onChunk, parentContext = {}) {
     const { task, context = '', readonly = false } = input
-    const { chatId, parentAgentId, parentLoopConfig, parentAgentPrompts, depth } = parentContext
+    const { chatId, parentAgentId, parentLoopConfig, parentAgentPrompts, mcpServers = [], httpTools = [], depth } = parentContext
 
     // ── Depth guard: no nested sub-agents (cost / runaway protection) ───────
     if ((depth ?? 0) >= 1) {
@@ -284,7 +292,7 @@ class SubAgentManager {
           return { __cancelled: true }
         }
 
-        // No attachments, no MCP / http tools, no RAG context.
+        // The parent's tools, but no attachments and no RAG context.
         return await loop.run(
           messages,
           subLoopConfig.enabledAgents || [],
@@ -292,8 +300,8 @@ class SubAgentManager {
           wrappedOnChunk,
           [],     // currentAttachments
           subAgentPrompts,
-          [],     // mcpServers — explicitly excluded for sub-agents
-          [],     // httpTools  — explicitly excluded for sub-agents
+          readonly ? [] : mcpServers,
+          readonly ? httpTools.filter(_canOnlyRead) : httpTools,
           null,   // ragContext
         )
       })

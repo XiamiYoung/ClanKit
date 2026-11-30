@@ -114,6 +114,15 @@ describe('added agentic scenarios', () => {
     expect(requests.at(-1).input.messages.at(-1).content).toBe(JSON.stringify(order.at(-2).response))
   })
 
+  it('P17 uses a window real small models have and shards that read like logs', () => {
+    expect(item('P17').input.scenario.contextWindow).toBe(32000)
+    for (const { response } of chain().order) {
+      const lines = response.audit_log.split('\n')
+      expect(lines.length).toBeGreaterThan(40)
+      for (const line of lines) expect(line).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ [a-z-]+ (INFO|WARN|ERROR) /)
+    }
+  })
+
   it('P17 checks the aggregate over every shard', () => {
     const shards = chain().rules
     const expected = item('P17').expectedOutput.checks.task_correct[0].content

@@ -25,6 +25,25 @@ function supportsNativeCompaction(model) {
   return major > 4 || (major === 4 && Number(match[2] || 0) >= 6)
 }
 
+const CLEARED_RESULT = '[Old tool result cleared] Removed to save context. If you still need it, call the tool again, and write down what you need from new results before they are cleared too.'
+
+// Added to the newest result while the older ones are still there to be written down.
+const CLEAR_WARNING = '[Context is filling up: older tool results will soon be removed. Write down now, in your reply or a working file, what you still need from them.]'
+
+// Replacing a shorter result would free next to nothing and lose receipts, paths and the like.
+const MIN_CLEARABLE_CHARS = 500
+
+const isClearable = content => (typeof content === 'string' ? content : JSON.stringify(content) || '').length > MIN_CLEARABLE_CHARS
+
+const toolResults = message => message.role === 'tool' ? [message]
+  : message.role === 'user' && Array.isArray(message.content) ? message.content.filter(block => block.type === 'tool_result') : []
+
+/** The message with `change` applied to the content of each tool result it carries. */
+function mapToolResults(message, change) {
+  if (message.role === 'tool') return { ...message, content: change(message.content) }
+  return { ...message, content: message.content.map(block => block.type === 'tool_result' ? { ...block, content: change(block.content) } : block) }
+}
+
 // A tool result travels as a user message; cutting there would separate it from its call.
 const startsUserTurn = message => message.role === 'user' &&
   !(Array.isArray(message.content) && message.content.some(block => block?.type === 'tool_result'))
@@ -43,6 +62,7 @@ class ContextManager {
     this.cacheCreationInputTokens = 0
     this.cacheReadInputTokens = 0
     this.compactionCount = 0
+    this.warnedBeforeClearing = false
   }
 
   /** Update usage from an API response */
@@ -121,16 +141,20 @@ class ContextManager {
   }
 
   /**
-   * Two-stage tool result pruning to reduce context before compaction.
+   * Two-stage tool result pruning to reduce context before compaction. Nothing is touched while there
+   * is room (known window).
    * Stage 1 (soft trim): large tool results → keep head + tail, remove middle.
-   * Stage 2 (hard clear): if still too big → replace old tool results with placeholder.
+   * Stage 2 (hard clear): if still too big → replace the oldest large results with a placeholder until
+   * there is room again. Before that, the newest result carries a one-time note to write things down.
    * Protects last KEEP_LAST_ASSISTANTS assistant messages from any pruning.
    */
   pruneToolResults(messages) {
     const SOFT_TRIM_THRESHOLD_CHARS = 4000
     const HEAD_CHARS = 1500
     const TAIL_CHARS = 1500
+    const WARN_RATIO = 0.35
     const HARD_CLEAR_RATIO = 0.5
+    const CLEAR_TARGET_RATIO = 0.4
     const KEEP_LAST_ASSISTANTS = 3
     const CHARS_PER_TOKEN = 4
 
@@ -150,9 +174,14 @@ class ContextManager {
     }
 
     const msgs = messages.slice()
+    const sizeOf = list => list.reduce((sum, m) => sum + JSON.stringify(m).length, 0)
+    const maxChars = this.hasKnownContext ? this.maxContextTokens * CHARS_PER_TOKEN : null
+    // Rewriting history costs the model facts and the provider its prompt cache, so it waits until room
+    // runs short. With an unknown window nobody can tell, and large old results are always shortened.
+    const trimUntil = !maxChars || sizeOf(msgs) >= maxChars * HARD_CLEAR_RATIO ? cutoffIdx : 0
 
     // Stage 1: soft trim large tool results before cutoff
-    for (let i = 0; i < cutoffIdx; i++) {
+    for (let i = 0; i < trimUntil; i++) {
       const msg = msgs[i]
       if (msg.role !== 'tool' && !(msg.role === 'user' && Array.isArray(msg.content))) continue
 
@@ -185,22 +214,29 @@ class ContextManager {
     // Stage 2: hard clear if total chars still over threshold.
     // Skip stage 2 entirely when window is unknown — stage 1 soft trim already happened.
     if (!this.hasKnownContext) return msgs
-    const totalChars = msgs.reduce((sum, m) => sum + JSON.stringify(m).length, 0)
-    const maxChars = this.maxContextTokens * CHARS_PER_TOKEN
-    if (totalChars / maxChars < HARD_CLEAR_RATIO) return msgs
-
-    for (let i = 0; i < cutoffIdx; i++) {
-      const msg = msgs[i]
-      if (msg.role === 'user' && Array.isArray(msg.content)) {
-        const hasToolResult = msg.content.some(b => b.type === 'tool_result')
-        if (hasToolResult) {
-          msgs[i] = { ...msg, content: msg.content.map(b =>
-            b.type === 'tool_result' ? { ...b, content: '[Old tool result cleared]' } : b
-          )}
-        }
+    let totalChars = sizeOf(msgs)
+    let clearedAny = false
+    if (totalChars >= maxChars * HARD_CLEAR_RATIO) {
+      for (let i = 0; i < cutoffIdx && totalChars >= maxChars * CLEAR_TARGET_RATIO; i++) {
+        if (!toolResults(msgs[i]).some(result => isClearable(result.content))) continue
+        const before = JSON.stringify(msgs[i]).length
+        msgs[i] = mapToolResults(msgs[i], content => isClearable(content) ? CLEARED_RESULT : content)
+        totalChars -= before - JSON.stringify(msgs[i]).length
+        clearedAny = true
       }
-      if (msg.role === 'tool') {
-        msgs[i] = { ...msg, content: '[Old tool result cleared]' }
+    }
+
+    // The placeholder of a cleared result gives the same advice, so the note is only needed before that.
+    if (!clearedAny && !this.warnedBeforeClearing && totalChars >= maxChars * WARN_RATIO &&
+        msgs.some(m => toolResults(m).some(result => isClearable(result.content)))) {
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const newest = toolResults(msgs[i]).at(-1)
+        if (!newest || typeof newest.content !== 'string') continue
+        msgs[i] = mapToolResults(msgs[i], content => content === newest.content ? `${content}
+
+${CLEAR_WARNING}` : content)
+        this.warnedBeforeClearing = true
+        break
       }
     }
 

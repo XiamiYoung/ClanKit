@@ -148,7 +148,8 @@ export function useChunkHandler({
     // A future iteration can render sub-agent activity in a nested folded
     // panel; for now, drop them silently. The full subagent text is still
     // returned to the parent agent's tool_result for downstream reasoning.
-    if (chunk && chunk.subagentId) {
+    // Permission requests pass: the sub-agent waits until the user answers.
+    if (chunk && chunk.subagentId && chunk.type !== 'permission_request') {
       return
     }
 

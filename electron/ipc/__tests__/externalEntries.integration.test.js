@@ -143,6 +143,13 @@ it('replays a stored image in a messaging chat, unless the model rejected it', a
   }
 })
 
+it('asks an agent that revised its work to hand it back for another check', () => {
+  const messages = [{ role: 'assistant', content: '[Bo]: please fix it' }]
+  require('../agent').handOver(messages, 'Ada', '@Bo')
+  expect(messages[0].content).toContain('revised')
+  expect(messages[0].content).toContain('end your turn with @Bo')
+})
+
 it('keeps an agent\'s own tool calls as data and hides them from another agent', async () => {
   const own = { role: 'assistant', content: 'mine', _agentId: 'a1', toolCalls: [{ name: 't', input: {}, output: 'OWN', ok: true }] }
   const toolOnly = { role: 'assistant', content: '', _agentId: 'a1', toolCalls: [{ name: 't', input: {}, output: 'ONLY', ok: true }] }

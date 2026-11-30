@@ -72,6 +72,18 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('useChunkHandler', () => {
+  it('shows a sub-agent permission request and drops its other chunks', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+    const sub = { agentId: 'a1', subagentId: 'sub:a1:x' }
+    handleChunk('chat1', { ...sub, type: 'text', text: 'private sub-agent text' })
+    handleChunk('chat1', { ...sub, type: 'permission_request', blockId: 'b1', toolName: 'file_operation', command: 'file_operation:write' })
+    const message = mockChatsStore.chats[0].messages[0]
+    expect(message.segments).toEqual([expect.objectContaining({ type: 'permission', blockId: 'b1', status: 'pending' })])
+    expect(message.content || '').not.toContain('private')
+    expect(mockChatsStore.markPermissionPending).toHaveBeenCalledWith('chat1')
+  })
+
   it('records a completed manual summary as a checkpoint for its agent only', () => {
     const { handleChunk } = createHandler()
     handleChunk('chat1', {
