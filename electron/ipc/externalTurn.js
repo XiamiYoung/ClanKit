@@ -1,10 +1,27 @@
 /**
- * What an external member is sent. Its native session already holds everything it was sent before and
- * everything it said, so a turn carries only the messages it has not seen.
+ * Turns of members driven by an external tool (Claude Code, Codex). The tool's native session already
+ * holds everything it was sent before and everything it said, so a turn carries only the messages it
+ * has not seen.
  */
 const crypto = require('crypto')
+const fs = require('fs')
+const { createSessionStore } = require('../agent/external/sessionStore')
 
 const MAX_DELIVERED = 1000
+const TOOL_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex' }
+
+const isExternalAgent = agent => Object.hasOwn(TOOL_NAMES, agent?.runtime || '')
+
+// Replaced by tests, which run without the tools installed.
+const deps = {
+  createRunner: options => require('../agent/external').createExternalRunner(options),
+}
+
+/** Entry points without a chat window cannot show an external member's permission requests. */
+function assertBuiltinRuntime(agent) {
+  if (!isExternalAgent(agent)) return
+  throw new Error(`Agent "${agent.name}" is driven by ${TOOL_NAMES[agent.runtime]} and can only be used in a chat window.`)
+}
 
 const sha1 = text => crypto.createHash('sha1').update(text).digest('hex')
 
@@ -44,7 +61,8 @@ function buildExternalInput({ messages, agentId, agentName, roster = [], deliver
   const attachments = []
 
   for (const message of messages || []) {
-    if (message.role !== 'user' && message.role !== 'assistant') continue
+    // Compaction summaries belong to the agent that requested them.
+    if (message.compaction || (message.role !== 'user' && message.role !== 'assistant')) continue
     const own = message.role === 'assistant' && authorOf(message) === agentId
     const content = textOf(own ? message.content : (message._peerContent ?? message.content)).trim()
     if (!content) continue
@@ -71,4 +89,105 @@ function buildExternalInput({ messages, agentId, agentName, roster = [], deliver
   }
 }
 
-module.exports = { buildExternalInput, fingerprint }
+function failure(code, message) {
+  return Object.assign(new Error(message), { code })
+}
+
+function workingFolder(chatMeta) {
+  const folder = chatMeta.externalWorkingPath || chatMeta.chatWorkingPath
+  if (!folder) throw failure('no_working_folder', 'Set a working folder for this chat before using this member.')
+  let isDirectory = false
+  try { isDirectory = fs.statSync(folder).isDirectory() } catch {}
+  if (!isDirectory) throw failure('no_working_folder', `The working folder does not exist: ${folder}`)
+  return folder
+}
+
+/** What the orchestrator asks of this member for this turn, beyond the conversation itself. */
+function turnNotes(run) {
+  const notes = []
+  if (run.assignedTask) notes.push(`[Your assigned task for this turn: ${run.assignedTask}]`)
+  if (run.guidance) notes.push(run.guidance)
+  if (run.isGroup) {
+    const others = run.roster.filter(member => member.id !== run.agentId).map(member => `@${member.name}`).join(' or ')
+    notes.push(`[Write only your own reply. If you expect a member to answer or to check your work, end with ${others}. Otherwise mention nobody.]`)
+  }
+  return notes
+}
+
+const uniqueFiles = files => [...new Map(files.map(file => [file.id || file.path || file.name, file])).values()]
+
+/**
+ * Run one reply of an external member. The runner is registered like an agent loop, so stop and
+ * permission answers reach it. `emit` sends a chunk to the chat window.
+ */
+async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit, registry }) {
+  const { agentId, agentName, external } = run
+  const key = `${chatId}:${agentId}`
+  const send = chunk => emit({ ...chunk, agentId, agentName })
+  const cancelled = () => registry.isChatCancelled(chatId)
+  let text = ''
+  let noticeLength = 0
+  let runner = null
+  const onChunk = chunk => {
+    if (chunk.type === 'text') text += chunk.text || ''
+    send(chunk)
+  }
+  // A notice alone is not a reply.
+  const result = (success, error) => ({
+    agentId, agentName, success, ...(error ? { error } : {}), text: text.length > noticeLength ? text : '',
+  })
+
+  try {
+    if (registry.consumePendingStop(chatId) || cancelled()) return result(false, 'Cancelled before start')
+    const cwd = workingFolder(chatMeta)
+    const store = createSessionStore(dataDir)
+    const providerId = external.providerId || null
+    const model = external.model || null
+    const record = store.get(chatId, agentId)
+    const reusable = !!record && record.backend === external.backend && record.cwd === cwd &&
+      (record.providerId || null) === providerId && (record.model || null) === model
+
+    runner = deps.createRunner({
+      backend: external.backend, cwd, mode: external.mode || null, model, providerId,
+      sessionId: reusable ? record.sessionId : null, config, onChunk,
+    })
+    const steered = []
+    registry.registerLoop(key, runner, { chatId, agentId, agentName, isGroup: run.isGroup, external: true, steered })
+
+    const { sessionId, resumed } = await runner.open()
+    if (cancelled()) return result(false, 'Cancelled')
+    send({ type: 'steering_support', supported: !!runner.supportsSteering })
+    if (record && !resumed) {
+      onChunk({ type: 'text', text: '_The previous session could not be continued, so a new one was started with the chat history._\n\n' })
+      noticeLength = text.length
+    }
+
+    const input = buildExternalInput({
+      messages: run.messages, agentId, agentName, roster: run.roster, isGroup: run.isGroup,
+      delivered: resumed ? record.delivered : [], isNewSession: !resumed,
+    })
+    if (!input.text) return result(true)
+
+    const { stopReason } = await runner.prompt(
+      [input.text, ...turnNotes(run)].join('\n\n'),
+      uniqueFiles([...input.attachments, ...(run.attachments || [])]),
+    )
+    store.set(chatId, agentId, {
+      backend: external.backend, sessionId, cwd, providerId, model,
+      delivered: [...input.delivered, ...steered].slice(-MAX_DELIVERED),
+    })
+    return stopReason === 'cancelled' ? result(false, 'Cancelled') : result(true)
+  } catch (error) {
+    if (cancelled()) return result(false, 'Cancelled')
+    send({ type: 'agent_error', errorCode: error.code || 'unknown', error: error.message })
+    return result(false, error.message)
+  } finally {
+    if (runner) {
+      registry.unregisterLoop(key)
+      await runner.dispose().catch(() => {})
+    }
+    send({ type: 'agent_end' })
+  }
+}
+
+module.exports = { buildExternalInput, fingerprint, isExternalAgent, assertBuiltinRuntime, runExternalMember, deps }

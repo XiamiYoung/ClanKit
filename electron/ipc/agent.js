@@ -28,6 +28,7 @@ const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
 const { HistoryIndex } = require('../memory/HistoryIndex')
 const { accumulateUsage } = require('./store')
+const { isExternalAgent, assertBuiltinRuntime, runExternalMember } = require('./externalTurn')
 const { utilityUsage } = require('../agent/core/utilityUsage')
 const { buildExtractionInput } = require('../agent/core/memoryWindow')
 const { getInstance: getChatStore } = require('../chat/ChatStore')
@@ -710,6 +711,7 @@ async function retrieveKnowledge(knowledgeConfig, query) {
  * assembly, loaded from disk. `userId` stands for the sender, who is not the app's owner.
  */
 async function buildExternalContext({ agent, groupIds = [], messages, userId, config }) {
+  assertBuiltinRuntime(agent)
   const { loadSkillPrompts } = require('./skills')
   const allData = {
     agents: normalizeAgents(ds.readAgentsCompat()),
@@ -733,6 +735,20 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
   return respondingIds.map(pid => {
     const agent = agentsById[pid]
     if (!agent) return null
+
+    // The tool brings its own model, instructions and tools: none of the agent's own are assembled.
+    if (isExternalAgent(agent)) {
+      return {
+        agentId:   pid,
+        agentName: agent.name,
+        external:  { backend: agent.runtime, mode: agent.runtimeMode || null, model: agent.runtimeModel || null, providerId: agent.runtimeProviderId || null },
+        roster:    groupIds.map(id => agentsById[id]).filter(Boolean).map(a => ({ id: a.id, name: a.name, description: a.description || '' })),
+        isGroup:   groupIds.length > 1,
+        enabledSkills: [],
+        agentPrompts: {},
+        messages:  rawMessages,
+      }
+    }
 
     const agentCfg = { ...baseCfg }
 
@@ -852,6 +868,16 @@ function _buildIdentityAwareMessages(rawMessages, currentSysId, currentUsrId, ag
     const result = { role: m.role, content, ..._files(m) }
     return result
   })
+}
+
+const _externalRegistry = { registerLoop, unregisterLoop, consumePendingStop, isChatCancelled }
+
+/** Send an external member's chunk to the chat window, with the same notification as builtin agents. */
+function _sendExternalChunk(event, chatId, chunk, config) {
+  if (!event.sender.isDestroyed()) event.sender.send('agent:chunk', { chatId, chunk })
+  if (chunk.type === 'permission_request') {
+    notifier.notifyPermissionRequest({ chatId, agentName: chunk.agentName, toolName: chunk.toolName, config })
+  }
 }
 
 // Register memory:* IPC handlers now that runMemoryExtraction is defined
@@ -1249,6 +1275,14 @@ ipcMain.handle('agent:run-additional', async (event, {
   }
 
   const promises = filteredRuns.map(run => {
+    if (run.external) {
+      return runExternalMember({
+        run: { ...run, messages: baseMessages, attachments: currentAttachments || [] },
+        chatId, chatMeta: meta, config: groupCfg, dataDir: ds.paths().DATA_DIR,
+        emit: chunk => _sendExternalChunk(event, chatId, chunk, groupCfg),
+        registry: _externalRegistry,
+      })
+    }
     const loopKey = `${chatId}:${run.agentId}`
     const loopConfig = { ...(run.config || groupCfg), agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }
     loopConfig.sandboxConfig       = groupCfg.sandboxConfig || DEFAULT_CONFIG.sandboxConfig
@@ -2912,6 +2946,15 @@ ipcMain.handle('agent:send-message', async (event, {
     }
 
     const promises = runList.map(run => {
+      if (run.external) {
+        return runExternalMember({
+          // The conversation as recorded, not the per-agent view built for model requests.
+          run: { ...run, messages: [...trackMessages], attachments, assignedTask: run.agentPrompts?.assignedTask || null },
+          chatId, chatMeta: targetChatMeta, config: fullCfg, dataDir: ds.paths().DATA_DIR,
+          emit: chunk => _sendExternalChunk(event, chatId, chunk, fullCfg),
+          registry: _externalRegistry,
+        })
+      }
       const loopKey = `${chatId}:${run.agentId}`
       const loopConfig = _normalizeLoopConfig({ ...run.config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }, run.agentId)
       loopConfig.sandboxConfig = fullCfg.sandboxConfig || { defaultMode: 'sandbox', sandboxAllowList: [] }
@@ -3175,6 +3218,7 @@ ipcMain.handle('agent:send-message', async (event, {
       _handOver(seqApiMessages, agent.name, otherNames, guidance)
 
       const roundRuns = _buildAgentRuns([pid], groupIdsArr, fullCfg, seqApiMessages, targetChatMeta, allData)
+        .map(run => (run.external ? { ...run, guidance } : run))
       _injectSkillsIntoRuns(roundRuns, allLoadedSkills)
       await runGroupRound(roundRuns, seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
 
@@ -3293,7 +3337,7 @@ ipcMain.handle('agent:send-message', async (event, {
       if (!isGroup) {
         const singleId = respondingIds[0]
         const agent = agentsById[singleId]
-        if (agent) {
+        if (agent && !isExternalAgent(agent)) {
           const resolvedProvider = agent.providerId || fullCfg.defaultProvider || 'anthropic'
           const isActive = _isProviderActive(fullCfg, resolvedProvider)
           if (!isActive) {
@@ -3475,10 +3519,12 @@ ipcMain.handle('agent:send-message', async (event, {
 
       // Memory extraction
       const prevCount = lastExtractedMsgCount.get(chatId) || 0
-      if ((messages || []).length - prevCount >= 10 && agentRuns.length > 0) {
+      // External members keep their own memory.
+      const builtinRuns = agentRuns.filter(r => !r.external)
+      if ((messages || []).length - prevCount >= 10 && builtinRuns.length > 0) {
         lastExtractedMsgCount.set(chatId, (messages || []).length)
-        const groupParticipants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-        runMemoryExtraction(event, chatId, trackMessages, fullCfg, agentRuns[0].agentPrompts || {}, groupParticipants, prevCount)
+        const groupParticipants = builtinRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
+        runMemoryExtraction(event, chatId, trackMessages, fullCfg, builtinRuns[0].agentPrompts || {}, groupParticipants, prevCount)
       }
 
       if (!event.sender.isDestroyed()) {

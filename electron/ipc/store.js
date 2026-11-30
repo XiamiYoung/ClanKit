@@ -8,6 +8,7 @@ const { ipcMain } = require('electron')
 const { logger } = require('../logger')
 const ds = require('../lib/dataStore')
 const safeStorageHelper = require('../lib/safeStorageHelper')
+const { createSessionStore } = require('../agent/external/sessionStore')
 
 // Detect plaintext credentials on disk so first-startup-after-upgrade can
 // transparently re-write config.json in encrypted form. Idempotent — once all
@@ -117,6 +118,7 @@ function register({ DEFAULT_CONFIG }) {
   ipcMain.handle('store:delete-chat', async (_, chatId) => {
     if (!chatId) return false
     _chatStore().deleteChat(chatId)
+    createSessionStore(ds.paths().DATA_DIR).removeChat(chatId)
     return true
   })
 
