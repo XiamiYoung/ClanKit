@@ -656,7 +656,7 @@
                       v-model="selectedProvider.alias"
                       type="text"
                       maxlength="20"
-                      :placeholder="selectedProvider.name"
+                      :placeholder="configStore.getProviderDisplayName({ ...selectedProvider, alias: '' })"
                       class="field"
                     />
                     <p class="hint">{{ t('config.providerAliasHint') }}</p>
@@ -965,6 +965,7 @@
                         <span v-if="opt.freeInfo" class="ap-badge" :class="opt.freeInfo.badge">{{ t(opt.freeInfo.labelKey) }}</span>
                         <a v-if="opt.apiKeyUrl" href="#" class="ap-apikey-link" @click.stop.prevent="openUrl(opt.apiKeyUrl)">{{ t('onboarding.getApiKey') }} →</a>
                       </div>
+                      <p v-if="opt.note" class="ap-provider-note">{{ opt.note }}</p>
                     </button>
                   </div>
                   <div v-if="addProviderPreset === 'custom'" class="form-group" style="margin-top: 0.875rem;">
@@ -4020,7 +4021,7 @@ const providerPresetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'claude_subscription', label: 'Claude subscription' },
   { value: 'openai_official', label: 'OpenAI API' },
-  { value: 'openai_chatgpt', label: 'ChatGPT Plan' },
+  { value: 'openai_chatgpt', label: 'ChatGPT subscription' },
   { value: 'openai', label: 'OpenAI Compatible' },
   { value: 'openrouter', label: 'OpenRouter' },
   { value: 'deepseek', label: 'DeepSeek（深度求索）' },
@@ -4041,7 +4042,8 @@ const addProviderListOptions = computed(() => providerPresetOptions.map(opt => {
   const preset = configStore.PROVIDER_PRESETS[opt.value] || {}
   return {
     ...opt,
-    label: opt.value === 'claude_subscription' ? t('claudeSubscription.name') : opt.label,
+    label: preset.copyKey ? t(`${preset.copyKey}.name`) : opt.label,
+    note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : '',
     freeInfo: preset.freeInfo || null,
     apiKeyUrl: preset.apiKeyUrl || null,
   }
@@ -4057,7 +4059,7 @@ const PROVIDER_CHINESE_NAMES = {
 }
 
 function providerDisplayLabel(provider) {
-  const base = provider.alias || provider.name
+  const base = configStore.getProviderDisplayName(provider)
   const cn = PROVIDER_CHINESE_NAMES[provider.type]
   return cn ? `${base}（${cn}）` : base
 }
@@ -7933,6 +7935,13 @@ async function checkKnowledgeModelIfNeeded() {
   border-color: var(--accent);
   background: var(--accent-light);
   box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.ap-provider-note {
+  margin: 0.375rem 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  text-align: left;
 }
 .ap-provider-top {
   display: flex;

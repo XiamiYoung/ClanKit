@@ -93,6 +93,7 @@
                       <span v-if="opt.recommended" class="sw-badge recommended">{{ t('onboarding.recommendedBadge') }}</span>
                       <span v-if="opt.freeInfo" class="sw-badge" :class="opt.freeInfo.badge">{{ t(opt.freeInfo.labelKey) }}</span>
                     </div>
+                    <p v-if="opt.note" class="sw-provider-note">{{ opt.note }}</p>
                   </button>
                 </div>
               </div>
@@ -582,7 +583,8 @@ const providerOptions = computed(() => {
     const preset = PROVIDER_PRESETS[type]
     return {
       value: type,
-      label: type === 'qwen' ? 'Qwen（通义千问）'
+      label: preset.copyKey ? t(`${preset.copyKey}.name`)
+           : type === 'qwen' ? 'Qwen（通义千问）'
            : type === 'glm' ? 'GLM（智谱清言）'
            : type === 'moonshot' ? 'Moonshot / Kimi（月之暗面）'
            : type === 'doubao' ? 'Doubao（豆包）'
@@ -590,6 +592,7 @@ const providerOptions = computed(() => {
            : preset.name,
       recommended: type === recommendedProvider.value,
       freeInfo: preset.freeInfo,
+      note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : '',
     }
   })
 })
@@ -1903,6 +1906,7 @@ watch(step, (val) => {
 .sw-provider-item.selected { border-color: #6366F1; background: #1E1E30; }
 
 .sw-provider-top { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.sw-provider-note { margin: 0.375rem 0 0; color: #9CA3AF; font-size: var(--fs-small); line-height: 1.5; text-align: left; }
 
 .sw-provider-name { font-size: var(--fs-body, 0.9375rem); font-weight: 500; color: #FFFFFF; }
 

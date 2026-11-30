@@ -685,7 +685,7 @@ function getMsgAssistantProviderModel(msg) {
   if (!providerId && !modelId) return ''
   const providers = configStore.config?.providers || []
   const found = providers.find(p => p.id === providerId || p.type === providerId)
-  const providerName = found?.alias || found?.name || found?.type || providerId || ''
+  const providerName = found ? configStore.getProviderDisplayName(found) : providerId || ''
   const modelShort = modelId ? modelId.split('/').pop().split(':')[0] : ''
   if (providerName && modelShort) return `${providerName} / ${modelShort}`
   return providerName || modelShort

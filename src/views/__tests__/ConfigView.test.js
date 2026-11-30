@@ -17,6 +17,7 @@ vi.mock('../../stores/config', () => ({
     },
     loadConfig: vi.fn(),
     saveConfig: vi.fn(),
+    getProviderDisplayName: provider => provider.alias || provider.name,
   }),
 }))
 vi.mock('../../stores/models', () => ({

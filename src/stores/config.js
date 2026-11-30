@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, toRaw } from 'vue'
 import { storage } from '../services/storage'
 import { v4 as uuidv4 } from 'uuid'
+import { en, zh } from '../i18n'
 
 export const PROVIDER_PRESETS = {
   anthropic: {
@@ -14,8 +15,8 @@ export const PROVIDER_PRESETS = {
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
     freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' },
   },
-  claude_subscription: { name: 'Claude subscription', type: 'claude_subscription', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
-  openai_chatgpt: { name: 'ChatGPT Plan', type: 'openai_chatgpt', auth: 'oauth', defaultBaseURL: 'https://api.openai.com/v1', defaultAuthBaseURL: 'https://auth.openai.com', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' } },
+  claude_subscription: { name: 'Claude subscription', copyKey: 'claudeSubscription', type: 'claude_subscription', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
+  openai_chatgpt: { name: 'ChatGPT subscription', copyKey: 'chatgpt', type: 'openai_chatgpt', auth: 'oauth', defaultBaseURL: 'https://api.openai.com/v1', defaultAuthBaseURL: 'https://auth.openai.com', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
   openai_official: {
     name: 'OpenAI API',
     type: 'openai_official',
@@ -430,14 +431,19 @@ export const useConfigStore = defineStore('config', () => {
   const isVoiceCallActive = computed(() => config.value.voiceCall?.isActive === true)
   const language = computed(() => config.value.language || 'en')
 
-  /** Get user-facing display name for a provider (alias → name → type) */
+  /**
+   * Get user-facing display name for a provider (alias → name → type). Subscription providers are
+   * named in the app language, whatever name they were saved under.
+   */
   function getProviderDisplayName(providerOrId) {
     let p = providerOrId
     if (typeof p === 'string') {
       p = config.value.providers?.find(x => x.id === p || x.type === p)
     }
     if (!p) return providerOrId || ''
-    return p.alias || p.name || p.type || ''
+    const copyKey = PROVIDER_PRESETS[p.type]?.copyKey
+    const translated = copyKey && (config.value.language === 'zh' ? zh : en)[copyKey].name
+    return p.alias || translated || p.name || p.type || ''
   }
 
   return {

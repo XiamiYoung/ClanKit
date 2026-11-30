@@ -1995,7 +1995,7 @@ function resolveProviderName(providerId) {
   if (!providerId) return 'anthropic'
   const providers = configStore.config?.providers || []
   const found = providers.find(p => p.id === providerId)
-  if (found) return found.alias || found.name || found.type || providerId
+  if (found) return configStore.getProviderDisplayName(found)
   return providerId
 }
 

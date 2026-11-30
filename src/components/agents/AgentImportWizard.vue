@@ -993,7 +993,7 @@ const activeProviders = computed(() => {
 
 const agentProviders = computed(() => {
   const providers = configStore.config?.providers || []
-  return providers.filter(p => p?.apiKey || p?.type === 'claude_subscription').map(p => ({ type: p.type, label: p.alias || p.name || p.type, id: p.id || p.type }))
+  return providers.filter(p => p?.apiKey || p?.type === 'claude_subscription').map(p => ({ type: p.type, label: configStore.getProviderDisplayName(p), id: p.id || p.type }))
 })
 
 function formatContextWindow(n) {

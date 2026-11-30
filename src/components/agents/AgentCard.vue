@@ -261,7 +261,7 @@ const agentProviderLabel = computed(() => {
   const pid = props.agent.providerId
   if (!pid) return ''
   const provider = configStore.config.providers?.find(p => p.id === pid || p.type === pid)
-  if (provider) return provider.alias || provider.name || provider.type
+  if (provider) return configStore.getProviderDisplayName(provider)
   return PROVIDER_LABELS[pid] || pid.slice(0, 8)
 })
 
