@@ -119,4 +119,4 @@ async function listModels({ executablePath, sdk, env = process.env } = {}) {
   })
 }
 
-module.exports = { checkAccount, checkInit, checkVersion, runPreflight, listModels }
+module.exports = { checkAccount, checkInit, checkVersion, ask, runPreflight, listModels }
