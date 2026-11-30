@@ -742,7 +742,7 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
     const resolvedModel    = perChatOverride?.model    || agent.modelId    || null
 
     const isBuiltinOrDefault = agent.isBuiltin || agent.isDefault
-    const hasGlobalProvider = baseCfg.providers?.some(p => p.apiKey)
+    const hasGlobalProvider = baseCfg.providers?.some(p => p.apiKey || p.type === 'claude_subscription')
     if (!resolvedProvider && !isBuiltinOrDefault && !hasGlobalProvider) return null
     // Non-builtin agents must have a model configured
     if (!isBuiltinOrDefault && !resolvedModel) {
