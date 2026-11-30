@@ -1,6 +1,6 @@
 # External Agent Members (ACP) Implementation Plan: 里程碑 1–3
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task (Native execution, no subagents). Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** execute this plan task by task yourself (no subagents). The superpowers:executing-plans skill is optional: if your tool does not have it, follow the steps below directly (write the test, watch it fail, implement, watch it pass, commit). Its absence is NOT a blocker. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** agent 可以由 Claude Code 或 Codex 驱动，在单聊和群聊里沿用现有 @ 接力。
 
