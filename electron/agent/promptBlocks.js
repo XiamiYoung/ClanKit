@@ -95,4 +95,7 @@ const GUIDELINES = `GUIDELINES:
 
 ${TODO_DISCIPLINE}`
 
-module.exports = { languageRule, coreRules, roleRules, professionalRules, userCardUse, GUIDELINES }
+/** For chats that can only write text. */
+const NO_TOOLS = `NO TOOLS IN THIS CHAT: you cannot read or change files, run commands, browse the web, search memory or reach any external system here. Ignore any instruction above or below that asks you to use a tool. When a request needs one, say that this chat cannot do it; never claim or imply that you did it, and never write a tool call or a tool record as text.`
+
+module.exports = { languageRule, coreRules, roleRules, professionalRules, userCardUse, GUIDELINES, NO_TOOLS }

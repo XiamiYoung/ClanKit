@@ -3075,7 +3075,9 @@ ipcMain.handle('agent:send-message', async (event, {
           if (activeLoop) {
             try { lastContextSnapshots.set(loopKey, activeLoop.getContextSnapshot()) } catch {}
             const _pMetrics  = activeLoop.contextManager.getMetrics()
-            const _pProvider = loopConfig.defaultProvider || loopConfig._resolvedProvider || _detectModelProviderType(loopConfig.customModel) || 'anthropic'
+            // Subscription use must not be counted as metered Anthropic use.
+            const _pProvider = (loopConfig.provider?.type === 'claude_subscription' && loopConfig.provider.type)
+              || loopConfig.defaultProvider || loopConfig._resolvedProvider || _detectModelProviderType(loopConfig.customModel) || 'anthropic'
             const _pModel    = activeLoop.anthropicClient.resolveModel()
             accumulateUsage(chatId, {
               inputTokens:         _pMetrics.inputTokens         || 0,

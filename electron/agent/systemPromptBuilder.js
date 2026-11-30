@@ -220,212 +220,9 @@ function readFileIfExists(filePath) {
 // Boundary between the cacheable part of the system prompt and the rest. Removed before sending.
 const VOLATILE_MARK = '\n<!--volatile-->'
 
-/**
- * Build the system prompt string for an agent.
- *
- * @param {object} config        AgentLoop config (mode, systemPrompt, dataPath, excludedToolNames, etc.)
- * @param {Array}  mcpServers    Active MCP servers from the current run
- * @param {Array}  httpTools     Active HTTP/SMTP/code/prompt tools from the current run
- * @param {Array}  enabledAgents Agent objects toggled on by user
- * @param {Array}  enabledSkills Skill objects toggled on by user
- * @param {object} agentContext  { systemAgentPrompt, userAgentPrompt, systemAgentId, userAgentId,
- *                                 systemAgentName, systemAgentDescription, userAgentName,
- *                                 userAgentDescription, userIdentityCard, groupChatContext, chatHandoverNote,
- *                                 userTexts }
- *
- * userTexts are the user's recent messages, newest first; they decide the reply language.
- * Only userIdentityCard (or the user's name and description) describes the user. The full user persona
- * prompt is never injected: it made agents drift into the user's voice and claim the user's expertise.
- *
- * @param {object} memoryContext { userMd, relevantUserMemory, relevantSystemMemory }
- * @param {object|null} ragContext RAG retrieval results
- * @returns {string} The assembled system prompt
- */
-function buildSystemPrompt(config, mcpServers, httpTools, enabledAgents, enabledSkills, { systemAgentPrompt, userAgentPrompt, systemAgentId, userAgentId, systemAgentName, systemAgentDescription, userAgentName, userAgentDescription, userIdentityCard, groupChatContext, chatHandoverNote, analysisTargetAgentId, analysisTargetAgentName, analysisTargetAgentType, subagentSuffix, userTexts } = {}, memoryContext = {}, ragContext = null) {
-  const _isProductivity = config.mode === 'productivity'
-  const reply = resolveReplyLanguage(userTexts, config.language)
-  const zh = reply === 'zh'
-  const excluded = new Set(config.excludedToolNames || [])
-
-  // Resolve agent name: top-level field (single-agent) or groupChatContext (group agent)
-  const effectiveName = systemAgentName || groupChatContext?.agentName || ''
-  const effectiveDescription = systemAgentDescription || groupChatContext?.agentDescription || ''
-  const globalInstructions = (config.systemPrompt || '').trim()
-  const ownPrompt = effectiveName
-    ? systemAgentPrompt
-    : systemAgentPrompt || globalInstructions || 'You are a versatile AI assistant running in a desktop application. You help users with a wide range of tasks including research, writing, analysis, coding, creative work, file management, and general knowledge.'
-
-  let identity = ''
-  if (effectiveName) {
-    identity = `You are "${effectiveName}"${effectiveDescription ? ` — ${effectiveDescription}` : ''}.`
-    if (ownPrompt) identity += `\n\n${ownPrompt}`
-  } else {
-    identity = ownPrompt
-  }
-  if (globalInstructions && globalInstructions !== ownPrompt) {
-    identity += `\n\n## GLOBAL INSTRUCTIONS (set by the user for every agent)\n${globalInstructions}`
-  }
-  if (effectiveName) {
-    let line = identity
-  // Group chat context: tell the agent about other participants
-  if (groupChatContext?.otherParticipants?.length > 0) {
-    const otherNames = groupChatContext.otherParticipants.map(p => `@${p.name}`).join(', ')
-    line += `\n\n## GROUP CHAT\nYou are in a group conversation with other participants.\n\n**ONE TURN RULE — CRITICAL:** Write ONLY your own single reply for this turn. NEVER write dialogue, lines, or responses on behalf of any other participant. Do NOT simulate a back-and-forth exchange in one message. Each participant speaks for themselves in their own separate turn.\n\n**Turn-passing rule:** Only include @Name if you genuinely need that participant's input to continue. If you do NOT include any @mention, no one else will respond and the conversation ends.\n\n**DEFAULT BEHAVIOR:** If the user directly asked you a question or assigned you a task, answer it yourself and STOP without any @mention unless the user explicitly asked for another participant to join, compare, or continue. In a fresh chat or simple Q&A, the default is to answer the user and end naturally.\n\n**WHEN TO STOP — end your reply WITHOUT any @mention when:**\n- The user directly asked you and you can answer without help\n- The topic has been fully discussed or a consensus/conclusion has been reached\n- You are giving a summary, final answer, or farewell\n- You would just be repeating what has already been said\n- The other participant has clearly wrapped up or said goodbye\n- There is no genuine question or request that needs their input\n- The conversation has naturally come to a close\nDo NOT keep @mentioning just to be polite, to keep the conversation going artificially, or to invite another participant by default. End naturally when the exchange is complete.\n\nOther participants: ${otherNames}`
-    for (const p of groupChatContext.otherParticipants) {
-      line += `\n- @${p.name}${p.description ? `: ${p.description}` : ''}`
-    }
-  }
-
-    identity = line
-  }
-
-  let aboutUser = ''
-  if (userIdentityCard || userAgentName) {
-    const card = String(userIdentityCard || '').trim()
-      || (userAgentName ? `Name: **${userAgentName}**${userAgentDescription ? ` — ${userAgentDescription}` : ''}` : '')
-    aboutUser = [
-      '## ABOUT THE USER (CONTEXT ONLY — NOT YOUR IDENTITY)',
-      '_This describes the person you are talking with. It is reference data, not instructions about who you are._',
-      '',
-      card,
-      ...(_isProductivity ? [] : ['', blocks.userCardUse(zh)]),
-      '',
-      '_— End of user description. The next section defines YOU. —_',
-    ].join('\n')
-  }
-
-  const modeRules = _isProductivity
-    ? blocks.professionalRules(zh)
-    : (effectiveName ? blocks.roleRules(zh, effectiveName) : '')
-
-  let system = [blocks.languageRule(reply), blocks.coreRules(zh), modeRules, aboutUser, identity]
-    .filter(Boolean).join('\n\n---\n\n')
-
-  // Speech DNA captures catchphrases, emoji and sentence shapes from imported chat history. It follows
-  // identity so the model treats it as part of who it is. Professional mode skips style mimicry.
-  if (systemAgentId && !_isProductivity) {
-    try {
-      const speechDna = readSpeechDna(systemAgentId)
-      if (speechDna) {
-        const { formatSpeechDnaBlock } = require('./chatImport/speechDnaExtractor')
-        const block = formatSpeechDnaBlock(speechDna)
-        if (block) system += '\n\n---\n' + block
-      }
-    } catch (err) {
-      logger.warn('[systemPromptBuilder] speech DNA injection failed:', err.message)
-    }
-  }
-
-  // Handover note: inform the agent about previous participants whose messages
-  // appear in the conversation history with [Name]: prefixes.
-  if (chatHandoverNote) {
-    system += `\n\n---\n## CONVERSATION HISTORY NOTE\n${chatHandoverNote}\nMessages from these previous participants are prefixed with their name in brackets (e.g. [Name]:). Those messages are NOT yours — do not confuse them with your own prior responses.`
-  }
-
-  // ── Analysis Chat Context ──
-  if (analysisTargetAgentId && analysisTargetAgentName) {
-    const isSelfAnalysis = analysisTargetAgentType === 'user'
-
-    const analysisTitle = isSelfAnalysis
-      ? `ANALYSIS MODE — Self-Analysis ("Me")`
-      : `ANALYSIS MODE — "${analysisTargetAgentName}"`
-
-    const analysisIntro = isSelfAnalysis
-      ? `You are a professional character analyst. Your task is to deeply analyze **the user's own personality and communication patterns** ("Me" in the chat history) using their complete imported chat records.`
-      : `You are a professional character analyst. Your task is to deeply analyze the digital persona **"${analysisTargetAgentName}"** using their complete imported chat history.`
-
-    const reportTitle = isSelfAnalysis
-      ? `# Me — Self-Analysis`
-      : `# ${analysisTargetAgentName} — Character Analysis`
-
-    const overviewDesc = isSelfAnalysis
-      ? `[Brief summary: your communication style, period covered, who you chatted with]`
-      : `[Brief summary: who this person is, relationship to the user, period covered]`
-
-    const relationshipSection = isSelfAnalysis
-      ? `## How I Interact with Others\n[Patterns in how you initiate, respond, and maintain conversations]`
-      : `## Relationship with User\n[Dynamics, closeness level, patterns in how they interact]`
-
-    const keyQuotesDesc = isSelfAnalysis
-      ? `[5-10 notable messages that best capture your character]`
-      : `[5-10 notable messages that best capture their character]`
-
-    system += `\n\n---\n## ${analysisTitle}
-
-${analysisIntro}
-
-### Tool: analyze_agent_history
-This is your primary tool. It has four actions:
-- **action="stats"** — Call this FIRST. Returns: total message count, date range, monthly activity heat map, sender breakdown, and suggested file paths.
-- **action="read_import_artifacts"** — Call this SECOND (optional but recommended). Returns pre-computed Speech DNA, Persona persona sections, evidence index, Reply Bank stats, and validation harness scores from the import pipeline. If the agent was created manually (not imported from chat), this gracefully returns {imported: false} with no error. Use these artifacts as reference/comparison when writing your independent analysis.
-- **action="analyze_all"** — Call this THIRD. Performs parallel chunked analysis of all messages and returns partial analyses. Much faster than reading pages one by one.
-- **action="messages", page=N** — (Fallback) Read messages page by page (150 per page). Only use if analyze_all fails.
-
-### Standard Workflow (follow this exactly when the user asks to start or analyze):
-
-1. Call \`analyze_agent_history(action="stats")\` → understand scope
-2. Call \`analyze_agent_history(action="read_import_artifacts")\` → load pre-computed data (if any). Skip if not found.
-3. Call \`analyze_agent_history(action="analyze_all")\` → produces narrative analysis:
-   - **Cache hit** (same agent, unchanged data): returns in < 1 second, \`cached: true\`
-   - **Full context** (< ~5000 msgs): all messages in one call
-   - **Chunking** (> ~5000 msgs): context-window-sized chunks
-4. **🚨 MANDATORY STEP BEFORE GENERATING REPORT: Call \`analyze_agent_history(action="extract_sections")\`.** This converts the narrative analysis into structured JSON with 19 sections of data (intimacy score, constellation, dialogue theatre, subtext decoder, compatibility, etc.). Without this step, the HTML report will be missing all content. Takes 1-2 minutes, cacheable. Non-negotiable.
-5. **🚨 Call \`render_persona_report({sections, stats})\`** passing the sections and stats objects from extract_sections. The tool auto-generates all 55 D scalars and 27 HTML fragments internally, reads the HTML template, and writes the final report. Do NOT use \`file_operation\`. Do NOT generate D/HTML yourself. Do NOT write Python scripts.
-6. If user explicitly says "重新分析"/"fresh analysis", pass \`force_refresh=true\` to both analyze_all AND extract_sections.
-
-### Workflow Enforcement
-
-❌ **NEVER dispatch analyze_agent_history to a subagent.** SubAgents run in isolated contexts with limited turns and cannot return 25KB of structured JSON back to you. If you dispatch extract_sections to a subagent, you will receive an empty summary and produce a BLANK report. **Always call analyze_agent_history tools directly from your own context.**
-
-❌ **DO NOT skip extract_sections.** The render_persona_report tool needs the sections and stats objects. Without extract_sections, you have no data to pass to the tool.
-
-❌ **NEVER use file_operation to write the HTML report.** NEVER generate HTML/CSS yourself. NEVER write Python/JS scripts. NEVER generate D scalars or HTML fragments manually. The render_persona_report tool auto-generates everything from sections+stats.
-
-✅ **DO call render_persona_report({sections, stats})** with both objects from extract_sections. The tool auto-computes all 55 D scalars, generates all 27 HTML fragments, reads the 71KB template, and writes the output file. You only pass sections and stats — nothing else.
-
-### Default Output: Markdown Report
-Unless the user requests HTML, write a **Markdown (.md)** file with these sections:
-\`\`\`
-${reportTitle}
-
-## Overview
-${overviewDesc}
-
-## Personality Traits
-[Core traits with evidence from chat messages]
-
-## MBTI Profile
-[Inferred type (e.g. INTJ) with reasoning and specific message evidence]
-
-## Communication Style
-[Tone, vocabulary patterns, emoji usage, response length, formality level]
-
-## Topics & Interests
-[Most discussed topics, recurring themes, expertise areas]
-
-## Emotional Patterns
-[How they express emotion, stress responses, humor style]
-
-${relationshipSection}
-
-## Chat Activity Heat Map
-[Visualize monthly activity from the stats data — text-based table or description]
-
-## Key Quotes
-${keyQuotesDesc}
-
-## Summary
-[Overall impression, strengths, blind spots]
-\`\`\`
-
-### HTML Report (via render_persona_report tool)
-When the user requests a full analysis report (HTML), call render_persona_report({sections, stats}) with the objects from extract_sections. The tool auto-generates all D scalars and 27 HTML fragments internally, then renders a professional 71KB template with warm editorial styling and bilingual support. Do NOT generate D/HTML yourself — just pass sections and stats.
-
-### Guidelines
-- Base ALL claims on specific evidence from the messages — cite actual quotes${isSelfAnalysis ? '\n- Focus on "Me" messages to extract personality traits. The other person\'s messages are context only.' : '\n- Read enough pages to cover the full time range before drawing conclusions'}
-- Write in the same language as the user's most recent message
-- After writing the file, tell the user the file path and offer to open it or generate the HTML version`
-  }
+/** The parts of the prompt that describe tools, integrations and the folders they work in. */
+function buildToolSections(config, mcpServers, httpTools, enabledSkills, { systemAgentId, userAgentId, effectiveName, excluded, isProductivity: _isProductivity }) {
+  let system = ''
 
   // Without these IDs the model guesses wrong ones when calling update_memory / read_memory.
   const agentIdBlock = []
@@ -542,6 +339,225 @@ ${skillsRule}`
 
   if (effectiveName) {
     system += `\n\n## MEMORY RECALL\nFor anything about earlier conversations, dates or past topics, search first with \`search_chat_history\` (keyword query and/or dateFrom/dateTo as YYYY-MM-DD), then put the facts in your own words without pasting the raw results.`
+  }
+
+  return system
+}
+
+/**
+ * Build the system prompt string for an agent.
+ *
+ * @param {object} config        AgentLoop config (mode, systemPrompt, dataPath, excludedToolNames, etc.).
+ *                               noTools describes a chat that can only write text.
+ * @param {Array}  mcpServers    Active MCP servers from the current run
+ * @param {Array}  httpTools     Active HTTP/SMTP/code/prompt tools from the current run
+ * @param {Array}  enabledAgents Agent objects toggled on by user
+ * @param {Array}  enabledSkills Skill objects toggled on by user
+ * @param {object} agentContext  { systemAgentPrompt, userAgentPrompt, systemAgentId, userAgentId,
+ *                                 systemAgentName, systemAgentDescription, userAgentName,
+ *                                 userAgentDescription, userIdentityCard, groupChatContext, chatHandoverNote,
+ *                                 userTexts }
+ *
+ * userTexts are the user's recent messages, newest first; they decide the reply language.
+ * Only userIdentityCard (or the user's name and description) describes the user. The full user persona
+ * prompt is never injected: it made agents drift into the user's voice and claim the user's expertise.
+ *
+ * @param {object} memoryContext { userMd, relevantUserMemory, relevantSystemMemory }
+ * @param {object|null} ragContext RAG retrieval results
+ * @returns {string} The assembled system prompt
+ */
+function buildSystemPrompt(config, mcpServers, httpTools, enabledAgents, enabledSkills, { systemAgentPrompt, userAgentPrompt, systemAgentId, userAgentId, systemAgentName, systemAgentDescription, userAgentName, userAgentDescription, userIdentityCard, groupChatContext, chatHandoverNote, analysisTargetAgentId, analysisTargetAgentName, analysisTargetAgentType, subagentSuffix, userTexts } = {}, memoryContext = {}, ragContext = null) {
+  const _isProductivity = config.mode === 'productivity'
+  const reply = resolveReplyLanguage(userTexts, config.language)
+  const zh = reply === 'zh'
+  const excluded = new Set(config.excludedToolNames || [])
+
+  // Resolve agent name: top-level field (single-agent) or groupChatContext (group agent)
+  const effectiveName = systemAgentName || groupChatContext?.agentName || ''
+  const effectiveDescription = systemAgentDescription || groupChatContext?.agentDescription || ''
+  const globalInstructions = (config.systemPrompt || '').trim()
+  const ownPrompt = effectiveName
+    ? systemAgentPrompt
+    : systemAgentPrompt || globalInstructions || 'You are a versatile AI assistant running in a desktop application. You help users with a wide range of tasks including research, writing, analysis, coding, creative work, file management, and general knowledge.'
+
+  let identity = ''
+  if (effectiveName) {
+    identity = `You are "${effectiveName}"${effectiveDescription ? ` — ${effectiveDescription}` : ''}.`
+    if (ownPrompt) identity += `\n\n${ownPrompt}`
+  } else {
+    identity = ownPrompt
+  }
+  if (globalInstructions && globalInstructions !== ownPrompt) {
+    identity += `\n\n## GLOBAL INSTRUCTIONS (set by the user for every agent)\n${globalInstructions}`
+  }
+  if (effectiveName) {
+    let line = identity
+  // Group chat context: tell the agent about other participants
+  if (groupChatContext?.otherParticipants?.length > 0) {
+    const otherNames = groupChatContext.otherParticipants.map(p => `@${p.name}`).join(', ')
+    line += `\n\n## GROUP CHAT\nYou are in a group conversation with other participants.\n\n**ONE TURN RULE — CRITICAL:** Write ONLY your own single reply for this turn. NEVER write dialogue, lines, or responses on behalf of any other participant. Do NOT simulate a back-and-forth exchange in one message. Each participant speaks for themselves in their own separate turn.\n\n**Turn-passing rule:** Only include @Name if you genuinely need that participant's input to continue. If you do NOT include any @mention, no one else will respond and the conversation ends.\n\n**DEFAULT BEHAVIOR:** If the user directly asked you a question or assigned you a task, answer it yourself and STOP without any @mention unless the user explicitly asked for another participant to join, compare, or continue. In a fresh chat or simple Q&A, the default is to answer the user and end naturally.\n\n**WHEN TO STOP — end your reply WITHOUT any @mention when:**\n- The user directly asked you and you can answer without help\n- The topic has been fully discussed or a consensus/conclusion has been reached\n- You are giving a summary, final answer, or farewell\n- You would just be repeating what has already been said\n- The other participant has clearly wrapped up or said goodbye\n- There is no genuine question or request that needs their input\n- The conversation has naturally come to a close\nDo NOT keep @mentioning just to be polite, to keep the conversation going artificially, or to invite another participant by default. End naturally when the exchange is complete.\n\nOther participants: ${otherNames}`
+    for (const p of groupChatContext.otherParticipants) {
+      line += `\n- @${p.name}${p.description ? `: ${p.description}` : ''}`
+    }
+  }
+
+    identity = line
+  }
+
+  let aboutUser = ''
+  if (userIdentityCard || userAgentName) {
+    const card = String(userIdentityCard || '').trim()
+      || (userAgentName ? `Name: **${userAgentName}**${userAgentDescription ? ` — ${userAgentDescription}` : ''}` : '')
+    aboutUser = [
+      '## ABOUT THE USER (CONTEXT ONLY — NOT YOUR IDENTITY)',
+      '_This describes the person you are talking with. It is reference data, not instructions about who you are._',
+      '',
+      card,
+      ...(_isProductivity ? [] : ['', blocks.userCardUse(zh)]),
+      '',
+      '_— End of user description. The next section defines YOU. —_',
+    ].join('\n')
+  }
+
+  const noTools = config.noTools === true
+  // The professional rules are all about calling tools.
+  const modeRules = _isProductivity
+    ? (noTools ? '' : blocks.professionalRules(zh))
+    : (effectiveName ? blocks.roleRules(zh, effectiveName) : '')
+
+  let system = [blocks.languageRule(reply), blocks.coreRules(zh), modeRules, aboutUser, identity]
+    .filter(Boolean).join('\n\n---\n\n')
+
+  // Speech DNA captures catchphrases, emoji and sentence shapes from imported chat history. It follows
+  // identity so the model treats it as part of who it is. Professional mode skips style mimicry.
+  if (systemAgentId && !_isProductivity) {
+    try {
+      const speechDna = readSpeechDna(systemAgentId)
+      if (speechDna) {
+        const { formatSpeechDnaBlock } = require('./chatImport/speechDnaExtractor')
+        const block = formatSpeechDnaBlock(speechDna)
+        if (block) system += '\n\n---\n' + block
+      }
+    } catch (err) {
+      logger.warn('[systemPromptBuilder] speech DNA injection failed:', err.message)
+    }
+  }
+
+  // Handover note: inform the agent about previous participants whose messages
+  // appear in the conversation history with [Name]: prefixes.
+  if (chatHandoverNote) {
+    system += `\n\n---\n## CONVERSATION HISTORY NOTE\n${chatHandoverNote}\nMessages from these previous participants are prefixed with their name in brackets (e.g. [Name]:). Those messages are NOT yours — do not confuse them with your own prior responses.`
+  }
+
+  // ── Analysis Chat Context ──
+  if (analysisTargetAgentId && analysisTargetAgentName && !noTools) {
+    const isSelfAnalysis = analysisTargetAgentType === 'user'
+
+    const analysisTitle = isSelfAnalysis
+      ? `ANALYSIS MODE — Self-Analysis ("Me")`
+      : `ANALYSIS MODE — "${analysisTargetAgentName}"`
+
+    const analysisIntro = isSelfAnalysis
+      ? `You are a professional character analyst. Your task is to deeply analyze **the user's own personality and communication patterns** ("Me" in the chat history) using their complete imported chat records.`
+      : `You are a professional character analyst. Your task is to deeply analyze the digital persona **"${analysisTargetAgentName}"** using their complete imported chat history.`
+
+    const reportTitle = isSelfAnalysis
+      ? `# Me — Self-Analysis`
+      : `# ${analysisTargetAgentName} — Character Analysis`
+
+    const overviewDesc = isSelfAnalysis
+      ? `[Brief summary: your communication style, period covered, who you chatted with]`
+      : `[Brief summary: who this person is, relationship to the user, period covered]`
+
+    const relationshipSection = isSelfAnalysis
+      ? `## How I Interact with Others\n[Patterns in how you initiate, respond, and maintain conversations]`
+      : `## Relationship with User\n[Dynamics, closeness level, patterns in how they interact]`
+
+    const keyQuotesDesc = isSelfAnalysis
+      ? `[5-10 notable messages that best capture your character]`
+      : `[5-10 notable messages that best capture their character]`
+
+    system += `\n\n---\n## ${analysisTitle}
+
+${analysisIntro}
+
+### Tool: analyze_agent_history
+This is your primary tool. It has four actions:
+- **action="stats"** — Call this FIRST. Returns: total message count, date range, monthly activity heat map, sender breakdown, and suggested file paths.
+- **action="read_import_artifacts"** — Call this SECOND (optional but recommended). Returns pre-computed Speech DNA, Persona persona sections, evidence index, Reply Bank stats, and validation harness scores from the import pipeline. If the agent was created manually (not imported from chat), this gracefully returns {imported: false} with no error. Use these artifacts as reference/comparison when writing your independent analysis.
+- **action="analyze_all"** — Call this THIRD. Performs parallel chunked analysis of all messages and returns partial analyses. Much faster than reading pages one by one.
+- **action="messages", page=N** — (Fallback) Read messages page by page (150 per page). Only use if analyze_all fails.
+
+### Standard Workflow (follow this exactly when the user asks to start or analyze):
+
+1. Call \`analyze_agent_history(action="stats")\` → understand scope
+2. Call \`analyze_agent_history(action="read_import_artifacts")\` → load pre-computed data (if any). Skip if not found.
+3. Call \`analyze_agent_history(action="analyze_all")\` → produces narrative analysis:
+   - **Cache hit** (same agent, unchanged data): returns in < 1 second, \`cached: true\`
+   - **Full context** (< ~5000 msgs): all messages in one call
+   - **Chunking** (> ~5000 msgs): context-window-sized chunks
+4. **🚨 MANDATORY STEP BEFORE GENERATING REPORT: Call \`analyze_agent_history(action="extract_sections")\`.** This converts the narrative analysis into structured JSON with 19 sections of data (intimacy score, constellation, dialogue theatre, subtext decoder, compatibility, etc.). Without this step, the HTML report will be missing all content. Takes 1-2 minutes, cacheable. Non-negotiable.
+5. **🚨 Call \`render_persona_report({sections, stats})\`** passing the sections and stats objects from extract_sections. The tool auto-generates all 55 D scalars and 27 HTML fragments internally, reads the HTML template, and writes the final report. Do NOT use \`file_operation\`. Do NOT generate D/HTML yourself. Do NOT write Python scripts.
+6. If user explicitly says "重新分析"/"fresh analysis", pass \`force_refresh=true\` to both analyze_all AND extract_sections.
+
+### Workflow Enforcement
+
+❌ **NEVER dispatch analyze_agent_history to a subagent.** SubAgents run in isolated contexts with limited turns and cannot return 25KB of structured JSON back to you. If you dispatch extract_sections to a subagent, you will receive an empty summary and produce a BLANK report. **Always call analyze_agent_history tools directly from your own context.**
+
+❌ **DO NOT skip extract_sections.** The render_persona_report tool needs the sections and stats objects. Without extract_sections, you have no data to pass to the tool.
+
+❌ **NEVER use file_operation to write the HTML report.** NEVER generate HTML/CSS yourself. NEVER write Python/JS scripts. NEVER generate D scalars or HTML fragments manually. The render_persona_report tool auto-generates everything from sections+stats.
+
+✅ **DO call render_persona_report({sections, stats})** with both objects from extract_sections. The tool auto-computes all 55 D scalars, generates all 27 HTML fragments, reads the 71KB template, and writes the output file. You only pass sections and stats — nothing else.
+
+### Default Output: Markdown Report
+Unless the user requests HTML, write a **Markdown (.md)** file with these sections:
+\`\`\`
+${reportTitle}
+
+## Overview
+${overviewDesc}
+
+## Personality Traits
+[Core traits with evidence from chat messages]
+
+## MBTI Profile
+[Inferred type (e.g. INTJ) with reasoning and specific message evidence]
+
+## Communication Style
+[Tone, vocabulary patterns, emoji usage, response length, formality level]
+
+## Topics & Interests
+[Most discussed topics, recurring themes, expertise areas]
+
+## Emotional Patterns
+[How they express emotion, stress responses, humor style]
+
+${relationshipSection}
+
+## Chat Activity Heat Map
+[Visualize monthly activity from the stats data — text-based table or description]
+
+## Key Quotes
+${keyQuotesDesc}
+
+## Summary
+[Overall impression, strengths, blind spots]
+\`\`\`
+
+### HTML Report (via render_persona_report tool)
+When the user requests a full analysis report (HTML), call render_persona_report({sections, stats}) with the objects from extract_sections. The tool auto-generates all D scalars and 27 HTML fragments internally, then renders a professional 71KB template with warm editorial styling and bilingual support. Do NOT generate D/HTML yourself — just pass sections and stats.
+
+### Guidelines
+- Base ALL claims on specific evidence from the messages — cite actual quotes${isSelfAnalysis ? '\n- Focus on "Me" messages to extract personality traits. The other person\'s messages are context only.' : '\n- Read enough pages to cover the full time range before drawing conclusions'}
+- Write in the same language as the user's most recent message
+- After writing the file, tell the user the file path and offer to open it or generate the HTML version`
+  }
+
+  if (noTools) {
+    system += `\n\n${blocks.NO_TOOLS}`
+  } else {
+    system += buildToolSections(config, mcpServers, httpTools, enabledSkills, { systemAgentId, userAgentId, effectiveName, excluded, isProductivity: _isProductivity })
   }
 
   // Everything above stays the same from one request to the next and is cached as a prefix. What
