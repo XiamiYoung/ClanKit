@@ -712,6 +712,7 @@
                 <div class="flex items-center gap-1.5">
                   <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.viewUsageInBrowser')" :aria-label="t('chatgpt.viewUsageInBrowser')" @click="openChatgptUsage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8v-6"/></svg></button>
                   <!-- Permission Mode Label & Selector -->
+                  <span v-if="sharedFolderWarning" class="text-xs" style="color:#9CA3AF; white-space:nowrap;" v-tooltip="t('external.sharedFolder')">⚠ {{ t('external.sharedFolderShort') }}</span>
                   <span v-if="chatRuntimeMix === 'all'" class="text-xs" style="color:#6B7280;">{{ t('external.allExternalPermission') }}</span>
                   <div v-else class="flex items-center gap-1">
                     <label class="text-xs font-medium" style="color:#6B7280; white-space:nowrap;">
@@ -1847,6 +1848,9 @@ const EFFORT_TIERS_META = [
   { id: 'max',    tokens: 'adaptive' },
 ]
 const chatRuntimeMix = computed(() => runtimeMix(activeSystemAgentIds.value, id => agentsStore.getAgentById(id)))
+
+// Nothing keeps two external members from editing the same file at once.
+const sharedFolderWarning = computed(() => activeSystemAgentIds.value.filter(id => isExternalAgent(agentsStore.getAgentById(id))).length > 1)
 
 const _agentUsesAnthropic = (agentId) => {
   if (!agentId) return false

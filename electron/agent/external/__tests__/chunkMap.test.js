@@ -71,3 +71,16 @@ describe('chunk map', () => {
     ])
   })
 })
+
+describe('plans', () => {
+  it('shows the latest state of the plan once the turn ends', () => {
+    const chunks = []
+    const mapper = createChunkMapper(chunk => chunks.push(chunk))
+    mapper({ sessionUpdate: 'plan', entries: [{ content: 'read', status: 'in_progress' }] })
+    mapper({ sessionUpdate: 'plan', entries: [{ content: 'read', status: 'completed' }, { content: 'write', status: 'pending' }] })
+    mapper.finish()
+    mapper.finish()
+    expect(chunks.map(c => c.type)).toEqual(['tool_call', 'tool_result'])
+    expect(chunks[1]).toMatchObject({ name: 'plan', toolCallId: chunks[0].toolCallId, result: '[x] read\n[ ] write' })
+  })
+})

@@ -66,8 +66,10 @@ function fingerprint(message) {
   return sha1(authorOf(message) + textOf(message.content).replace(/\s+/g, ''))
 }
 
-function introduction({ agentId, agentName, roster, isGroup }) {
-  if (!isGroup) return 'You are replying inside the ClanKit chat app. Reply in the language of the user.'
+function introduction({ agentId, agentName, roster, isGroup, language }) {
+  const reply = `Reply in the language of the user. If their messages do not make it clear, use ${language === 'zh' ? 'Chinese' : 'English'}.`
+  if (!isGroup) return `You are replying inside the ClanKit chat app. ${reply}`
+
   const members = (roster || [])
     .filter(member => member.id !== agentId)
     .map(member => `- @${member.name}${member.description ? `: ${member.description}` : ''}`)
@@ -76,11 +78,11 @@ function introduction({ agentId, agentName, roster, isGroup }) {
     ...members,
     'Messages from other members are prefixed with their name in brackets.',
     'A member only receives your reply as a request if you mention them as @Name. Mention them when you expect an answer, and do not mention anyone when you are done.',
-    'Reply in the language of the user.',
+    reply,
   ].join('\n')
 }
 
-function buildExternalInput({ messages, agentId, agentName, roster = [], delivered = [], isNewSession, isGroup }) {
+function buildExternalInput({ messages, agentId, agentName, roster = [], delivered = [], isNewSession, isGroup, language }) {
   const seen = new Set(isNewSession ? [] : delivered)
   const nameOf = id => roster.find(member => member.id === id)?.name || 'Assistant'
   const parts = []
@@ -107,7 +109,7 @@ function buildExternalInput({ messages, agentId, agentName, roster = [], deliver
     }
   }
 
-  const intro = isNewSession && parts.length ? [introduction({ agentId, agentName, roster, isGroup })] : []
+  const intro = isNewSession && parts.length ? [introduction({ agentId, agentName, roster, isGroup, language })] : []
   return {
     text: [...intro, ...parts].join('\n\n'),
     attachments,
@@ -200,7 +202,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
 
     const input = buildExternalInput({
       messages: run.messages, agentId, agentName, roster: run.roster, isGroup: run.isGroup,
-      delivered: resumed ? record.delivered : [], isNewSession: !resumed,
+      delivered: resumed ? record.delivered : [], isNewSession: !resumed, language: config?.language,
     })
     if (!input.text) return result(true)
 
@@ -215,7 +217,12 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     return stopReason === 'cancelled' ? result(false, 'Cancelled') : result(true)
   } catch (error) {
     if (cancelled()) return result(false, 'Cancelled')
-    send({ type: 'agent_error', errorCode: error.code || 'unknown', error: error.message })
+    // Codex's default sandbox can fail to start and take the process with it. ClanKit does not widen
+    // permissions by itself; it says where the user can.
+    const hint = external.backend === 'codex' && error.code === 'adapter_crashed'
+      ? ' If this repeats, the permission mode may not work on this computer: choose another in the agent settings.'
+      : ''
+    send({ type: 'agent_error', errorCode: error.code || 'unknown', error: `${error.message}${hint}` })
     return result(false, error.message)
   } finally {
     // A turn stopped to make way for the next one can end after that one has registered.

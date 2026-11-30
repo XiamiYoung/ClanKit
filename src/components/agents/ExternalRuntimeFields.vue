@@ -34,6 +34,11 @@
         <option v-for="entry in withCurrent(offered.modes, mode)" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
       </select>
 
+      <template v-if="needsProgram || programPath">
+        <label class="xr-label" for="xr-program">{{ t('external.programPath') }}</label>
+        <input id="xr-program" class="xr-control" data-test="program" :value="programPath" :disabled="readOnly" :placeholder="t('external.programPathHint')" spellcheck="false" @change="saveProgramPath($event.target.value.trim())" />
+      </template>
+
       <p v-if="probing" class="xr-note">{{ t('external.checking', { tool: toolName }) }}</p>
       <p v-else-if="probeError" class="xr-error">{{ probeError }}</p>
     </template>
@@ -77,10 +82,14 @@ const withCurrent = (list, current) => (current && !list.some(entry => entry.id 
 const offered = ref({ modes: [], models: [] })
 const probing = ref(false)
 const probeError = ref('')
+const needsProgram = ref(false)
 let generation = 0
 
-watch(() => props.runtime, async runtime => {
+const programPath = computed(() => configStore.config.externalAgents?.[props.runtime]?.executablePath || '')
+
+async function ask(runtime) {
   const mine = ++generation
+  needsProgram.value = false
   offered.value = { modes: [], models: [] }
   probeError.value = ''
   probing.value = false
@@ -91,8 +100,20 @@ watch(() => props.runtime, async runtime => {
   if (mine !== generation) return
   probing.value = false
   if (result?.success) offered.value = { modes: result.modes || [], models: result.models || [] }
-  else probeError.value = result?.error || t('external.unavailable')
-}, { immediate: true })
+  else {
+    probeError.value = result?.error || t('external.unavailable')
+    needsProgram.value = result?.found === false
+  }
+}
+
+watch(() => props.runtime, ask, { immediate: true })
+
+// For an install that is not in a usual place.
+async function saveProgramPath(executablePath) {
+  const runtime = props.runtime
+  await configStore.saveConfig({ externalAgents: { ...configStore.config.externalAgents, [runtime]: { executablePath } } })
+  await ask(runtime)
+}
 
 // Mode, model and source belong to one tool.
 function selectRuntime(value) {

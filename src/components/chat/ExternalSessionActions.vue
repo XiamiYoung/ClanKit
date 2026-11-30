@@ -1,6 +1,6 @@
 <template>
   <div v-if="session" class="xs-row">
-    <button type="button" class="xs-btn" data-test="open-terminal" @click="openTerminal">{{ t('external.openTerminal') }}</button>
+    <button type="button" class="xs-btn" data-test="open-terminal" v-tooltip="t('external.terminalHint')" @click="openTerminal">{{ t('external.openTerminal') }}</button>
     <button type="button" class="xs-btn" data-test="copy-command" v-tooltip="session.command" @click="copyCommand">
       {{ copied ? t('external.copied') : t('external.copyCommand') }}
     </button>

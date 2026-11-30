@@ -25,6 +25,13 @@ function resultText(call) {
 function createChunkMapper(emit) {
   const calls = new Map()
   let lastMessageId = null
+  let plan = null
+  let plans = 0
+
+  const planText = entries => entries.map(entry => {
+    const mark = entry.status === 'completed' ? 'x' : entry.status === 'in_progress' ? '>' : ' '
+    return `[${mark}] ${entry.content}`
+  }).join('\n')
 
   function report(call, result) {
     if (call.reported) return
@@ -49,6 +56,14 @@ function createChunkMapper(emit) {
       emit({ type: 'text', text: `${separate ? '\n\n' : ''}${update.content.text}` })
       return
     }
+    if (kind === 'plan') {
+      if (!plan) {
+        plan = { toolCallId: `plan-${Date.now()}-${++plans}`, name: 'plan', input: {} }
+        emit({ type: 'tool_call', ...plan })
+      }
+      plan.entries = update.entries || []
+      return
+    }
     if (kind !== 'tool_call' && kind !== 'tool_call_update') return
 
     const known = calls.get(update.toolCallId) || { toolCallId: update.toolCallId }
@@ -70,6 +85,10 @@ function createChunkMapper(emit) {
 
   /** Called when a turn ends: nothing may be left looking as if it were still running. */
   map.finish = () => {
+    if (plan) {
+      emit({ type: 'tool_result', toolCallId: plan.toolCallId, name: plan.name, input: plan.input, result: planText(plan.entries) })
+      plan = null
+    }
     for (const call of calls.values()) {
       if (call.announced) report(call, call.output ? resultText(call) : 'The turn ended before this call reported a result.')
     }

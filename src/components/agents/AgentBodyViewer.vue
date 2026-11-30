@@ -83,7 +83,7 @@
                   {{ aiWorking && aiWorkingMode === 'generate' ? '...' : t('agents.rewriteFromDescription') }}
                 </AppButton>
               </div>
-              <div v-if="readOnly" class="bv-readonly-text bv-readonly-multiline bv-readonly-grow">{{ draftPrompt || '—' }}</div>
+              <div v-if="readOnly" class="bv-readonly-text bv-readonly-multiline bv-readonly-grow" :class="{ 'bv-unused': isExternal }">{{ draftPrompt || '—' }}</div>
               <textarea
                 v-else
                 v-model="draftPrompt"
@@ -1814,6 +1814,7 @@ function saveAll() {
 </script>
 
 <style scoped>
+.bv-unused { opacity: 0.5; }
 .bv-detail-lock { display: contents; }
 .bv-detail-lock.locked > .bv-detail-body { opacity: 0.5; }
 .bv-external-note { margin: 0; font-size: var(--fs-small); color: #9CA3AF; line-height: 1.5; }

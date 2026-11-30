@@ -1,5 +1,10 @@
 export const en = {
   external: {
+    programPath: 'Program path',
+    programPathHint: 'Full path of the installed program',
+    terminalHint: 'Opens the same session in a terminal. Do not send from ClanKit while you work in it there.',
+    sharedFolder: 'These members share one working folder. Editing the same files at the same time can overwrite changes.',
+    sharedFolderShort: 'Shared folder',
     driver: 'Driven by',
     driverNote: 'Replies come from {tool} on this computer, using its own instructions, tools and permission settings.',
     lockedNote: 'Not used while an external tool drives this agent. Your settings are kept.',
@@ -2974,6 +2979,11 @@ Always reply in the same language as the user's most recent message.`,
 // This line stays the same
 export const zh = {
   external: {
+    programPath: '程序路径',
+    programPathHint: '已安装程序的完整路径',
+    terminalHint: '在终端打开同一个会话。在终端中操作期间，请不要同时从 ClanKit 发送。',
+    sharedFolder: '这些成员共用一个工作目录，同时修改同一文件可能互相覆盖。',
+    sharedFolderShort: '共用目录',
     driver: '驱动方式',
     driverNote: '回复由本机的 {tool} 生成，使用它自己的指令、工具和权限设置。',
     lockedNote: '由外部工具驱动时不使用此项，你的设置会保留。',
