@@ -1,0 +1,49 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+const { createChunkMapper } = require('../chunkMap')
+
+function map(...updates) {
+  const chunks = []
+  const mapper = createChunkMapper(chunk => chunks.push(chunk))
+  updates.forEach(mapper)
+  return chunks
+}
+const message = (text, extra = {}) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...extra })
+
+describe('chunk map', () => {
+  it('drops subagent and thought text', () => {
+    expect(map(
+      { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } },
+      message('inner', { _meta: { claudeCode: { parentToolUseId: 'p1' } } }),
+      { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'echo' } },
+      message('outer'),
+    )).toEqual([{ type: 'text', text: 'outer' }])
+  })
+
+  it('separates distinct messages', () => {
+    expect(map(message('a', { messageId: '1' }), message('b', { messageId: '1' }), message('c', { messageId: '2' })).map(c => c.text)).toEqual(['a', 'b', '\n\nc'])
+  })
+
+  it('reports a tool call once its input is known, then its result', () => {
+    expect(map(
+      { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Terminal', status: 'pending', rawInput: {}, _meta: { claudeCode: { toolName: 'Bash' } } },
+      { sessionUpdate: 'tool_call_update', toolCallId: 't', title: 'ls', rawInput: { command: 'ls' } },
+      { sessionUpdate: 'tool_call_update', toolCallId: 't', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'a.txt' } }] },
+    )).toEqual([
+      { type: 'tool_call', toolCallId: 't', name: 'Bash', input: { command: 'ls' } },
+      { type: 'tool_result', toolCallId: 't', name: 'Bash', input: { command: 'ls' }, result: 'a.txt' },
+    ])
+  })
+
+  it('marks a failed call and describes file edits', () => {
+    const chunks = map(
+      { sessionUpdate: 'tool_call', toolCallId: 'e', title: 'Edit a.js', status: 'completed', content: [{ type: 'diff', path: 'a.js', oldText: 'x', newText: 'y' }] },
+      { sessionUpdate: 'tool_call', toolCallId: 'f', title: 'Build', status: 'failed', rawOutput: { exit: 1 } },
+    )
+    expect(chunks.map(c => c.type)).toEqual(['tool_call', 'tool_result', 'tool_call', 'tool_result'])
+    expect(chunks[1].result).toContain('a.js')
+    expect(chunks[3].result).toMatch(/^Error: .*exit/s)
+  })
+})
