@@ -16,6 +16,7 @@ function describeContent(content) {
 
 function resultText(call) {
   let text = describeContent(call.content)
+  if (!text) text = call.output || ''
   if (!text && call.rawOutput != null) text = typeof call.rawOutput === 'string' ? call.rawOutput : JSON.stringify(call.rawOutput, null, 2)
   if (text.length > MAX_RESULT_CHARS) text = `${text.slice(0, MAX_RESULT_CHARS)}\n[truncated: ${text.length - MAX_RESULT_CHARS} more chars omitted]`
   return call.status === 'failed' ? `Error: ${text || 'the tool failed'}` : text
@@ -25,6 +26,12 @@ function createChunkMapper(emit) {
   const calls = new Map()
   let lastMessageId = null
 
+  function report(call, result) {
+    if (call.reported) return
+    call.reported = true
+    emit({ type: 'tool_result', toolCallId: call.toolCallId, name: call.name, input: call.input, result })
+  }
+
   function announce(call) {
     if (call.announced) return
     call.announced = true
@@ -33,7 +40,7 @@ function createChunkMapper(emit) {
     emit({ type: 'tool_call', toolCallId: call.toolCallId, name: call.name, input })
   }
 
-  return function map(update) {
+  function map(update) {
     const kind = update?.sessionUpdate
     if (kind === 'agent_message_chunk') {
       if (update._meta?.claudeCode?.parentToolUseId || update.content?.type !== 'text' || !update.content.text) return
@@ -50,14 +57,24 @@ function createChunkMapper(emit) {
     call.name = known.name || update._meta?.claudeCode?.toolName || call.title || call.kind || 'tool'
     calls.set(update.toolCallId, call)
 
+    // Codex sends command output beside the call, as it is produced.
+    const output = update._meta?.terminal_output_delta?.data || update._meta?.terminal_output?.data
+    if (output) call.output = ((known.output || '') + output).slice(0, MAX_RESULT_CHARS * 2)
+
     const done = call.status === 'completed' || call.status === 'failed'
     // The input can arrive after the call itself; wait for it unless the call has already ended.
-    if (!isEmpty(call.rawInput) || done) announce(call)
-    if (done && !call.reported) {
-      call.reported = true
-      emit({ type: 'tool_result', toolCallId: call.toolCallId, name: call.name, input: call.input, result: resultText(call) })
+    if (!isEmpty(call.rawInput) || done || output) announce(call)
+    if (output && !call.reported) emit({ type: 'tool_output', toolCallId: call.toolCallId, name: call.name, text: output })
+    if (done) report(call, resultText(call))
+  }
+
+  /** Called when a turn ends: nothing may be left looking as if it were still running. */
+  map.finish = () => {
+    for (const call of calls.values()) {
+      if (call.announced) report(call, call.output ? resultText(call) : 'The turn ended before this call reported a result.')
     }
   }
+  return map
 }
 
 module.exports = { createChunkMapper }

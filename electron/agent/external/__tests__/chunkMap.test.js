@@ -46,4 +46,28 @@ describe('chunk map', () => {
     expect(chunks[1].result).toContain('a.js')
     expect(chunks[3].result).toMatch(/^Error: .*exit/s)
   })
+
+  it('streams terminal output and uses it as the result', () => {
+    const delta = data => ({ sessionUpdate: 'tool_call_update', toolCallId: 't', _meta: { terminal_output_delta: { terminal_id: 't', data } } })
+    expect(map(
+      { sessionUpdate: 'tool_call', toolCallId: 't', name: 'exec_command', status: 'in_progress', rawInput: { command: 'x' }, content: [{ type: 'terminal', terminalId: 't' }] },
+      delta('one\n'), delta('two\n'),
+      { sessionUpdate: 'tool_call_update', toolCallId: 't', status: 'completed' },
+    ).slice(1)).toEqual([
+      { type: 'tool_output', toolCallId: 't', name: 'exec_command', text: 'one\n' },
+      { type: 'tool_output', toolCallId: 't', name: 'exec_command', text: 'two\n' },
+      { type: 'tool_result', toolCallId: 't', name: 'exec_command', input: { command: 'x' }, result: 'one\ntwo\n' },
+    ])
+  })
+
+  it('closes calls the turn ended without finishing', () => {
+    const chunks = []
+    const mapper = createChunkMapper(chunk => chunks.push(chunk))
+    mapper({ sessionUpdate: 'tool_call', toolCallId: 't', title: 'sleep', status: 'in_progress', rawInput: { command: 'sleep' } })
+    mapper.finish()
+    mapper.finish()
+    expect(chunks.filter(c => c.type === 'tool_result')).toEqual([
+      { type: 'tool_result', toolCallId: 't', name: 'sleep', input: { command: 'sleep' }, result: 'The turn ended before this call reported a result.' },
+    ])
+  })
 })

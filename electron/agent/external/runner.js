@@ -174,6 +174,7 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
       if (stopped) return { stopReason: 'cancelled' }
       throw classify(error)
     } finally {
+      map.finish()
       prompting = false
       clearTimeout(killTimer)
     }
