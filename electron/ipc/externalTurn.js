@@ -154,6 +154,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   let text = ''
   let noticeLength = 0
   let runner = null
+  let member = null
   const onChunk = chunk => {
     if (chunk.type === 'text') text += chunk.text || ''
     send(chunk)
@@ -179,7 +180,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     })
     // Messages steered in belong to what this member has been sent; other members see them later.
     const steered = []
-    const member = {
+    member = {
       runner,
       steered: message => {
         steered.push(fingerprint(message))
@@ -217,11 +218,12 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     send({ type: 'agent_error', errorCode: error.code || 'unknown', error: error.message })
     return result(false, error.message)
   } finally {
-    if (runner) {
+    // A turn stopped to make way for the next one can end after that one has registered.
+    if (member && running.get(key) === member) {
       running.delete(key)
       registry.unregisterLoop(key)
-      await runner.dispose().catch(() => {})
     }
+    await runner?.dispose().catch(() => {})
     send({ type: 'agent_end' })
   }
 }

@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 const require = createRequire(import.meta.url)
-const { buildExternalInput } = require('../externalTurn')
+const { buildExternalInput, runExternalMember, steerMember, deps } = require('../externalTurn')
 const { createSessionStore } = require('../../agent/external/sessionStore')
 
 const roster = [{ id: 'a', name: 'Alice', description: 'Planner' }, { id: 'b', name: 'Bob', description: 'Reviewer' }]
@@ -80,5 +80,41 @@ describe('createSessionStore', () => {
   it('treats a damaged file as empty', () => {
     fs.writeFileSync(path.join(dir, 'external-sessions.json'), '{broken')
     expect(createSessionStore(dir).get('c', 'a')).toBeNull()
+  })
+})
+
+describe('overlapping turns of one member', () => {
+  it('a turn that ends late leaves its successor registered', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-overlap-'))
+    const original = deps.createRunner
+    const turns = []
+    deps.createRunner = () => {
+      const turn = { steer: vi.fn().mockResolvedValue({ outcome: 'injected' }), supportsSteering: true, open: async () => ({ sessionId: 's', resumed: false }), dispose: async () => {} }
+      turn.prompt = () => new Promise(resolve => { turn.end = () => resolve({ stopReason: 'cancelled' }) })
+      turns.push(turn)
+      return turn
+    }
+    const registered = new Map()
+    const registry = { registerLoop: (k, v) => registered.set(k, v), unregisterLoop: k => registered.delete(k), consumePendingStop: () => false, isChatCancelled: () => false }
+    const start = () => runExternalMember({
+      run: { agentId: 'a', agentName: 'A', external: { backend: 'codex' }, roster: [], messages: [{ role: 'user', content: 'go', _messageId: 'm' }] },
+      chatId: 'c', chatMeta: { chatWorkingPath: dir }, config: {}, dataDir: dir, emit: () => {}, registry,
+    })
+    try {
+      const first = start()
+      await vi.waitFor(() => expect(turns[0]?.end).toBeTypeOf('function'))
+      const second = start()
+      await vi.waitFor(() => expect(turns[1]?.end).toBeTypeOf('function'))
+      turns[0].end()
+      await first
+      expect(registered.get('c:a')).toBe(turns[1])
+      await expect(steerMember({ chatId: 'c', agentId: 'a', messageId: 'n', text: 'x' })).resolves.toMatchObject({ success: true })
+      turns[1].end()
+      await second
+      expect(registered.size).toBe(0)
+    } finally {
+      deps.createRunner = original
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
