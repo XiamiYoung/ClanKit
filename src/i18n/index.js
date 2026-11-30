@@ -1,5 +1,6 @@
 export const en = {
   claudeSubscription: {
+    name: 'Claude subscription',
     description: 'Uses your subscription for single-agent chat. Connection settings follow your local Claude configuration. Use the Anthropic provider for your own gateway.',
     errors: { not_installed: 'Install Claude and check its path.', version_unsupported: 'Update Claude to a supported version.', not_signed_in: 'Sign in from your terminal.', not_subscription: 'Sign in with a subscription.', preflight_failed: 'Could not check your account.', post_check_failed: 'Authentication changed. Check your account again.', usage_limit: 'Subscription usage limit reached.', model_unavailable: 'Select an available model.', overloaded: 'The service is busy. Try again.', not_permitted: 'Claude subscription is unavailable here.', compaction_unsupported: 'Compaction is unavailable for Claude subscription.', unknown: 'Claude subscription request failed.' },
     compactionUnsupported: 'Compaction is unavailable for Claude subscription.',
@@ -2959,12 +2960,13 @@ Always reply in the same language as the user's most recent message.`,
 // This line stays the same
 export const zh = {
   claudeSubscription: {
-    description: '????????????????????????? Claude ?????????? Anthropic provider?',
-    errors: { not_installed: '??? Claude ????????', version_unsupported: '???????? Claude ???', not_signed_in: '???????', not_subscription: '??????????', preflight_failed: '???????????', post_check_failed: '?????????????????', usage_limit: '????????', model_unavailable: '????????', overloaded: '???????????', not_permitted: '?????? Claude ???', compaction_unsupported: 'Claude ????????????', unknown: 'Claude ???????' },
-    compactionUnsupported: 'Claude ????????????',
-    path: '????????', loginHint: '??????????????????', copy: '????',
-    check: '????', test: '?????', testCost: '????????????',
-    overage: '????????', modelsError: '?????????',
+    name: 'Claude 订阅',
+    description: '使用你的订阅进行单个数字人的文字聊天。连接设置沿用本机的 Claude 配置。自有网关请使用 Anthropic 提供商。',
+    errors: { not_installed: '未找到 Claude，请安装它并检查程序路径。', version_unsupported: '请把 Claude 更新到受支持的版本。', not_signed_in: '尚未登录，请在终端中登录。', not_subscription: '当前账户不是订阅账户，请用订阅账户登录。', preflight_failed: '无法检查你的账户。', post_check_failed: '认证方式发生了变化，请重新检查账户。', usage_limit: '订阅用量已达上限。', model_unavailable: '请选择一个可用的模型。', overloaded: '服务繁忙，请稍后重试。', not_permitted: '这里不能使用 Claude 订阅，它只用于你本人发送的单个数字人聊天。', compaction_unsupported: 'Claude 订阅暂不支持压缩对话。', unknown: 'Claude 订阅请求失败。' },
+    compactionUnsupported: 'Claude 订阅暂不支持压缩对话。',
+    path: '程序路径（可选）', loginHint: '在终端中运行这条命令，然后点“检查登录”。', copy: '复制命令',
+    check: '检查登录', test: '发送测试消息', testCost: '测试消息会消耗少量订阅额度。',
+    overage: '已开始按超额用量计费', modelsError: '无法加载订阅模型。',
   },
   chatgpt: { webSearch: '\u542f\u7528\u7f51\u9875\u641c\u7d22', signIn: '\u4f7f\u7528 ChatGPT \u767b\u5f55', copyLink: '\u590d\u5236\u767b\u5f55\u94fe\u63a5', waiting: '\u7b49\u5f85\u6388\u6743\u2026', signedInAs: '\u5df2\u767b\u5f55\uff1a{email}', signOut: '\u9000\u51fa\u767b\u5f55', usageNote: '\u8bf7\u6c42\u4f1a\u6d88\u8017\u4f60\u7684 ChatGPT \u5957\u9910\u989d\u5ea6\u3002', viewUsage: '\u67e5\u770b\u8ba2\u9605\u7528\u91cf', viewUsageInBrowser: '\u70b9\u51fb\u540e\u5728\u6d4f\u89c8\u5668\u4e2d\u67e5\u770b\u5177\u4f53\u7528\u91cf\u3002' },
   aidoc: {

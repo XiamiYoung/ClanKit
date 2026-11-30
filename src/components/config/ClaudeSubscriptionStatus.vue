@@ -30,13 +30,19 @@ const status = ref('')
 const testStatus = ref('')
 const checking = ref(false)
 const testing = ref(false)
+/** The reason in the app language, with the time a used-up allowance returns. */
+function explain({ errorCode, error, resetsAt }) {
+  if (!errorCode) return error
+  const label = t(`claudeSubscription.errors.${errorCode.replace('claude_subscription.', '')}`)
+  return resetsAt ? `${label} ${new Date(resetsAt * 1000).toLocaleString()}` : label
+}
 async function copyCommand() { await navigator.clipboard.writeText('claude auth login --claudeai') }
 async function check() {
   checking.value = true
   try {
     await configStore.saveConfig({ providers: configStore.config.providers })
     const result = await window.electronAPI.claudeSubscriptionPreflight({ providerId: props.provider.id })
-    status.value = result.success ? `${result.executablePath} · ${result.version} · ${result.subscriptionType}` : result.error
+    status.value = result.success ? `${result.executablePath} · ${result.version} · ${result.subscriptionType}` : explain(result)
     if (result.success) emit('checked')
   } catch (error) { status.value = error.message } finally { checking.value = false }
 }
@@ -45,7 +51,7 @@ async function test() {
   try {
     await configStore.saveConfig({ providers: configStore.config.providers })
     const result = await window.electronAPI.claudeSubscriptionTestMessage({ providerId: props.provider.id, model: props.provider.model })
-    testStatus.value = result.success ? `${result.text}${result.overage ? ' · ' + t('claudeSubscription.overage') : ''}` : result.error
+    testStatus.value = result.success ? `${result.text}${result.overage ? ' · ' + t('claudeSubscription.overage') : ''}` : explain(result)
   } catch (error) { testStatus.value = error.message } finally { testing.value = false }
 }
 </script>

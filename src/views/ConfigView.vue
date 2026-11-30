@@ -4041,6 +4041,7 @@ const addProviderListOptions = computed(() => providerPresetOptions.map(opt => {
   const preset = configStore.PROVIDER_PRESETS[opt.value] || {}
   return {
     ...opt,
+    label: opt.value === 'claude_subscription' ? t('claudeSubscription.name') : opt.label,
     freeInfo: preset.freeInfo || null,
     apiKeyUrl: preset.apiKeyUrl || null,
   }
