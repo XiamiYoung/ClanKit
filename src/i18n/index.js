@@ -5,7 +5,7 @@ export const en = {
     lockedNote: 'Not used while an external tool drives this agent. Your settings are kept.',
     modelSource: 'Model source',
     ownLogin: '{tool} sign-in (default)',
-    providerNote: 'The provider key is sent only to that provider. A session opened in a terminal uses the tool\\\'s own sign-in.',
+    providerNote: 'The provider key is sent only to that provider. A session opened in a terminal uses the tool\'s own sign-in.',
     providerModel: 'Model ID',
     toolDefault: 'Tool default',
     mode: 'Permission mode',

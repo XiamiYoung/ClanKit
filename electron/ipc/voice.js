@@ -42,6 +42,9 @@ function register() {
   ipcMain.handle('voice:start', async (event, params) => {
     const { chatId, agentId, history, voiceConfig, agent, userAgent, whisperConfig } = params
     try {
+      if (['claude-code', 'codex'].includes(agent?.runtime)) {
+        return { success: false, error: 'Voice calls are not available for agents driven by an external tool.' }
+      }
       if (activeVoiceSession) {
         activeVoiceSession.stop()
         activeVoiceSession = null

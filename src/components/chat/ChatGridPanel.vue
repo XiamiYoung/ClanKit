@@ -203,7 +203,7 @@
           </div>
           <!-- Per-tile permission + Anthropic effort selectors -->
           <div class="gp-perm-row">
-            <div class="gp-perm-cell">
+            <div v-if="gpRuntimeMix !== 'all'" class="gp-perm-cell" v-tooltip="gpRuntimeMix === 'mixed' ? t('external.mixedPermissionNote') : ''">
               <label class="gp-perm-label">{{ t('chats.permissionMode') }}:</label>
               <select
                 :value="gpPermissionMode"
@@ -292,6 +292,7 @@
 
 <script setup>
 defineOptions({ inheritAttrs: false })
+import { runtimeMix } from '../../utils/externalAgents'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted, inject } from 'vue'
 import { useChatsStore } from '../../stores/chats'
 import { useConfigStore } from '../../stores/config'
@@ -473,6 +474,12 @@ const GP_EFFORT_TIERS = [
   { id: 'xhigh',  tokens: '32,768' },
   { id: 'max',    tokens: 'adaptive' },
 ]
+const gpRuntimeMix = computed(() => {
+  const c = chat.value
+  if (!c) return 'none'
+  const ids = c.groupAgentIds?.length ? c.groupAgentIds : [c.systemAgentId || agentsStore.defaultSystemAgent?.id].filter(Boolean)
+  return runtimeMix(ids, id => agentsStore.getAgentById(id))
+})
 const gpPermissionMode = computed(() => chat.value?.permissionMode || 'inherit')
 function setGpPermissionMode(val) {
   if (!chat.value) return

@@ -510,6 +510,7 @@
 </template>
 
 <script setup>
+import { isExternalAgent, externalModelLabel } from '../../utils/externalAgents'
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useChatsStore } from '../../stores/chats'
 import { useConfigStore } from '../../stores/config'
@@ -825,7 +826,7 @@ function _showAgentWarn(msg) {
 
 function _checkAgentConfig(agentId) {
   const agent = agentsStore.getAgentById(agentId)
-  if (!agent || agent.isBuiltin || agent.isDefault) return true
+  if (!agent || agent.isBuiltin || agent.isDefault || isExternalAgent(agent)) return true
   if (!agent.modelId) {
     _showAgentWarn(t('agents.noModelWarning', { name: agent.name }))
     return false
@@ -874,6 +875,7 @@ function onSysAvatarClick(pid) {
 function _resolveAgentProviderModel(agentId) {
   const agent = agentsStore.getAgentById(agentId)
   if (!agent) return ''
+  if (isExternalAgent(agent)) return externalModelLabel(agent)
   const providerId = agent.providerId
   const modelId = agent.modelId
   if (!providerId && !modelId) return ''

@@ -2,6 +2,8 @@
 import { ref, computed, watch } from 'vue'
 import { useChatsStore } from '../../stores/chats'
 import { useConfigStore } from '../../stores/config'
+import { useAgentsStore } from '../../stores/agents'
+import { runtimeMix } from '../../utils/externalAgents'
 import { useI18n } from '../../i18n/useI18n'
 
 const props = defineProps({
@@ -51,6 +53,14 @@ function removeChatDangerOverride(pattern) {
   const idx = draftChatDangerOverrides.value.indexOf(pattern)
   if (idx !== -1) draftChatDangerOverrides.value.splice(idx, 1)
 }
+
+const agentsStore = useAgentsStore()
+const chatRuntimeMix = computed(() => {
+  const chat = chatsStore.chats.find(c => c.id === props.chatId)
+  if (!chat) return 'none'
+  const ids = chat.groupAgentIds?.length ? chat.groupAgentIds : [chat.systemAgentId || agentsStore.defaultSystemAgent?.id].filter(Boolean)
+  return runtimeMix(ids, id => agentsStore.getAgentById(id))
+})
 
 const isProductivityChat = computed(() => chatsStore.chats.find(c => c.id === props.chatId)?.mode === 'productivity')
 
@@ -211,6 +221,11 @@ function _loadDraftFromChat() {
 
         <!-- PERMISSIONS TAB -->
         <div v-else-if="ccmActiveTab === 'permissions'" class="ccm-tab-content">
+          <div v-if="chatRuntimeMix === 'all'" class="ccm-dark-section">
+            <p class="ccm-perm-mode-hint">{{ t('external.allExternalPermission') }}</p>
+          </div>
+          <template v-else>
+          <p v-if="chatRuntimeMix === 'mixed'" class="ccm-perm-mode-hint">{{ t('external.mixedPermissionNote') }}</p>
           <div class="ccm-dark-section">
             <div class="ccm-dark-section-label">{{ t('chats.permissionMode') }}</div>
             <div class="ccm-provider-btns">
@@ -320,6 +335,7 @@ function _loadDraftFromChat() {
               </div>
             </div>
           </div>
+          </template>
         </div>
       </div>
 

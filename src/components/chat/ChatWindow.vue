@@ -517,6 +517,7 @@
 </template>
 
 <script setup>
+import { isExternalAgent, externalModelLabel } from '../../utils/externalAgents'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useChatsStore } from '../../stores/chats'
@@ -581,7 +582,7 @@ function _resolveBannerProviderModel(msg) {
   const chat = chatsStore.chats.find(ch => ch.id === props.chatId)
   const agentId = msg?.agentId || chat?.systemAgentId || agentsStore.defaultSystemAgent?.id
   const agent = agentId ? agentsStore.getAgentById?.(agentId) : null
-  if (!agent?.providerId || !agent?.modelId) return null
+  if (!agent?.providerId || !agent?.modelId || isExternalAgent(agent)) return null
   return { providerId: agent.providerId, modelId: agent.modelId }
 }
 
@@ -680,6 +681,7 @@ function getMsgAssistantProviderModel(msg) {
   if (!pid) return ''
   const agent = agentsStore.getAgentById(pid)
   if (!agent) return ''
+  if (isExternalAgent(agent)) return externalModelLabel(agent)
   const providerId = agent.providerId
   const modelId = agent.modelId
   if (!providerId && !modelId) return ''

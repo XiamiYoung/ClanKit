@@ -28,7 +28,7 @@ const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
 const { HistoryIndex } = require('../memory/HistoryIndex')
 const { accumulateUsage } = require('./store')
-const { isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember } = require('./externalTurn')
+const { isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, externalRefusal } = require('./externalTurn')
 const { utilityUsage } = require('../agent/core/utilityUsage')
 const { buildExtractionInput } = require('../agent/core/memoryWindow')
 const { getInstance: getChatStore } = require('../chat/ChatStore')
@@ -884,6 +884,11 @@ function _sendExternalChunk(event, chatId, chunk, config) {
 function register() {
 
 ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAgents, enabledSkills, currentAttachments, agentPrompts, mcpServers, httpTools, agentRuns, knowledgeConfig, injectedPlan, chatPermissionMode, chatAllowList, chatDangerOverrides }) => {
+  const refusal = externalRefusal(
+    [agentPrompts?.systemAgentId, ...(agentRuns || []).map(run => run.agentId)].filter(Boolean),
+    normalizeAgents(ds.readAgentsCompat()),
+  )
+  if (refusal) return { success: false, error: refusal }
   const normalizedIncomingConfig = _normalizeLoopConfig(config, agentPrompts?.systemAgentId || null)
   logger.agent('IPC agent:run received', { chatId, model: normalizedIncomingConfig?.customModel || normalizedIncomingConfig?.anthropic?.activeModel || normalizedIncomingConfig?.activeModel, msgCount: messages?.length, agentRuns: agentRuns?.length || 0 })
   logger.agent('config', {

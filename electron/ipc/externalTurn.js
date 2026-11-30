@@ -30,6 +30,12 @@ async function steerMember({ chatId, agentId, messageId, text }) {
   }
 }
 
+/** Why an entry point that runs ClanKit's own loop cannot serve these agents, or null. */
+function externalRefusal(agentIds, agents) {
+  const found = agents.find(agent => agentIds.includes(agent.id) && isExternalAgent(agent))
+  return found ? `${found.name} is driven by an external tool. Use it from the main chat view.` : null
+}
+
 const isExternalAgent = agent => Object.hasOwn(TOOL_NAMES, agent?.runtime || '')
 
 // Replaced by tests, which run without the tools installed.
@@ -220,4 +226,4 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   }
 }
 
-module.exports = { buildExternalInput, fingerprint, isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, deps }
+module.exports = { buildExternalInput, fingerprint, isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, externalRefusal, deps }

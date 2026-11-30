@@ -19,7 +19,19 @@
         <span v-if="seg.command" class="perm-cmd-text">{{ seg.command }}</span>
       </div>
     </div>
-    <div v-if="!resolved && seg.status === 'pending'" class="perm-actions">
+    <!-- An external tool asks with its own answers -->
+    <div v-if="!resolved && seg.status === 'pending' && seg.options?.length" class="perm-actions perm-actions-wrap">
+      <button
+        v-for="option in seg.options"
+        :key="option.optionId"
+        class="perm-btn"
+        :class="optionClass(option.kind)"
+        @click="choose(option)"
+      >
+        {{ option.name }}
+      </button>
+    </div>
+    <div v-else-if="!resolved && seg.status === 'pending'" class="perm-actions">
       <button class="perm-btn perm-btn-primary" @click="decide('allow-global')">
         {{ t('chats.permissionAllowAll') }}
       </button>
@@ -42,7 +54,7 @@ const { t } = useI18n()
 const props = defineProps({
   seg: { type: Object, required: true }
 })
-const emit = defineEmits(['allow-chat', 'allow-global', 'reject'])
+const emit = defineEmits(['allow-chat', 'allow-global', 'reject', 'choose'])
 
 // Initialize from persisted status so buttons don't reappear after navigation/restart
 const resolved = ref(props.seg.status !== 'pending')
@@ -55,6 +67,20 @@ function decide(decision) {
   resolved.value = true
   resolvedDecision.value = decision
   emit(decision, props.seg)
+}
+
+const isRejection = kind => String(kind || '').startsWith('reject')
+
+function optionClass(kind) {
+  if (isRejection(kind)) return 'perm-btn-danger'
+  return kind === 'allow_always' ? 'perm-btn-primary' : 'perm-btn-secondary'
+}
+
+function choose(option) {
+  if (resolved.value || props.seg.status !== 'pending') return
+  resolved.value = true
+  resolvedDecision.value = isRejection(option.kind) ? 'reject' : 'allow-chat'
+  emit('choose', props.seg, option)
 }
 </script>
 
@@ -142,6 +168,7 @@ function decide(decision) {
   padding: 0.5rem 0.875rem 0.75rem;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
 }
+.perm-actions-wrap { flex-wrap: wrap; }
 .perm-btn {
   font-family: 'Inter', sans-serif;
   font-size: 0.72rem;

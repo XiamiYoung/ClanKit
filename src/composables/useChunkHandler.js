@@ -57,6 +57,7 @@ export function useChunkHandler({
   let streamingTimer = null
   const collaborationCancelled = ref(false)
   const runningAgentKeys = reactive(new Set()) // "chatId:agentId" — tracks which agents are currently running
+  const steerableKeys = reactive(new Set()) // running external members that accept a message mid-reply
   const isInCollaborationLoop = ref(false)    // true while triggerAgentCollaboration is executing
 
   // Helper: get or create last text segment for a chat
@@ -176,6 +177,14 @@ export function useChunkHandler({
     const targetChat = chatsStore.chats.find(c => c.id === cId)
     if (!targetChat || !targetChat.messages) return
 
+    // An external member says whether a message can be added to the reply it is working on.
+    if (chunk.type === 'steering_support') {
+      const key = `${cId}:${chunk.agentId}`
+      if (chunk.supported) steerableKeys.add(key)
+      else steerableKeys.delete(key)
+      return
+    }
+
     // ── Group chat: agent_start / agent_end bracket each agent's response ──
     if (chunk.type === 'agent_start') {
       const agentKey = `${cId}:${chunk.agentId}`
@@ -245,6 +254,7 @@ export function useChunkHandler({
 
     if (chunk.type === 'agent_end') {
       const agentKey = `${cId}:${chunk.agentId}`
+      steerableKeys.delete(agentKey)
       const msgId = perChatStreamingMsgId.get(agentKey)
       if (msgId) {
         const msg = targetChat.messages.find(m => m.id === msgId)
@@ -536,6 +546,7 @@ export function useChunkHandler({
         toolName: chunk.toolName,
         command: chunk.command,
         toolInput: chunk.toolInput,
+        ...(chunk.options?.length ? { options: chunk.options } : {}),
         chatId: cId,
         status: 'pending',
       })
@@ -722,6 +733,7 @@ export function useChunkHandler({
       scrollToBottom(false, cId)
 
     } else if (chunk.type === 'send_message_complete' || chunk.type === 'send_message_error') {
+      for (const key of [...steerableKeys]) if (key.startsWith(`${cId}:`)) steerableKeys.delete(key)
       // Node.js orchestration finished — do final cleanup for both single and group paths.
       // Remove any stale waiting indicator (may survive if agent_start never fired, e.g. on stop or error)
       if (targetChat?.messages) {
@@ -841,6 +853,7 @@ export function useChunkHandler({
     streamingSeconds,
     collaborationCancelled,
     runningAgentKeys,
+    steerableKeys,
     isInCollaborationLoop,
     lastTextSeg,
     lastToolSeg,

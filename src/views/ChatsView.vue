@@ -710,7 +710,8 @@
                 <div class="flex items-center gap-1.5">
                   <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.viewUsageInBrowser')" :aria-label="t('chatgpt.viewUsageInBrowser')" @click="openChatgptUsage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8v-6"/></svg></button>
                   <!-- Permission Mode Label & Selector -->
-                  <div class="flex items-center gap-1">
+                  <span v-if="chatRuntimeMix === 'all'" class="text-xs" style="color:#6B7280;">{{ t('external.allExternalPermission') }}</span>
+                  <div v-else class="flex items-center gap-1">
                     <label class="text-xs font-medium" style="color:#6B7280; white-space:nowrap;">
                       {{ t('chats.permissionMode') }}:
                     </label>
@@ -1018,6 +1019,7 @@ import { v4 as uuidv4 } from 'uuid'
 import AppButton from '../components/common/AppButton.vue'
 import AppTooltip from '../components/common/AppTooltip.vue'
 import ChatGridLayout from '../components/chat/ChatGridLayout.vue'
+import { isExternalAgent, runtimeMix } from '../utils/externalAgents'
 import CategoryModal from '../components/agents/CategoryModal.vue'
 import EmojiPicker from '../components/agents/EmojiPicker.vue'
 import ChatSettingsModal from '../components/chat/ChatSettingsModal.vue'
@@ -1579,6 +1581,7 @@ const activeModelContextUnknown = computed(() => {
   if (!chat) return false
   const agentId = chat.groupAgentIds?.[0] || chat.systemAgentId || agentsStore.defaultSystemAgent?.id
   const agent = agentsStore.getAgentById(agentId)
+  if (isExternalAgent(agent)) return false
   const override = chat.agentModelOverrides?.[agentId]
   const providerId = override?.provider || agent?.providerId || configStore.config.defaultProvider
   const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
@@ -1837,16 +1840,18 @@ const EFFORT_TIERS_META = [
   { id: 'xhigh',  tokens: '32,768' },
   { id: 'max',    tokens: 'adaptive' },
 ]
+const chatRuntimeMix = computed(() => runtimeMix(activeSystemAgentIds.value, id => agentsStore.getAgentById(id)))
+
 const _agentUsesAnthropic = (agentId) => {
   if (!agentId) return false
   const agent = agentsStore.getAgentById(agentId)
-  if (!agent?.providerId) return false
+  if (!agent?.providerId || isExternalAgent(agent)) return false
   const provider = configStore.getProvider(agent.providerId)
   return provider?.type === 'anthropic'
 }
 const hasChatgptPlanAgent = computed(() => activeSystemAgentIds.value.some(id => {
   const agent = agentsStore.getAgentById(id)
-  if (!agent) return false
+  if (!agent || isExternalAgent(agent)) return false
   const providerId = chatsStore.activeChat?.agentModelOverrides?.[id]?.provider || agent.providerId || configStore.config.defaultProvider
   const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
   return provider?.type === 'openai_chatgpt'
@@ -1874,6 +1879,7 @@ const chatEffort = computed({
 })
 
 const permissionModeTitle = computed(() => {
+  if (chatRuntimeMix.value === 'mixed') return t('external.mixedPermissionNote')
   const mode = chatPermissionMode.value
   if (mode === 'inherit') return t('chats.permissionModeInherit')
   if (mode === 'chat_only') return t('chats.permissionModeChatOnly')

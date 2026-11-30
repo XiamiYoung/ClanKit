@@ -310,6 +310,7 @@
         @allow-chat="handlePermissionAllowChat"
         @allow-global="handlePermissionAllowGlobal"
         @reject="handlePermissionReject"
+        @choose="handlePermissionChoice"
       />
 
       </template>
@@ -436,6 +437,8 @@
       </div>
     </div> -->
 
+    <ExternalSessionActions v-if="externalSession" :chat-id="externalSession.chatId" :agent-id="externalSession.agentId" />
+
     <!-- Duration label: live while streaming, final when done -->
     <div v-if="message.streaming && message.streamingStartedAt && !hasPendingPermission" class="flex items-center gap-2 mt-1.5" style="color:#A09890; font-size:var(--fs-small);">
       <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -454,6 +457,8 @@
 </template>
 
 <script setup>
+import { isExternalAgent } from '../../utils/externalAgents'
+import ExternalSessionActions from './ExternalSessionActions.vue'
 import { ref, computed, reactive, watch, watchEffect, onUpdated, onBeforeUnmount, toRaw, nextTick, defineAsyncComponent } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -1030,6 +1035,23 @@ async function handlePermissionReject(seg) {
     pattern: seg.command,
   })
 }
+
+async function handlePermissionChoice(seg, option) {
+  if (seg.status !== 'pending') return
+  seg.status = String(option.kind || '').startsWith('reject') ? 'rejected' : 'allowed'
+  _persistChatNow(seg.chatId)
+  chatsStore.clearPermissionPending(seg.chatId)
+  await window.electronAPI?.permissionResponse?.(seg.chatId, { blockId: seg.blockId, decision: option.optionId })
+}
+
+// ── External member session ──────────────────────────────────────────────────
+const externalSession = computed(() => {
+  const { role, agentId, id, streaming } = props.message
+  if (role !== 'assistant' || streaming || !agentId) return null
+  if (!isExternalAgent(agentsStore.getAgentById?.(agentId))) return null
+  const chat = chatsStore.chats?.find(c => c.messages?.some(m => m.id === id))
+  return chat ? { chatId: chat.id, agentId } : null
+})
 
 // ── Todo panel state ─────────────────────────────────────────────────────────
 const todoCollapsed = ref(false)
