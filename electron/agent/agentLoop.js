@@ -18,7 +18,8 @@ const { logger } = require('../logger')
 const { AnthropicClient }  = require('./core/AnthropicClient')
 const { OpenAIClient }     = require('./core/OpenAIClient')
 const { GeminiClient }       = require('./core/GeminiClient')
-const { ContextManager, supportsNativeCompaction } = require('./core/ContextManager')
+const { ContextManager, supportsNativeCompaction, startsUserTurn, CHARS_PER_TOKEN } = require('./core/ContextManager')
+const { summarizeEarlierSteps } = require('./core/TaskNotes')
 const ctxErrorDetector     = require('./core/contextErrorDetector')
 const { ToolRegistry }     = require('./tools/ToolRegistry')
 const { SubAgentManager }  = require('./managers/SubAgentManager')
@@ -900,6 +901,8 @@ class AgentLoop {
     let conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
     const historyProvider = this.anthropicClient.isChatgptPlan ? 'openai_chatgpt' : _providerType
     conversationMessages = expandToolHistory(conversationMessages, { native: NATIVE_PROVIDERS.has(historyProvider) })
+    // Notes on the current task's earlier steps, filled in when room runs short.
+    let taskNotes = { task: conversationMessages.findLast(startsUserTurn) }
     let toolsRan = false
     let recordRetried = false
     // A reply that only describes tool calls did nothing: ask once for real ones.
@@ -1311,6 +1314,38 @@ class AgentLoop {
 
         const nativeCompaction = !this.isOpenAI && supportsNativeCompaction(createParams.model)
 
+        // ── Summarize the earlier steps of the task before anything would be cut ──
+        if (!nativeCompaction && !taskNotes.failed) {
+          try {
+            const compacted = await summarizeEarlierSteps({
+              ...taskNotes,
+              messages: conversationMessages,
+              contextManager: this.contextManager,
+              summarize: request => Promise.race([this._completeSummary(request), this._abortPromise()]),
+            })
+            if (compacted) {
+              const { messages: shorter, freedChars, ...kept } = compacted
+              taskNotes = kept
+              conversationMessages.length = 0
+              conversationMessages.push(...shorter)
+              createParams.messages = conversationMessages
+              const tokensBefore = this.contextManager.effectiveInputTokens
+              this.contextManager.inputTokens = Math.max(0, tokensBefore - Math.round(freedChars / CHARS_PER_TOKEN))
+              this.contextManager.cacheCreationInputTokens = 0
+              this.contextManager.cacheReadInputTokens = 0
+              this.contextManager.compactionCount++
+              onChunk({
+                type: 'compaction_applied', kind: 'auto', message: 'Earlier steps summarized to fit context',
+                tokensBefore, tokensAfter: this.contextManager.inputTokens,
+              })
+            }
+          } catch (err) {
+            if (this.stopped) throw err
+            taskNotes.failed = true
+            logger.warn('AgentLoop: could not summarize earlier steps, shortening old results instead', err.message)
+          }
+        }
+
         // ── Context-exhaustion check ──
         // Emergency flush + compact instead of stopping — conversations never interrupted.
         if (this.contextManager.isExhausted()) {
@@ -1346,7 +1381,13 @@ class AgentLoop {
         }
 
         // ── Prune tool results to reduce context ──
-        const prunedMessages = this.contextManager.pruneToolResults(conversationMessages)
+        // Native compaction summarizes on the provider's side and needs the results whole. While the
+        // current task can be summarized, only results from before it are shortened.
+        const taskStart = conversationMessages.indexOf(taskNotes.task)
+        const summarizable = this.contextManager.hasKnownContext && !taskNotes.failed && taskStart >= 0
+        const prunedMessages = nativeCompaction
+          ? conversationMessages.slice()
+          : this.contextManager.pruneToolResults(conversationMessages, summarizable ? { before: taskStart } : {})
         if (prunedMessages !== conversationMessages) {
           conversationMessages.length = 0
           conversationMessages.push(...prunedMessages)
@@ -3104,18 +3145,33 @@ class AgentLoop {
   }
 
   async _summarizeChatgptContext(messages) {
-    const response = await this.anthropicClient.getClient().chat.completions.create({
-      model: this.anthropicClient.resolveModel(),
-      messages: [
-        { role: 'system', content: COMPACT_SUMMARY_SYSTEM },
-        { role: 'user', content: _renderConversationForCompact(messages) },
-      ],
-    }, { signal: this._abortController?.signal })
-    const summary = response.choices?.[0]?.message?.content?.trim()
-    if (!summary || response.choices[0].finish_reason !== 'stop') {
-      throw new Error('ChatGPT Plan did not return a complete context summary')
+    return this._completeWithCurrentModel({ system: COMPACT_SUMMARY_SYSTEM, prompt: _renderConversationForCompact(messages) })
+  }
+
+  /** A summary from the utility model; ChatGPT Plan, or a run without one, uses the current model. */
+  async _completeSummary(request) {
+    if (!this.anthropicClient.isChatgptPlan && this.config.utilityModelCaller) return this.config.utilityModelCaller(request)
+    return this._completeWithCurrentModel(request)
+  }
+
+  async _completeWithCurrentModel({ system, prompt }) {
+    const model = this.anthropicClient.resolveModel()
+    const options = { signal: this._abortController?.signal }
+    if (this.isGoogle) throw new Error('no utility model to summarize with')
+    if (this.isOpenAI) {
+      const response = await this.anthropicClient.getClient().chat.completions.create({
+        model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+      }, options)
+      const text = response.choices?.[0]?.message?.content?.trim()
+      if (!text || response.choices[0].finish_reason !== 'stop') throw new Error('the model did not return a complete context summary')
+      return text
     }
-    return summary
+    const response = await this.anthropicClient.getClient().messages.create({
+      model, max_tokens: 4096, system, messages: [{ role: 'user', content: prompt }],
+    }, options)
+    const text = response.content?.filter(block => block.type === 'text').map(block => block.text).join('').trim()
+    if (!text || response.stop_reason !== 'end_turn') throw new Error('the model did not return a complete context summary')
+    return text
   }
 
   /**

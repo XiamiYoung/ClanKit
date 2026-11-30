@@ -29,3 +29,17 @@ it('finds pruning markers only in tool results in model requests', () => {
   expect(hasPrunedToolResult([{ input: { messages: [{ role: 'user', content: [{ type: 'tool_result', content: '[Tool result trimmed: old]' }] }] } }])).toBe(true)
 })
 
+
+describe('summarized steps as pruning evidence', () => {
+  const header = '[Note from the app, not from the user: the earlier steps of this task were summarized to save context.'
+  const request = (...messages) => ({ input: { messages } })
+
+  it('counts notes the app added to the task instruction', () => {
+    expect(hasPrunedToolResult([request({ role: 'user', content: `Read all.\n\n${header} ...]\nnotes` })])).toBe(true)
+    expect(hasPrunedToolResult([request({ role: 'user', content: [{ type: 'text', text: 'Read all.' }, { type: 'text', text: `${header} ...]\nnotes` }] })])).toBe(true)
+  })
+
+  it('ignores the same words in a reply or a tool result', () => {
+    expect(hasPrunedToolResult([request({ role: 'assistant', content: header }, { role: 'tool', content: header })])).toBe(false)
+  })
+})

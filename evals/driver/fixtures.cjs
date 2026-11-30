@@ -123,13 +123,17 @@ function imageRequestAgents(requests) {
   return [...new Set(requests.filter(request => request.agentId && hasImage(request.input?.messages || request.input?.contents)).map(request => request.agentId))]
 }
 
-/** Evidence from the model input that the application pruned a previous tool result. */
+/** Evidence from the model input that the application summarized, trimmed or cleared previous tool results. */
 function hasPrunedToolResult(requests) {
   const hasMarker = value => {
     if (typeof value === 'string') return /\[Tool result trimmed:|\[Old tool result cleared\]/.test(value)
     return value && typeof value === 'object' && Object.values(value).some(hasMarker)
   }
+  // Notes replacing earlier steps are appended to the task instruction.
+  const hasNotes = content => [].concat(content).some(part =>
+    String(part?.text ?? part).includes('[Note from the app, not from the user: the earlier steps of this task were summarized'))
   return requests.some(request => (request.input?.messages || []).some(message =>
+    (message.role === 'user' && message.content && hasNotes(message.content)) ||
     (message.role === 'tool' && hasMarker(message.content)) ||
     (message.role === 'user' && Array.isArray(message.content) && message.content.some(block => block.type === 'tool_result' && hasMarker(block.content)))))
 }

@@ -29,7 +29,7 @@ describe('sliceFromLastCompaction', () => {
     ]
     const out = sliceFromLastCompaction(msgs, 'agent-1')
     expect(out).toEqual([
-      U('[Context compaction requested]', { compaction: true, _compactionAgentId: 'agent-1' }),
+      U(expect.stringMatching(/summary/), { compaction: true, _compactionAgentId: 'agent-1' }),
       A('SUMMARY of old1-4', { compaction: true, _compactionAgentId: 'agent-1' }),
       U('new question'), A('new answer'),
     ])
@@ -46,7 +46,7 @@ describe('sliceFromLastCompaction', () => {
       U('latest'),
     ]
     const out = sliceFromLastCompaction(msgs, 'x')
-    expect(out[0].content).toBe('[Context compaction requested]')
+    expect(out[0].content).toMatch(/summary/)
     expect(out[1].content).toBe('SUMMARY 2')
     expect(out[out.length - 1].content).toBe('latest')
     expect(out).toHaveLength(3)
@@ -84,7 +84,7 @@ describe('sliceFromLastCompaction', () => {
       U('next'),
     ]
     const out = sliceFromLastCompaction(msgs, 'x')
-    expect(out[0].content).toBe('[Context compaction requested]')
+    expect(out[0].content).toMatch(/summary/)
     expect(out.length).toBe(4) // marker + summary + banner + next
   })
 
@@ -108,7 +108,7 @@ describe('sliceFromLastCompaction', () => {
       U('[Context compaction requested]', tag), A('[Context compacted]', tag),
       U('next'),
     ]
-    expect(sliceFromLastCompaction(msgs, 'x')).toEqual(msgs.slice(2))
+    expect(sliceFromLastCompaction(msgs, 'x').slice(1)).toEqual(msgs.slice(3))
   })
 })
 
@@ -180,5 +180,16 @@ describe('standalone manual compaction', () => {
     expect(create).not.toHaveBeenCalled()
     expect(loop.contextManager.compactionCount).toBe(0)
     expect(onChunk).not.toHaveBeenCalled()
+  })
+})
+
+describe('replaying a compaction', () => {
+  it('tells the model the next message is the summary of the earlier chat', () => {
+    const tag = { compaction: true, _compactionAgentId: 'x' }
+    const stored = [U('old'), A('old answer'), U('[Context compaction requested]', tag), A('- Uses PostgreSQL', tag), U('next')]
+    const out = sliceFromLastCompaction(stored, 'x')
+    expect(out[0].content).toMatch(/earlier conversation .* summary/i)
+    expect(out[1].content).toBe('- Uses PostgreSQL')
+    expect(stored[2].content).toBe('[Context compaction requested]')
   })
 })

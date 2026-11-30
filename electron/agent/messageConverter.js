@@ -257,6 +257,8 @@ function toGeminiContents(systemPrompt, messages) {
  * checkpoint. This is what makes manual compaction actually reduce context
  * (Claude Code / Codex semantics).
  */
+const COMPACTION_REPLAY = '[The earlier conversation in this chat was compacted to save space. The next message is the app\'s summary of it. Treat that summary as the chat history: it records what was said and decided earlier.]'
+
 function sliceFromLastCompaction(messages, agentId) {
   if (!Array.isArray(messages) || messages.length === 0) return messages
   const relevant = (m) => !!(m && m.compaction && (m._compactionAgentId == null || m._compactionAgentId === agentId))
@@ -273,7 +275,10 @@ function sliceFromLastCompaction(messages, agentId) {
       if (previous.role === 'user') { start = j; break }
       if (previous.role === 'assistant') break
     }
-    return messages.slice(start)
+    const kept = messages.slice(start)
+    // The stored marker only records the request; the model needs to know what follows it.
+    if (kept[0].role === 'user') kept[0] = { ...kept[0], content: COMPACTION_REPLAY }
+    return kept
   }
   return messages
 }

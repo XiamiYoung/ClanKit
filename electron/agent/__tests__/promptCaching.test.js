@@ -247,3 +247,30 @@ it('sends cache breakpoints on the final Anthropic messages after pruning', asyn
   expect(request.system[0].cache_control).toEqual(EPH)
   expect(request.tools.at(-1).cache_control).toEqual(EPH)
 })
+
+it('leaves tool results to the provider for models with native compaction', async () => {
+  const loop = new AgentLoop({
+    provider: { type: 'anthropic', apiKey: 'test', baseURL: 'http://localhost:1', model: 'claude-opus-4-6' },
+    customModel: 'claude-opus-4-6', modelContextWindow: 2500, dataPath: tmpdir(), aiDocEnabled: false,
+  })
+  const requests = []
+  const stream = params => {
+    requests.push(params)
+    return {
+      async *[Symbol.asyncIterator]() { yield { type: 'message_delta', delta: { stop_reason: 'end_turn' } } },
+      async finalMessage() { return { content: [{ type: 'text', text: 'Done' }], usage: { input_tokens: 10, output_tokens: 1 } } },
+    }
+  }
+  loop.anthropicClient.getClient = () => ({ messages: { stream }, beta: { messages: { stream } } })
+  const longResult = 'sample '.repeat(800)
+  await loop.run([
+    { role: 'user', content: 'Run a tool' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call-1', name: 'read_sample', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: longResult }] },
+    { role: 'assistant', content: 'one' }, { role: 'user', content: 'two' },
+    { role: 'assistant', content: 'three' }, { role: 'user', content: 'four' },
+    { role: 'assistant', content: 'five' }, { role: 'user', content: 'Latest question' },
+  ], [], [], () => {})
+
+  expect(requests[0].messages[2].content[0].content).toBe(longResult)
+})

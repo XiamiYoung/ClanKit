@@ -21,6 +21,11 @@ describe('role-play rules', () => {
     }
   })
 
+  it('keep a persona from answering what it says it does not know', () => {
+    expect(build()).toMatch(/you do not know, .*Do not answer it anyway/)
+    expect(build({ config: { language: 'zh' } })).toContain('不照样解答')
+  })
+
   it('are absent in professional mode, for one agent and in a group', () => {
     expect(build({ config: { mode: 'productivity' } })).not.toMatch(/^## ROLE\b/m)
     expect(build({ config: { mode: 'productivity' }, agent: group })).not.toMatch(/^## ROLE\b/m)

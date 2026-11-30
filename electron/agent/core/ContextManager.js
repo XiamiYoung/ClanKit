@@ -48,6 +48,22 @@ function mapToolResults(message, change) {
 const startsUserTurn = message => message.role === 'user' &&
   !(Array.isArray(message.content) && message.content.some(block => block?.type === 'tool_result'))
 
+// Old results are rewritten or summarized once the messages fill this share of the window.
+const PRESSURE_RATIO = 0.5
+const CHARS_PER_TOKEN = 4
+const KEEP_LAST_ASSISTANTS = 3
+
+const sizeOf = messages => messages.reduce((sum, message) => sum + JSON.stringify(message).length, 0)
+
+/** Index from which the newest replies and their results are protected; 0 when nothing is older. */
+function protectedFrom(messages) {
+  let replies = 0
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant' && ++replies >= KEEP_LAST_ASSISTANTS) return i
+  }
+  return 0
+}
+
 class ContextManager {
   constructor(anthropicClient, maxContextTokens) {
     this.anthropicClient  = anthropicClient
@@ -146,39 +162,25 @@ class ContextManager {
    * Stage 1 (soft trim): large tool results → keep head + tail, remove middle.
    * Stage 2 (hard clear): if still too big → replace the oldest large results with a placeholder until
    * there is room again. Before that, the newest result carries a one-time note to write things down.
-   * Protects last KEEP_LAST_ASSISTANTS assistant messages from any pruning.
+   * Protects last KEEP_LAST_ASSISTANTS assistant messages from any pruning, and everything from
+   * index `before` on when given.
    */
-  pruneToolResults(messages) {
+  pruneToolResults(messages, { before = Infinity } = {}) {
     const SOFT_TRIM_THRESHOLD_CHARS = 4000
     const HEAD_CHARS = 1500
     const TAIL_CHARS = 1500
     const WARN_RATIO = 0.35
-    const HARD_CLEAR_RATIO = 0.5
     const CLEAR_TARGET_RATIO = 0.4
-    const KEEP_LAST_ASSISTANTS = 3
-    const CHARS_PER_TOKEN = 4
 
     if (!messages || messages.length === 0) return messages
 
-    // Find cutoff: protect last N assistant messages
-    let assistantCount = 0
-    let cutoffIdx = 0 // with fewer replies than that, nothing is old enough to prune
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === 'assistant') {
-        assistantCount++
-        if (assistantCount >= KEEP_LAST_ASSISTANTS) {
-          cutoffIdx = i
-          break
-        }
-      }
-    }
+    const cutoffIdx = Math.min(protectedFrom(messages), before)
 
     const msgs = messages.slice()
-    const sizeOf = list => list.reduce((sum, m) => sum + JSON.stringify(m).length, 0)
     const maxChars = this.hasKnownContext ? this.maxContextTokens * CHARS_PER_TOKEN : null
     // Rewriting history costs the model facts and the provider its prompt cache, so it waits until room
     // runs short. With an unknown window nobody can tell, and large old results are always shortened.
-    const trimUntil = !maxChars || sizeOf(msgs) >= maxChars * HARD_CLEAR_RATIO ? cutoffIdx : 0
+    const trimUntil = !maxChars || sizeOf(msgs) >= maxChars * PRESSURE_RATIO ? cutoffIdx : 0
 
     // Stage 1: soft trim large tool results before cutoff
     for (let i = 0; i < trimUntil; i++) {
@@ -216,7 +218,7 @@ class ContextManager {
     if (!this.hasKnownContext) return msgs
     let totalChars = sizeOf(msgs)
     let clearedAny = false
-    if (totalChars >= maxChars * HARD_CLEAR_RATIO) {
+    if (totalChars >= maxChars * PRESSURE_RATIO) {
       for (let i = 0; i < cutoffIdx && totalChars >= maxChars * CLEAR_TARGET_RATIO; i++) {
         if (!toolResults(msgs[i]).some(result => isClearable(result.content))) continue
         const before = JSON.stringify(msgs[i]).length
@@ -279,4 +281,4 @@ ${CLEAR_WARNING}` : content)
   }
 }
 
-module.exports = { ContextManager, supportsNativeCompaction }
+module.exports = { ContextManager, supportsNativeCompaction, startsUserTurn, protectedFrom, sizeOf, PRESSURE_RATIO, CHARS_PER_TOKEN }
