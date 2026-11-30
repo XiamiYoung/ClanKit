@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "runName": "golden-agentic/2026-11-30T13:47:08.450Z",
+  "startedAt": "2026-11-30T13:47:08.450Z",
+  "suite": "golden-agentic",
+  "datasetName": "golden-agentic-v4",
+  "datasetVersion": 4,
+  "full": false,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=283ae7c576ae8930",
+  "versions": {
+    "gitCommit": "a59256d26bc0a6bcf3959a035a04bdd378f31df6",
+    "dirtyDiffHash": "0da963bc9257df95707aba483be8967bbd60c38054adc35de7fd56a45397e5a9",
+    "batch": "terra-3-rerun",
+    "provider": "2c942c5f-8e59-4ab8-a249-39f65390090a",
+    "model": "gpt-6.1-terra",
+    "judgeModel": "gpt-6.1-terra",
+    "evaluatorVersion": 8,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "web_search",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "P05",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": true,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass"
+      ],
+      "fingerprint": "5068231943216cd1",
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 12,
+        "inputTokens": 111274,
+        "outputTokens": 4165,
+        "cacheReadTokens": 72320,
+        "cacheWriteTokens": null,
+        "systemChars": 91928,
+        "toolsChars": 118420,
+        "durationMs": 110261
+      },
+      "traceUrl": "http://localhost:3000/trace/5f3d8ffe3ee47e80cfdfa15caaacc0b7"
+    }
+  ]
+}

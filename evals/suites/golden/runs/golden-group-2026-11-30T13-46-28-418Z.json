@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "runName": "golden-group/2026-11-30T13:46:28.418Z",
+  "startedAt": "2026-11-30T13:46:28.418Z",
+  "suite": "golden-group",
+  "datasetName": "golden-group-dev",
+  "datasetVersion": 1,
+  "full": false,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=3adf898b83c36831",
+  "versions": {
+    "gitCommit": "a59256d26bc0a6bcf3959a035a04bdd378f31df6",
+    "dirtyDiffHash": "0da963bc9257df95707aba483be8967bbd60c38054adc35de7fd56a45397e5a9",
+    "batch": "terra-3-rerun",
+    "provider": "2c942c5f-8e59-4ab8-a249-39f65390090a",
+    "model": "gpt-6.1-terra",
+    "judgeModel": "gpt-6.1-terra",
+    "evaluatorVersion": 8,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "web_search",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "G05",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "d245c9444510eb1b",
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1,
+        "tool_use_correct": 1
+      },
+      "efficiency": {
+        "calls": 8,
+        "inputTokens": 31134,
+        "outputTokens": 265,
+        "cacheReadTokens": 3584,
+        "cacheWriteTokens": null,
+        "systemChars": 55904,
+        "toolsChars": 86536,
+        "durationMs": 24510
+      },
+      "traceUrl": "http://localhost:3000/trace/0217f052c0b5c58f1829adb597500e9f"
+    }
+  ]
+}
