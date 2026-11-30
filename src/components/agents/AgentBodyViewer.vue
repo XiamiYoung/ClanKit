@@ -1922,7 +1922,7 @@ function saveAll() {
 
 /* Fields */
 .bv-field { display: flex; flex-direction: column; gap: 0.3125rem; }
-.bv-field-grow { flex: 1; min-height: 0; }
+.bv-field-grow { flex: 1 0 auto; min-height: 10rem; }
 
 .bv-field-label-row {
   display: flex;

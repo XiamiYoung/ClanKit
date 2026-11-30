@@ -130,7 +130,7 @@ function selectSource(value) {
 </script>
 
 <style scoped>
-.xr { display: flex; flex-direction: column; gap: 0.375rem; }
+.xr { display: flex; flex-direction: column; flex-shrink: 0; gap: 0.375rem; }
 .xr-label { font-size: var(--fs-secondary); font-weight: 600; color: #9CA3AF; }
 .xr-control {
   width: 100%;
