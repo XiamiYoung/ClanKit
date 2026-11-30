@@ -60,6 +60,17 @@
 
             <span v-if="aiError && !readOnly" class="bv-ai-error">{{ aiError }}</span>
 
+            <!-- Which program produces this agent's replies -->
+            <ExternalRuntimeFields
+              v-if="agentType === 'system'"
+              v-model:runtime="draftRuntime"
+              v-model:mode="draftRuntimeMode"
+              v-model:model="draftRuntimeModel"
+              v-model:provider-id="draftRuntimeProviderId"
+              :read-only="readOnly"
+            />
+            <p v-if="isExternal" class="bv-external-note">{{ t('external.lockedNote') }}</p>
+
             <!-- Agent Definition -->
             <div class="bv-field bv-field-grow">
               <div class="bv-field-label-row">
@@ -67,7 +78,7 @@
                   {{ t('agents.agentDefinition') }}
                   <span v-if="agentType === 'system' && !readOnly" class="bv-required">*</span>
                 </label>
-                <AppButton v-if="!readOnly" size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'generate'" :disabled="aiWorking || !draftDescription.trim()" @click="generateFromDescription">
+                <AppButton v-if="!readOnly" size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'generate'" :disabled="isExternal || aiWorking || !draftDescription.trim()" @click="generateFromDescription">
                   <svg v-if="!(aiWorking && aiWorkingMode === 'generate')" style="width:11px;height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
                   {{ aiWorking && aiWorkingMode === 'generate' ? '...' : t('agents.rewriteFromDescription') }}
                 </AppButton>
@@ -77,6 +88,7 @@
                 v-else
                 v-model="draftPrompt"
                 class="bv-textarea bv-textarea-grow"
+                :disabled="isExternal"
                 :class="{ error: saveError && agentType === 'system' && !draftPrompt.trim() }"
                 :placeholder="agentType === 'system' ? t('agents.systemPromptPlaceholder') : t('agents.userPromptPlaceholder')"
                 spellcheck="false"
@@ -87,7 +99,7 @@
 
             <!-- AI Enhance definition button below definition (not in readonly) -->
             <div v-if="!readOnly" class="bv-ai-btn-row bv-ai-btn-row-end">
-              <AppButton size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'enhance'" :disabled="aiWorking || !draftPrompt.trim()" @click="enhancePrompt">
+              <AppButton size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'enhance'" :disabled="isExternal || aiWorking || !draftPrompt.trim()" @click="enhancePrompt">
                 <svg v-if="!(aiWorking && aiWorkingMode === 'enhance')" style="width:11px;height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                 {{ aiWorking && aiWorkingMode === 'enhance' ? t('agents.enhancing') : t('agents.aiEnhance') }}
               </AppButton>
@@ -263,6 +275,9 @@
                 </div>
 
                 <!-- Memory (structured cards backed by MemoryStore) -->
+                <!-- Shown but not editable when an external tool replaces these settings -->
+                <div class="bv-detail-lock" :class="{ locked: panelLocked }" :inert="panelLocked ? '' : undefined">
+                <p v-if="panelLocked" class="bv-external-note">{{ t('external.lockedNote') }}</p>
                 <div v-if="activePanel === 'memory'" class="bv-detail-body">
                   <div v-if="memoryLoading" class="bv-detail-empty">{{ t('common.loading') }}...</div>
                   <template v-else-if="memoryGroups.length > 0">
@@ -660,6 +675,7 @@
                     </button>
                   </div>
                 </div>
+                </div>
 
               </div>
 
@@ -805,6 +821,8 @@ import { getAvatarDataUri, STYLES, generateRandomBatch } from './agentAvatars'
 import { buildAgentEnhancementPrompt, buildAgentGenerationPrompt, detectAgentLanguage, extractJsonPayload } from '../../utils/agentDefinitionPrompts'
 import AppButton from '../common/AppButton.vue'
 import ComboBox from '../common/ComboBox.vue'
+import ExternalRuntimeFields from './ExternalRuntimeFields.vue'
+import { isExternalRuntime } from '../../utils/externalAgents'
 
 const props = defineProps({
   agentId:          { type: String, required: true },
@@ -874,6 +892,16 @@ function panelIcon(panel) {
   const map = { avatar: '🖼️', memory: '🧠', model: '🤖', tools: '🔧', skills: '⚡', knowledge: '📚', mcp: '🌐', voice: '🎤' }
   return map[panel] || '•'
 }
+
+// ── Driver ─────────────────────────────────────────────────────────────────
+const stored = agentsStore.getAgentById?.(props.agentId)
+const draftRuntime           = ref(stored?.runtime || 'clankit')
+const draftRuntimeMode       = ref(stored?.runtimeMode || null)
+const draftRuntimeModel      = ref(stored?.runtimeModel || null)
+const draftRuntimeProviderId = ref(stored?.runtimeProviderId || null)
+const isExternal = computed(() => props.agentType === 'system' && isExternalRuntime(draftRuntime.value))
+const LOCKED_PANELS = ['memory', 'model', 'tools', 'skills', 'knowledge', 'mcp']
+const panelLocked = computed(() => isExternal.value && LOCKED_PANELS.includes(activePanel.value))
 
 // ── Draft state ────────────────────────────────────────────────────────────
 const draftName        = ref(props.agentName || '')
@@ -1683,7 +1711,7 @@ function saveAll() {
     saveError.value = t('agents.nameTooLong')
     return
   }
-  if (!draftPrompt.value) {
+  if (!draftPrompt.value && !isExternal.value) {
     saveError.value = t('agents.promptRequired')
     return
   }
@@ -1696,7 +1724,7 @@ function saveAll() {
     saveError.value = t('agents.avatarRequired', 'Please select an avatar')
     return
   }
-  if (props.agentType === 'system') {
+  if (props.agentType === 'system' && !isExternal.value) {
     if (!draftProvider.value) {
       activePanel.value = 'model'
       saveError.value = t('agents.providerRequired')
@@ -1758,6 +1786,12 @@ function saveAll() {
     providerId:  isSystemAgent ? draftProvider.value : null,
     modelId:     isSystemAgent ? (draftModelId.value || null) : null,
     voiceId:     draftVoiceId.value,
+    ...(isSystemAgent ? {
+      runtime:           draftRuntime.value,
+      runtimeMode:       draftRuntimeMode.value,
+      runtimeModel:      draftRuntimeModel.value,
+      runtimeProviderId: draftRuntimeProviderId.value,
+    } : {}),
     requiredToolIds:          draftRequiredToolIds.value || [],
     requiredSkillIds:         draftRequiredSkillIds.value || [],
     requiredMcpServerIds:     draftRequiredMcpServerIds.value || [],
@@ -1780,6 +1814,11 @@ function saveAll() {
 </script>
 
 <style scoped>
+.bv-detail-lock { display: contents; }
+.bv-detail-lock.locked > .bv-detail-body { opacity: 0.5; }
+.bv-external-note { margin: 0; font-size: var(--fs-small); color: #9CA3AF; line-height: 1.5; }
+.bv-detail-lock > .bv-external-note { padding: 0.5rem 0.75rem 0; }
+.bv-textarea:disabled { opacity: 0.5; cursor: not-allowed; }
 /* ── Backdrop & modal ─────────────────────────────────────────────────────── */
 .bv-backdrop {
   position: fixed;
