@@ -73,7 +73,8 @@
       "../suites/golden/data/2026-11-29T09-58-34-724Z-terra-1.js",
       "../suites/golden/data/2026-11-30T04-02-37-223Z-terra-2.js",
       "../suites/golden/data/2026-11-30T04-04-32-455Z-terra-2.js",
-      "../suites/golden/data/2026-11-30T09-34-34-721Z-luna-1.js"
+      "../suites/golden/data/2026-11-30T09-34-34-721Z-luna-1.js",
+      "../suites/golden/data/2026-11-30T10-55-14-136Z-luna-2.js"
     ]
   },
   {
