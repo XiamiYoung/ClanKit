@@ -15,6 +15,7 @@ import { buildApiHistory, buildAttachmentMeta, buildTargetChatMeta, buildCompact
 export { buildToolLog } from '../utils/chatSendPayload.mjs'
 
 export function useSendMessage({
+  steer,
   inputText,
   inputLongBlobs,
   attachments,
@@ -157,6 +158,13 @@ export function useSendMessage({
 
   // ── sendMessage ─────────────────────────────────────────────────────────────
   async function sendMessage() {
+    // A plain message can join the reply an external member is working on.
+    const runningId = chatsStore.activeChatId
+    const plain = inputText.value.trim()
+    if (steer && plain && activeRunning.value && !attachments.value.length && !quotedMessage.value
+      && !Object.keys(inputLongBlobs?.value || {}).length && !Object.keys(_pendingLongBlobs || {}).length
+      && await steer(runningId, plain)) return
+
     collaborationCancelled.value = false
     // Clear any history context banner when user sends a new message
     if (chatsStore.activeChatId) { _clearHistoryCountdown(); historyContextSources.delete(chatsStore.activeChatId) }

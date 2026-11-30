@@ -84,6 +84,18 @@ describe('useChunkHandler', () => {
     expect(mockChatsStore.markPermissionPending).toHaveBeenCalledWith('chat1')
   })
 
+  it('tracks which running members accept a message and keeps the tool\x27s permission answers', () => {
+    const { handleChunk, steerableKeys } = createHandler()
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+    handleChunk('chat1', { type: 'steering_support', agentId: 'a1', supported: true })
+    expect([...steerableKeys]).toEqual(['chat1:a1'])
+    const options = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
+    handleChunk('chat1', { type: 'permission_request', agentId: 'a1', blockId: 'b1', toolName: 'Bash', options })
+    expect(mockChatsStore.chats[0].messages[0].segments[0].options).toEqual(options)
+    handleChunk('chat1', { type: 'agent_end', agentId: 'a1' })
+    expect(steerableKeys.size).toBe(0)
+  })
+
   it('records a completed manual summary as a checkpoint for its agent only', () => {
     const { handleChunk } = createHandler()
     handleChunk('chat1', {

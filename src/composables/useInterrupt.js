@@ -133,10 +133,12 @@ export function useInterrupt({
     // Cindy already produced output earlier in this same turn. Look at every
     // assistant msg since the last user msg; if any of them has any content,
     // we are NOT in the "recall" branch.
-    const lastUserIdx = chat.messages.map(m => m.role).lastIndexOf('user')
+    // A message steered into a running reply belongs to the turn, it does not start one.
+    const lastUserIdx = chat.messages.map(m => (m.steered ? 'steered' : m.role)).lastIndexOf('user')
     const turnSlice = lastUserIdx === -1 ? chat.messages : chat.messages.slice(lastUserIdx + 1)
+    // A turn the user has already added to is not recalled either.
     const anyActivity = turnSlice.some(
-      m => m.role === 'assistant' && !m.isWaitingIndicator && _hasActivity(m)
+      m => m.steered || (m.role === 'assistant' && !m.isWaitingIndicator && _hasActivity(m))
     )
 
     // Step 1: terminate every running agent in this chat. _stopAgent matches

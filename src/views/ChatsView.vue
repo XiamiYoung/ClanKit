@@ -640,6 +640,7 @@
                 </div>
               </div>
 
+              <p v-if="steerNotice" class="steer-notice" role="status">{{ steerNotice }}</p>
               <div
                 class="chat-input-box"
                 :class="{ focused: inputFocused, 'has-quote': quotedMessage }"
@@ -666,6 +667,7 @@
                   :agentIds="activeSystemAgentIds"
                   :isGroupChat="isGroupChat"
                   :isRunning="activeRunning"
+                  :placeholder="canSteer ? t('external.steerPlaceholder') : ''"
                   @send="sendMessage"
                   @escape="interrupt(chatsStore.activeChatId)"
                   @focus="inputFocused = true"
@@ -698,7 +700,7 @@
                     ? 'background:linear-gradient(135deg, #0F0F0F 0%, #1A1A1A 40%, #374151 100%); color:#ffffff; box-shadow:0 2px 8px rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.08);'
                     : 'background:#E5E5EA; color:#9CA3AF; cursor:not-allowed;'"
                   aria-label="Send message"
-                  v-tooltip="t('chats.sendMessageBtn')"
+                  v-tooltip="canSteer ? t('external.steer') : t('chats.sendMessageBtn')"
                 >
                   <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>
@@ -1020,6 +1022,7 @@ import AppButton from '../components/common/AppButton.vue'
 import AppTooltip from '../components/common/AppTooltip.vue'
 import ChatGridLayout from '../components/chat/ChatGridLayout.vue'
 import { isExternalAgent, runtimeMix } from '../utils/externalAgents'
+import { useSteering } from '../composables/useSteering'
 import CategoryModal from '../components/agents/CategoryModal.vue'
 import EmojiPicker from '../components/agents/EmojiPicker.vue'
 import ChatSettingsModal from '../components/chat/ChatSettingsModal.vue'
@@ -1485,6 +1488,7 @@ const {
   streamingSeconds,
   collaborationCancelled,
   runningAgentKeys,
+  steerableKeys,
   isInCollaborationLoop,
   lastTextSeg,
   lastToolSeg,
@@ -1525,6 +1529,7 @@ provide('interruptShared', {
 
 // Per-chat state — reads from the active chat object in the store (must be before useSendMessage)
 const activeRunning = computed(() => chatsStore.activeChat?.isRunning ?? false)
+const { canSteer, notice: steerNotice, trySteer } = useSteering({ steerableKeys, activeRunning, inputText })
 // Normalized context metrics: handles three sources of staleness so the bar
 // stays correct even before the next turn refreshes the backend snapshot:
 //   1. Persisted percentage from before the effectiveInputTokens fix is stuck at 0
@@ -1652,6 +1657,7 @@ const {
   startStreamingTimer, stopStreamingTimer,
   setPendingLongBlobs,
 } = useSendMessage({
+  steer: (chatId, text) => trySteer(chatId, text),
   inputText, inputLongBlobs, attachments, quotedMessage, mentionInputRef, userScrolled,
   scrollToBottom, dbg, getQuotedSenderName,
   perChatStreamingMsgId, perChatStreamingSegments,
@@ -3734,6 +3740,7 @@ defineExpose({ chatSidebarCollapsed, chatHeaderRef })
 }
 
 /* ── Permission mode selector in status bar ─── */
+.steer-notice { margin: 0 0 0.375rem; color: #DC2626; font-size: var(--fs-small); }
 .permission-mode-select {
   font-family: 'Inter', sans-serif;
   font-size: 0.75rem;
