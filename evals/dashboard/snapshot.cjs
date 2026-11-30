@@ -3,6 +3,7 @@
  * Only the categories of the chosen suite are selected. Traces are kept whole (system prompts, messages, tool
  * calls and results); user folders are redacted and details about the machine are dropped from metadata.
  */
+const { status } = require('./metrics.js')
 const { itemFingerprint } = require('../golden/history.cjs')
 const { stepLabel } = require('../driver/appDriver.cjs')
 const fs = require('fs')
@@ -186,6 +187,40 @@ function selectRecords(records, batch, categories) {
   return [...latest.values()].sort((a, b) => a.suite.localeCompare(b.suite))
 }
 
+/** Every record of a rerun batch, oldest first: reruns usually cover single cases, so partial runs count. */
+function selectRerunRecords(records, batch, categories) {
+  const found = records.filter(record => record.versions?.batch === batch && categories.includes(record.suite))
+  if (!found.length) throw new Error(`No run record for batch "${batch}"`)
+  return found.sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+}
+
+/** Why a rerun may not stand in for results of the base run of its suite, or null when it may. */
+function rerunProblem({ datasetVersion, versions }, baseRun) {
+  if (!baseRun) return 'the base batch has no run of this category'
+  if (versions.model !== baseRun.model || versions.provider !== baseRun.provider) return `the answering model differs from the base (${baseRun.model})`
+  if (JSON.stringify(versions.judgeVersions) !== JSON.stringify(baseRun.judgeVersions)) return 'the judge differs from the base'
+  if (datasetVersion !== baseRun.datasetVersion) return `the dataset version differs from the base (${baseRun.datasetVersion})`
+  return null
+}
+
+/** One row per case from several attempts: a failed attempt wins, so a lucky retry cannot hide it. */
+function mergeAttempts(cases) {
+  const byId = new Map()
+  for (const item of cases) byId.set(item.id, [...(byId.get(item.id) || []), item])
+  return [...byId.values()].map(attempts => {
+    const failed = attempts.filter(item => status(item) !== 'pass')
+    return { ...(failed.at(-1) || attempts.at(-1)), rerun: { runs: attempts.length, passed: attempts.length - failed.length } }
+  })
+}
+
+function readSnapshots(directory) {
+  if (!fs.existsSync(directory)) return []
+  return fs.readdirSync(directory).filter(name => name.endsWith('.js')).sort().map(name => {
+    const body = fs.readFileSync(path.join(directory, name), 'utf8')
+    return JSON.parse(body.slice(body.indexOf('.push(') + '.push('.length, body.lastIndexOf(')')))
+  })
+}
+
 /** What decides whether two runs of a suite can be compared. */
 function runSetup({ datasetVersion, versions }) {
   const { provider, evaluatorVersion, judgeVersions } = versions
@@ -203,4 +238,4 @@ function writeSnapshot(snapshot, directory) {
   return file
 }
 
-module.exports = { redactPaths, findSecrets, buildCase, selectRecords, writeSnapshot, runSetup, createStore, matchDatasetItem }
+module.exports = { redactPaths, findSecrets, buildCase, selectRecords, writeSnapshot, runSetup, createStore, matchDatasetItem, selectRerunRecords, rerunProblem, mergeAttempts, readSnapshots }

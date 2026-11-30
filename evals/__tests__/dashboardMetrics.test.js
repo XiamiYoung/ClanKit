@@ -324,3 +324,38 @@ describe('comparability', () => {
     expect(M.stats(make('1', {}, [one('C01', 1, calls(1)), one('C02', 1, calls(3)), one('C03')])).calls).toBe(2)
   })
 })
+
+describe('rerun batches', () => {
+  const full = snapshot('full', '1', [
+    { ...run('golden-chat', '2026-01-01', [scored('a', 0), scored('b', 1)]), gitCommit: 'old' },
+    { ...run('golden-tools', '2026-01-01', [scored('t', 1)]), gitCommit: 'old' },
+  ])
+  const patch = {
+    ...snapshot('full-rerun', '2', [{ ...run('golden-chat', '2026-01-05', [scored('a', 1, { rerun: { runs: 1, passed: 1 } })]), gitCommit: 'new' }]),
+    base: 'full', texts: ['patched'],
+  }
+
+  it('show the base results with the rerun cases swapped in, leaving the base as it was', () => {
+    const [base, merged] = M.buildBatches([patch, full])
+    expect([base.id, merged.id]).toEqual(['full', 'full-rerun'])
+    expect(M.stats(base)).toMatchObject({ total: 3, passed: 2 })
+    expect(M.stats(merged)).toMatchObject({ total: 3, passed: 3 })
+    expect(merged).toMatchObject({ base: 'full', reruns: 1, startedAt: '2026-01-05', gitCommit: 'new' })
+    expect(merged.cases.find(c => c.id === 'a')).toMatchObject({ rerun: { runs: 1, passed: 1, gitCommit: 'new' }, texts: ['patched'] })
+    expect(merged.cases.find(c => c.id === 'b').rerun).toBeUndefined()
+  })
+
+  it('can build on an earlier rerun batch, keeping the cases it swapped in', () => {
+    const next = { ...snapshot('full-rerun2', '3', [{ ...run('golden-tools', '2026-01-06', [scored('t', 0, { rerun: { runs: 1, passed: 0 } })]), gitCommit: 'newer' }]), base: 'full-rerun' }
+    const [, , last] = M.buildBatches([next, patch, full])
+    expect(last).toMatchObject({ id: 'full-rerun2', base: 'full-rerun', reruns: 1, gitCommit: 'newer' })
+    expect(M.stats(last)).toMatchObject({ total: 3, passed: 2 })
+    expect(last.cases.find(c => c.id === 'a').rerun.gitCommit).toBe('new')
+    expect(last.cases.find(c => c.id === 't').rerun.gitCommit).toBe('newer')
+  })
+
+  it('are left out when their base is missing', () => {
+    expect(M.buildBatches([patch])).toEqual([])
+    expect(M.buildBatches([{ ...patch, base: 'full-rerun' }])).toEqual([])
+  })
+})

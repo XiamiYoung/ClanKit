@@ -475,6 +475,7 @@ node evals/tools/report.cjs after-fix baseline   # 与基线对比
 - 趋势图占一整行,可选时间区间(24 小时、7/30/90 天、全部、自定义起止日期),分类按数据自动列出,新增分类只改 `suite.json`。
 - 每次运行记录模型、代码判分版本、评委版本和每道题的指纹。题目或评分规则版本不一致时,趋势线断开并写明原因,指标变化不再标好坏;只换回答模型或评委模型时照常连线、比较。
 - “Changes since the previous experiment” 列出退步和修复的题;题目或评分改过的题不参与比较。“Known gaps” 按实验对照已知缺口题。顶部指标条的耗时和 token 同时给出中位数和 P95。
+- 单题补跑合并: 先提交代码, 用新批次名和同一回答模型只跑需要的题 (`CLANKIT_EVAL_BATCH=after-fix-rerun ... run.cjs golden-chat --items C05`), 再执行 `download.cjs golden after-fix-rerun --base after-fix`. 面板显示基线批次的结果, 补跑的题替换原结果并标 "rerun"; 同一题跑多次时只要一次没过就记为不过; 回答模型, 评委或题库版本与基线不同, 或补跑来自多个提交时拒绝下载. 基线可以是全量批次, 也可以是之前的补跑批次 (逐层叠加). 基线批次和它的快照不变. 版本之间的对比仍以全量结果为准.
 - Scorecard 表列出通过率和各维度的通过题数;对比 2~3 个实验时这些行并入 Experiment comparison 表,差值以最早的实验为参照。
 - “Fixed prompt per request” 是每次请求里系统提示加工具定义的字符数(逐题取中位数);“Input read from cache” 是整批输入 token 中来自缓存的比例。
 - 页面上方依次是实验信息、指标条、趋势图与维度分布,中间是实验列表、题目结果和题目详情;退步和已知缺口在页面下方。

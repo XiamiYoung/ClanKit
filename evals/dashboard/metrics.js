@@ -16,11 +16,16 @@
     return passed ? 'pass' : item.critical ? 'critical' : 'fail'
   }
 
-  /** Snapshots to batches, oldest first. A later download replaces a run; a later run replaces its suite. */
+  /**
+   * Snapshots to batches, oldest first. A later download replaces a run; a later run replaces its suite.
+   * A snapshot with a `base` holds rerun cases only: its batch shows the base results with those swapped in.
+   */
   function buildBatches(snapshots) {
     const batches = new Map()
+    const bases = new Map()
     for (const snapshot of [...snapshots].sort((a, b) => a.downloadedAt.localeCompare(b.downloadedAt))) {
       if (!batches.has(snapshot.batch)) batches.set(snapshot.batch, new Map())
+      if (snapshot.base) bases.set(snapshot.batch, snapshot.base)
       const suites = batches.get(snapshot.batch)
       for (const run of snapshot.runs) {
         const current = suites.get(run.suite)
@@ -28,10 +33,34 @@
         if (!current || current.startedAt <= run.startedAt) suites.set(run.suite, { ...run, cases, model: run.model || snapshot.model, gitCommit: run.gitCommit || snapshot.gitCommit })
       }
     }
-    return [...batches].map(([id, suites]) => {
+    const batch = (id, suites) => {
       const runs = [...suites.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt))
       return { id, runs, startedAt: runs[0].startedAt, model: runs[0].model, gitCommit: runs[0].gitCommit, cases: runs.flatMap(run => run.cases) }
-    }).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+    }
+    // The runs a batch shows, or null when a batch it builds on is missing.
+    const resolve = (id, seen = new Set()) => {
+      const suites = batches.get(id)
+      const base = bases.get(id)
+      if (!suites || seen.has(id)) return null
+      if (!base) return batch(id, suites)
+      const found = resolve(base, seen.add(id))
+      if (!found) return null
+      const merged = new Map(found.runs.map(run => [run.suite, run]))
+      let latest
+      let reruns = 0
+      for (const [suite, patch] of suites) {
+        const original = merged.get(suite)
+        if (!original) continue
+        const swapped = new Map(patch.cases.map(item => [item.id, { ...item, rerun: { ...item.rerun, gitCommit: patch.gitCommit } }]))
+        const kept = original.cases.map(item => swapped.get(item.id) || item)
+        const added = [...swapped.values()].filter(item => !original.cases.some(old => old.id === item.id))
+        merged.set(suite, { ...patch, cases: [...kept, ...added] })
+        reruns += swapped.size
+        if (!latest || latest.startedAt < patch.startedAt) latest = patch
+      }
+      return latest ? { ...batch(id, merged), base, reruns, startedAt: latest.startedAt, gitCommit: latest.gitCommit } : null
+    }
+    return [...batches.keys()].map(id => resolve(id)).filter(Boolean).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
   }
 
   function median(values) {

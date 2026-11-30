@@ -89,6 +89,7 @@
       field('Dataset', `${SET.title} · ${suites} ${suites === 1 ? 'category' : 'categories'}`),
       field('Model', [...new Set(batch.runs.map(run => run.model).filter(Boolean))].join(', ') || 'Unknown'),
       field('Created', dateTime(batch.startedAt)),
+      batch.base ? field('Based on', `${batch.base} · ${batch.reruns} ${batch.reruns === 1 ? 'case' : 'cases'} rerun at ${String(batch.gitCommit || '').slice(0, 7)}`) : null,
       field('Status', h('span', { class: `pill ${now.incomplete ? 'bad' : 'good'}` }, now.incomplete ? `${now.incomplete} incomplete` : 'Completed')))
   }
 
@@ -414,6 +415,13 @@
       h('td', {}, row.changed ? h('span', { class: 'changed' }, 'Changed') : h('span', { class: 'score na' }, 'Same'))), batches.length + 3)
   }
 
+  /** Marks a case whose result replaced the one of the base batch. */
+  function rerunChip(item) {
+    if (!item.rerun) return null
+    const { runs, passed, gitCommit } = item.rerun
+    return h('span', { class: 'chip rerun', title: `Rerun at ${String(gitCommit || '').slice(0, 7)}: passed ${passed} of ${runs} ${runs === 1 ? 'run' : 'runs'}` }, 'rerun')
+  }
+
   function renderCases() {
     $('diff').hidden = !comparing()
     if (comparing()) { renderComparedCases(); return }
@@ -431,7 +439,7 @@
       h('th', { class: 'num' }, 'Tokens')))
     paginate(list, (item, position) => h('tr', rowAttributes(caseKey(item)),
       h('td', {}, position),
-      h('td', {}, item.id),
+      h('td', {}, item.id, rerunChip(item)),
       h('td', {}, groupName(item)),
       h('td', {}, mark(M.status(item))),
       h('td', { class: 'num', title: failedOf(item).length ? `Failed: ${failedOf(item).map(dimensionName).join(', ')}` : 'All dimensions passed' }, scoreOf(item)),

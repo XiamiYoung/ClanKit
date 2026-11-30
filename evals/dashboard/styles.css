@@ -209,6 +209,7 @@ td.none { text-align: center; color: var(--muted); padding: 1.5rem; }
 .chip { padding: .15rem .55rem; border-radius: 4px; font-weight: 700; font-size: .8rem; }
 .chip.ok { background: var(--blue-soft); color: var(--blue-ink); }
 .chip.no { background: var(--peach); color: var(--rust); }
+.chip.rerun { margin-left: .4rem; background: var(--blue-soft); color: var(--blue-ink); }
 .reasons { background: #f8e9e1; border-radius: 5px; padding: .55rem .7rem; margin-bottom: .7rem; overflow-wrap: anywhere; }
 .reasons h4 { color: var(--rust); margin-bottom: .25rem; }
 .reasons p + p { margin-top: .4rem; }

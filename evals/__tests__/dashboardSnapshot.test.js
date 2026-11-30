@@ -6,7 +6,7 @@ import path from 'path'
 
 const require = createRequire(import.meta.url)
 const { itemFingerprint } = require('../golden/history.cjs')
-const { redactPaths, findSecrets, buildCase, selectRecords, writeSnapshot, runSetup, createStore, matchDatasetItem } = require('../dashboard/snapshot.cjs')
+const { redactPaths, findSecrets, buildCase, selectRecords, writeSnapshot, runSetup, createStore, matchDatasetItem, selectRerunRecords, rerunProblem, mergeAttempts, readSnapshots } = require('../dashboard/snapshot.cjs')
 
 const item = {
   id: 'C01', outcome: 'completed', graded: true, critical: true, holdout: false, knownGap: 'P2',
@@ -230,5 +230,37 @@ describe('writeSnapshot', () => {
     new Function('window', fs.readFileSync(first, 'utf8'))(window)
     expect(window.EVAL_SNAPSHOTS).toEqual([snapshot])
     fs.rmSync(directory, { recursive: true })
+  })
+})
+
+describe('rerun downloads', () => {
+  const versions = { batch: 'b', provider: 'p', model: 'm', judgeVersions: { j: '1' }, gitCommit: 'c1' }
+  const record = (startedAt, extra = {}) => ({ suite: 'golden-chat', startedAt, full: false, datasetVersion: 3, versions, ...extra })
+  const base = { model: 'm', provider: 'p', judgeVersions: { j: '1' }, datasetVersion: 3 }
+
+  it('take every record of the batch, partial ones included', () => {
+    const records = [record('2'), record('1'), record('1', { suite: 'another-suite' }), record('3', { versions: { ...versions, batch: 'x' } })]
+    expect(selectRerunRecords(records, 'b', ['golden-chat']).map(r => r.startedAt)).toEqual(['1', '2'])
+    expect(() => selectRerunRecords(records, 'none', ['golden-chat'])).toThrow(/none/)
+  })
+
+  it('refuse another answering model, judge or dataset version', () => {
+    expect(rerunProblem(record('1'), base)).toBeNull()
+    expect(rerunProblem(record('1', { versions: { ...versions, model: 'other' } }), base)).toMatch(/model/)
+    expect(rerunProblem(record('1', { versions: { ...versions, judgeVersions: { j: '2' } } }), base)).toMatch(/judge/)
+    expect(rerunProblem(record('1', { datasetVersion: 4 }), base)).toMatch(/dataset/)
+    expect(rerunProblem(record('1'), undefined)).toMatch(/base/)
+  })
+
+  it('keep one row per case and count it as failed when any attempt failed', () => {
+    const attempt = (id, value, output) => ({ id, graded: true, critical: false, dimensions: ['task_correct'], scores: { task_correct: { value } }, output })
+    const merged = mergeAttempts([attempt('a', 1, 'first'), attempt('b', 1, 'b'), attempt('a', 0, 'second'), attempt('a', 1, 'third')])
+    expect(merged.map(c => [c.id, c.output, c.rerun])).toEqual([['a', 'second', { runs: 3, passed: 2 }], ['b', 'b', { runs: 1, passed: 1 }]])
+  })
+
+  it('read back the snapshots that were written', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshots-'))
+    writeSnapshot({ batch: 'b', downloadedAt: '2026-01-01T00:00:00.000Z', runs: [] }, directory)
+    expect(readSnapshots(directory)).toEqual([{ batch: 'b', downloadedAt: '2026-01-01T00:00:00.000Z', runs: [] }])
   })
 })
