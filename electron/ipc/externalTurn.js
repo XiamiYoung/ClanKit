@@ -10,6 +10,26 @@ const { createSessionStore } = require('../agent/external/sessionStore')
 const MAX_DELIVERED = 1000
 const TOOL_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex' }
 
+// Members with a running turn, by "chatId:agentId": the ones a message can be steered into.
+const running = new Map()
+
+/** Add a message from the user to the turn an external member is working on. */
+async function steerMember({ chatId, agentId, messageId, text }) {
+  const member = running.get(`${chatId}:${agentId}`)
+  if (!member) return { success: false, error: 'This member is not working on a reply.' }
+  if (!text?.trim()) return { success: false, error: 'The message is empty.' }
+  try {
+    const { outcome } = await member.runner.steer(text)
+    if (outcome !== 'injected') {
+      return { success: false, outcome, error: outcome === 'unsupported' ? 'This tool does not accept messages while it works.' : 'The reply had already finished.' }
+    }
+    member.steered({ role: 'user', content: text, _messageId: messageId })
+    return { success: true, outcome }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+}
+
 const isExternalAgent = agent => Object.hasOwn(TOOL_NAMES, agent?.runtime || '')
 
 // Replaced by tests, which run without the tools installed.
@@ -120,7 +140,7 @@ const uniqueFiles = files => [...new Map(files.map(file => [file.id || file.path
  * Run one reply of an external member. The runner is registered like an agent loop, so stop and
  * permission answers reach it. `emit` sends a chunk to the chat window.
  */
-async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit, registry }) {
+async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit, registry, onSteered }) {
   const { agentId, agentName, external } = run
   const key = `${chatId}:${agentId}`
   const send = chunk => emit({ ...chunk, agentId, agentName })
@@ -151,8 +171,17 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
       backend: external.backend, cwd, mode: external.mode || null, model, providerId,
       sessionId: reusable ? record.sessionId : null, config, onChunk,
     })
+    // Messages steered in belong to what this member has been sent; other members see them later.
     const steered = []
-    registry.registerLoop(key, runner, { chatId, agentId, agentName, isGroup: run.isGroup, external: true, steered })
+    const member = {
+      runner,
+      steered: message => {
+        steered.push(fingerprint(message))
+        onSteered?.(message)
+      },
+    }
+    registry.registerLoop(key, runner, { chatId, agentId, agentName, isGroup: run.isGroup, external: true })
+    running.set(key, member)
 
     const { sessionId, resumed } = await runner.open()
     if (cancelled()) return result(false, 'Cancelled')
@@ -183,6 +212,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     return result(false, error.message)
   } finally {
     if (runner) {
+      running.delete(key)
       registry.unregisterLoop(key)
       await runner.dispose().catch(() => {})
     }
@@ -190,4 +220,4 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   }
 }
 
-module.exports = { buildExternalInput, fingerprint, isExternalAgent, assertBuiltinRuntime, runExternalMember, deps }
+module.exports = { buildExternalInput, fingerprint, isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, deps }

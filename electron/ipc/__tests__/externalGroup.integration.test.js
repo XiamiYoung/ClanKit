@@ -187,6 +187,44 @@ describe('external members in chats', () => {
     expect(runners[0].prompts[0]).toContain('plan this')
   })
 
+  describe('steering', () => {
+    function steerable() {
+      let started
+      const working = new Promise(resolve => { started = resolve })
+      const runners = fakeRunners(runner => {
+        if (runners.length > 1) { runner.options.onChunk({ type: 'text', text: 'done' }); return }
+        return new Promise(resolve => {
+          runner.release = () => {
+            runner.options.onChunk({ type: 'text', text: 'ok @Bob' })
+            resolve({ stopReason: 'end_turn' })
+          }
+          started()
+        })
+      })
+      return { working, runners }
+    }
+
+    it('steered message reaches the other members and is not resent to its target', async () => {
+      const { working, runners } = steerable()
+      const { builtin, send, invoke } = setup({ builtinReply: () => 'seen @Cody' })
+      const sent = send()
+      await working
+      await expect(invoke('agent:steer', { chatId: 'ext-chat', agentId: 'x', messageId: 'm2', text: 'also check tests' })).resolves.toEqual({ success: true, outcome: 'injected' })
+      runners[0].release()
+      await sent
+      expect(runners[0].steers).toEqual(['also check tests'])
+      expect(JSON.stringify(builtin[0])).toContain('also check tests')
+      expect(runners[1].prompts[0]).toContain('seen @Cody')
+      expect(runners[1].prompts[0]).not.toContain('also check tests')
+      expect(createSessionStore(dir).get('ext-chat', 'x').delivered).toContain('m2')
+    })
+
+    it('steer without a running member fails', async () => {
+      const { invoke } = setup()
+      await expect(invoke('agent:steer', { chatId: 'ext-chat', agentId: 'x', messageId: 'm2', text: 'hi' })).resolves.toMatchObject({ success: false })
+    })
+  })
+
   it('refuses entry points without a chat window', async () => {
     await expect(agentIpc.buildExternalContext({ agent: agents[0], messages: [], userId: 'u', config })).rejects.toThrow('chat window')
   })

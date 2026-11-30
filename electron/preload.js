@@ -92,6 +92,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   stopAgent: (chatId) => ipcRenderer.invoke('agent:stop', chatId),
   getRunningAgents: () => ipcRenderer.invoke('agent:get-running'),
   accumulateVoiceUsage: (chatId, usage) => ipcRenderer.invoke('agent:accumulate-voice-usage', { chatId, usage }),
+  steerAgent: (payload) => ipcRenderer.invoke('agent:steer', payload),
+  external: {
+    probe: (backend) => ipcRenderer.invoke('external:probe', backend),
+    session: (chatId, agentId) => ipcRenderer.invoke('external:session', chatId, agentId),
+    openTerminal: (chatId, agentId) => ipcRenderer.invoke('external:open-terminal', chatId, agentId),
+  },
   permissionResponse: (chatId, payload) => ipcRenderer.invoke('agent:permission-response', chatId, payload),
   updatePermissionMode: (chatId, payload) => ipcRenderer.invoke('agent:update-permission-mode', chatId, payload),
   compactContext: (chatId) => ipcRenderer.invoke('agent:compact', chatId),

@@ -28,7 +28,7 @@ const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
 const { HistoryIndex } = require('../memory/HistoryIndex')
 const { accumulateUsage } = require('./store')
-const { isExternalAgent, assertBuiltinRuntime, runExternalMember } = require('./externalTurn')
+const { isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember } = require('./externalTurn')
 const { utilityUsage } = require('../agent/core/utilityUsage')
 const { buildExtractionInput } = require('../agent/core/memoryWindow')
 const { getInstance: getChatStore } = require('../chat/ChatStore')
@@ -1429,6 +1429,8 @@ ipcMain.handle('agent:stop', (event, chatId) => {
   }
   return false
 })
+
+ipcMain.handle('agent:steer', (_, payload) => steerMember(payload || {}))
 
 ipcMain.handle('agent:get-running', () => {
   return [...activeLoopMeta.values()]
@@ -2953,6 +2955,7 @@ ipcMain.handle('agent:send-message', async (event, {
           chatId, chatMeta: targetChatMeta, config: fullCfg, dataDir: ds.paths().DATA_DIR,
           emit: chunk => _sendExternalChunk(event, chatId, chunk, fullCfg),
           registry: _externalRegistry,
+          onSteered: message => trackMessages.push(message),
         })
       }
       const loopKey = `${chatId}:${run.agentId}`

@@ -515,6 +515,7 @@ export const useAgentsStore = defineStore('agents', () => {
         prompt:      fresh.prompt,
         voiceId:     fresh.voiceId,
         providerId:  fresh.providerId || existing.providerId || null,
+        // The spread keeps the driver settings (runtime*) as the user left them.
         modelId:     fresh.modelId    || existing.modelId    || null,
         updatedAt:   Date.now(),
       }

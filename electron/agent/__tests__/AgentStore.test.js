@@ -25,7 +25,7 @@ describe('deserializeIds', () => {
 })
 
 describe('rowToAgent / agentToRow round-trip', () => {
-  it('preserves all 20 fields through round-trip', () => {
+  it('preserves all fields through round-trip', () => {
     const agent = {
       id: 'test-agent-1',
       type: 'system',
@@ -38,6 +38,10 @@ describe('rowToAgent / agentToRow round-trip', () => {
       voiceId: 'zh-CN-YunxiaNeural',
       isDefault: false,
       isBuiltin: true,
+      runtime: 'codex',
+      runtimeMode: 'agent',
+      runtimeModel: 'small',
+      runtimeProviderId: 'p1',
       createdAt: 1700000000000,
       updatedAt: 1777553009717,
       categoryIds: ['cat1', 'cat2'],
@@ -89,5 +93,11 @@ describe('PRUNE_COLUMN map', () => {
 
   it('is frozen so callers cannot mutate the kind→column map', () => {
     expect(Object.isFrozen(PRUNE_COLUMN)).toBe(true)
+  })
+})
+
+describe('agent driver fields', () => {
+  it('reads an agent without them as driven by ClanKit', () => {
+    expect(rowToAgent({ id: 'a', kind: 'system', name: 'A' })).toMatchObject({ runtime: 'clankit', runtimeMode: null, runtimeModel: null, runtimeProviderId: null })
   })
 })
