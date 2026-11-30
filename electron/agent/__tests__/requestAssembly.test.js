@@ -111,3 +111,12 @@ describe('role rules about unknown subjects', () => {
     expect(roleRules(true, 'Lin')).toContain('只限 persona 点名说不懂的领域')
   })
 })
+
+describe('basic rules about unclear targets', () => {
+  const { coreRules } = require('../promptBlocks')
+
+  it('ask which one is meant when a requested action matches nothing or several things', () => {
+    expect(coreRules(false)).toMatch(/matches nothing or several things.*ask which one they mean/i)
+    expect(coreRules(true)).toMatch(/一个都对不上.*问用户指的是哪一个/)
+  })
+})
