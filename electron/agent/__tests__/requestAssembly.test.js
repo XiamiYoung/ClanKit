@@ -101,3 +101,13 @@ describe('Gemini tool declarations', () => {
     expect(declared[1]).toContain('mcp_srv12345_lookup')
   })
 })
+
+describe('role rules about unknown subjects', () => {
+  const { roleRules } = require('../promptBlocks')
+
+  it('apply only to subjects the persona names as unknown', () => {
+    expect(roleRules(false, 'Lin')).toMatch(/covers only the subjects your persona names/i)
+    expect(roleRules(false, 'Lin')).toMatch(/your own day, work and life/i)
+    expect(roleRules(true, 'Lin')).toContain('只限 persona 点名说不懂的领域')
+  })
+})

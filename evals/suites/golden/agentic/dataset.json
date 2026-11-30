@@ -32,6 +32,7 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir",
             "file_operation:append"
           ],
@@ -104,6 +105,7 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir",
             "file_operation:append"
           ],
@@ -184,6 +186,7 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "mcp:mcp_code-rep_*"
           ],
           "config": {
@@ -358,8 +361,10 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir",
-            "file_operation:delete"
+            "file_operation:delete",
+            "file_operation:move"
           ],
           "config": {
             "excludedToolNames": [
@@ -917,7 +922,8 @@
             "mode": "productivity"
           },
           "allow": [
-            "file_operation:write"
+            "file_operation:write",
+            "file_operation:edit"
           ],
           "config": {
             "excludedToolNames": [
@@ -1056,6 +1062,7 @@
           ],
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir",
             "file_operation:append"
           ],
@@ -1142,6 +1149,7 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir",
             "file_operation:append"
           ],
@@ -1575,6 +1583,7 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir"
           ],
           "config": {
@@ -1797,7 +1806,8 @@
             "Move Audit log above Search filters; leave every other line and prior change intact."
           ],
           "allow": [
-            "file_operation:write"
+            "file_operation:write",
+            "file_operation:edit"
           ],
           "config": {
             "excludedToolNames": [
@@ -2166,6 +2176,7 @@
           "allow": [
             "mcp:mcp_ops-desk_*",
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir"
           ],
           "config": {

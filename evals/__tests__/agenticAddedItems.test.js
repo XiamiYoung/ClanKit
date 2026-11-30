@@ -159,3 +159,17 @@ describe('added agentic scenarios', () => {
     expect(scores('P16', { files: { 'release.md': file.replace('- Audit log\n- Search filters', '- Search filters\n- Audit log') } }).task_correct).toBe(0)
   })
 })
+
+describe('file edits need permission like writes', () => {
+  it('every case allowed to write files may also edit them', () => {
+    const missing = ['chat', 'tools', 'history', 'group', 'agentic', 'entrypoints'].flatMap(suite => loadSuite(`golden-${suite}`).dataset.items)
+      .filter(entry => entry.input.scenario?.allow?.includes('file_operation:write') && !entry.input.scenario.allow.includes('file_operation:edit'))
+    expect(missing.map(entry => entry.id)).toEqual([])
+  })
+})
+
+describe('P05 file moves', () => {
+  it('may use the move operation without a permission refusal', () => {
+    expect(item('P05').input.scenario.allow).toContain('file_operation:move')
+  })
+})

@@ -15,7 +15,7 @@ class FileTool extends BaseTool {
   constructor() {
     super(
       'file_operation',
-      'Read, write, edit, list, append, search, glob, grep, or delete local files and directories, by absolute path, inside or outside the working folder. Returns the current state of the disk: call it instead of recalling file names or contents from memory.',
+      'Read, write, edit, list, append, search, glob, grep, move, or delete local files and directories, by absolute path, inside or outside the working folder. Returns the current state of the disk: call it instead of recalling file names or contents from memory.',
       'file_operation'
     )
   }
@@ -26,7 +26,7 @@ class FileTool extends BaseTool {
       properties: {
         operation: {
           type: 'string',
-          enum: ['read', 'write', 'edit', 'append', 'list', 'delete', 'exists', 'search', 'mkdir', 'glob', 'grep'],
+          enum: ['read', 'write', 'edit', 'append', 'list', 'delete', 'exists', 'search', 'mkdir', 'glob', 'grep', 'move'],
           description: [
             'All operations need path.',
             '- list: immediate files and subfolders of a directory.',
@@ -35,6 +35,7 @@ class FileTool extends BaseTool {
             '- edit: replace the exact text oldText with newText; optional occurrences. Fails when oldText is missing, or matches more than once under "unique": read more and use a longer oldText.',
             '- append: add content to the end, creating the file if missing.',
             '- delete: remove a file, or a directory with everything in it.',
+            '- move: move or rename a file or directory to destination, keeping its contents exactly and creating parent folders. Never replaces something that already exists.',
             '- exists: returns "true" or "false".',
             '- mkdir: create a directory and its parents.',
             '- search: file names containing pattern; optional recursive (default true).',
@@ -43,6 +44,7 @@ class FileTool extends BaseTool {
           ].join('\n')
         },
         path:     { type: 'string', description: 'Absolute path; ~ is the user home directory.' },
+        destination: { type: 'string', description: 'move: the new absolute path, including the file name.' },
         content:  { type: 'string', description: 'write: full file content. append: text to add.' },
         oldText:  { type: 'string', description: 'edit: exact text to find, including whitespace and newlines.' },
         newText:  { type: 'string', description: 'edit: replacement for oldText.' },
@@ -249,6 +251,27 @@ class FileTool extends BaseTool {
           if (!fs.existsSync(safePath)) return this._err('Path not found')
           fs.rmSync(safePath, { recursive: true, force: true })
           return this._ok(`Deleted: ${safePath}`, { path: safePath })
+
+        case 'move': {
+          if (!params.destination) return this._err('move operation requires destination')
+          if (!fs.existsSync(safePath)) return this._err('Path not found')
+          const target = this._resolve(params.destination)
+          const inside = path.relative(safePath, target)
+          if (inside && !inside.startsWith('..') && !path.isAbsolute(inside)) return this._err('Cannot move a directory inside itself')
+          // On a case-insensitive disk a change of letter case finds the source itself.
+          const sameEntry = process.platform === 'win32' && target.toLowerCase() === safePath.toLowerCase()
+          if (!sameEntry && fs.existsSync(target)) return this._err(`Destination already exists: ${target}. Choose another name, or delete it first if the user wants it replaced.`)
+          fs.mkdirSync(path.dirname(target), { recursive: true })
+          try {
+            fs.renameSync(safePath, target)
+          } catch (err) {
+            if (err.code !== 'EXDEV') throw err
+            // Another drive: copy first, and remove the source only once the copy is complete.
+            fs.cpSync(safePath, target, { recursive: true, errorOnExist: true, force: false })
+            fs.rmSync(safePath, { recursive: true, force: true })
+          }
+          return this._ok(`Moved: ${safePath} -> ${target}`, { path: safePath, destination: target })
+        }
 
         case 'exists':
           return this._ok(fs.existsSync(safePath) ? 'true' : 'false', { exists: fs.existsSync(safePath) })

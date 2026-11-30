@@ -84,15 +84,23 @@ async function startFakeTools(definitions = []) {
 /** Eval runs must not read or change anything outside their own folder. */
 function guardFileAccess(FileTool, root, onRefused) {
   const original = FileTool.prototype.execute
+  const resolve = value => {
+    const raw = String(value)
+    return path.resolve(root, raw.startsWith('~') ? raw.replace('~', os.homedir()) : raw)
+  }
   FileTool.prototype.execute = function (toolCallId, params, ...rest) {
-    const raw = String(params?.path ?? '.')
-    const target = path.resolve(root, raw.startsWith('~') ? raw.replace('~', os.homedir()) : raw)
-    const relative = path.relative(root, target)
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
-      onRefused(target)
-      return Promise.resolve(this._err('Access denied: the path is outside the working folder'))
+    const confined = {}
+    for (const key of ['path', 'destination']) {
+      if (key === 'destination' && !params?.destination) continue
+      const target = resolve(params?.[key] ?? '.')
+      const relative = path.relative(root, target)
+      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+        onRefused(target)
+        return Promise.resolve(this._err('Access denied: the path is outside the working folder'))
+      }
+      if (params?.[key]) confined[key] = target
     }
-    return original.call(this, toolCallId, params?.path ? { ...params, path: target } : params, ...rest)
+    return original.call(this, toolCallId, params && { ...params, ...confined }, ...rest)
   }
   return () => { FileTool.prototype.execute = original }
 }

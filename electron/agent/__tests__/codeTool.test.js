@@ -76,6 +76,18 @@ describe('AgentLoop code tools', () => {
     expect(decision.decision).toBe('block')
   })
 
+  it.each(['write', 'append', 'edit', 'delete', 'mkdir', 'move'])('_checkPermission asks before file_operation %s changes the disk', async operation => {
+    const loop = makeLoop()
+    const asked = []
+    const decision = await loop._checkPermission('file_operation', { operation, path: 'a', destination: 'b' }, chunk => {
+      if (chunk.type !== 'permission_request') return
+      asked.push(chunk.command)
+      loop._pendingPermissions.get(chunk.blockId)('reject')
+    })
+    expect(asked).toEqual([`file_operation:${operation}`])
+    expect(decision.decision).toBe('reject')
+  })
+
   it('the model-facing description does not embed the source', () => {
     const description = buildCodeToolDescription(echoTool)
     expect(description).toContain('[Code: JavaScript]')

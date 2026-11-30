@@ -417,11 +417,11 @@ class AgentLoop {
    * On 'block' it returns the error result directly.
    */
   async _checkPermission(toolName, toolInput, onChunk) {
-    const RESTRICTED_FILE_OPS = ['write', 'append', 'delete', 'mkdir']
+    const RESTRICTED_FILE_OPS = ['write', 'append', 'edit', 'delete', 'mkdir', 'move']
     const RESTRICTED_KNOWLEDGE_OPS = ['create_knowledge_base', 'upload_file', 'add_text', 'delete_document']
     const isMcp = toolName.startsWith('mcp_')
 
-    // Only check: execute_shell, file_operation (write/append/delete/mkdir), knowledge_manage (write ops), mcp_*, code_*
+    // Only check: execute_shell, file_operation (write/append/edit/delete/mkdir/move), knowledge_manage (write ops), mcp_*, code_*
     const needsCheck = toolName === 'execute_shell'
       || (toolName === 'file_operation' && RESTRICTED_FILE_OPS.includes(toolInput.operation))
       || (toolName === 'knowledge_manage' && RESTRICTED_KNOWLEDGE_OPS.includes(toolInput.operation))

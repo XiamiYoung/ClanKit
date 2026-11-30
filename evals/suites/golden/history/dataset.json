@@ -1389,6 +1389,7 @@
           },
           "allow": [
             "file_operation:write",
+            "file_operation:edit",
             "file_operation:mkdir",
             "file_operation:append"
           ]

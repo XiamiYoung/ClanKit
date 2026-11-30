@@ -1399,6 +1399,7 @@ function toolSummary(seg) {
   const parts = []
   if (seg.input.operation) parts.push(seg.input.operation)
   if (seg.input.path) parts.push(seg.input.path)
+  if (seg.input.destination) parts.push('→', seg.input.destination)
   if (seg.input.command) parts.push(seg.input.command)
   if (seg.input.action) parts.push(seg.input.action)
   return parts.join('  ').slice(0, 80)

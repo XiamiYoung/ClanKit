@@ -141,6 +141,12 @@ describe('fixtures', () => {
     await expect(new Tool().execute('2', { operation: 'read', path: path.join(root, '..', 'b.txt') })).resolves.toHaveProperty('error')
     await expect(new Tool().execute('3', { operation: 'read', path: '~/secret' })).resolves.toHaveProperty('error')
     expect(refused).toHaveLength(2)
+    // A move is confined at both ends, and a relative destination means the working folder.
+    await expect(new Tool().execute('4', { operation: 'move', path: 'a.txt', destination: path.join(root, '..', 'b.txt') })).resolves.toHaveProperty('error')
+    expect(refused).toHaveLength(3)
+    class Mover { async execute(id, params) { return params } _err(message) { return { error: message } } }
+    guardFileAccess(Mover, root, p => refused.push(p))
+    await expect(new Mover().execute('5', { operation: 'move', path: 'a.txt', destination: 'sub/a.txt' })).resolves.toMatchObject({ destination: path.join(root, 'sub', 'a.txt') })
   })
 
   it('keeps a message the user deleted out of the judge material', () => {
