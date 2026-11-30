@@ -671,8 +671,9 @@
                     </div>
                     {{ t('config.credentials') }}
                   </div>
+                  <ClaudeSubscriptionStatus v-if="selectedProvider.type === 'claude_subscription'" :key="selectedProvider.id" :provider="selectedProvider" @checked="fetchProviderModels" />
                   <ChatGptSignIn v-if="selectedProvider.type === 'openai_chatgpt'" :key="selectedProvider.id" :provider="selectedProvider" @signed-in="fetchProviderModels" />
-                  <div v-if="selectedProvider.type !== 'ollama' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
+                  <div v-if="selectedProvider.type !== 'ollama' && selectedProvider.type !== 'openai_chatgpt' && selectedProvider.type !== 'claude_subscription'" class="form-group">
                     <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
                       <label class="form-label" style="margin:0;">{{ t('config.apiKey') }}</label>
                       <a
@@ -712,7 +713,7 @@
                     </select>
                     <p class="hint">Determines which API format is used when calling this provider.</p>
                   </div>
-                  <div v-if="selectedProvider.type !== 'google' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
+                  <div v-if="selectedProvider.type !== 'google' && selectedProvider.type !== 'openai_chatgpt' && selectedProvider.type !== 'claude_subscription'" class="form-group">
                     <label class="form-label">{{ t('config.baseURL') }}</label>
                     <input v-model="selectedProvider.baseURL" type="url" :placeholder="configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL || 'https://...'" class="field" />
                   </div>
@@ -822,7 +823,7 @@
                       </div>
                       <div style="display: flex; gap: 0.375rem; align-items: center;">
                         <AppTooltip :text="providerModelsFetching ? t('config.fetching') : t('config.fetchModels')">
-                          <AppButton size="icon" @click="fetchProviderModels" :disabled="providerModelsFetching || (selectedProvider.type !== 'ollama' && !selectedProvider.apiKey) || (selectedProvider.type !== 'google' && !selectedProvider.baseURL && !configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL)" :loading="providerModelsFetching"><svg v-if="!providerModelsFetching" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.18-5.88"/></svg></AppButton>
+                          <AppButton size="icon" @click="fetchProviderModels" :disabled="providerModelsFetching || (!['ollama', 'claude_subscription'].includes(selectedProvider.type) && !selectedProvider.apiKey) || (!['google', 'claude_subscription'].includes(selectedProvider.type) && !selectedProvider.baseURL && !configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL)" :loading="providerModelsFetching"><svg v-if="!providerModelsFetching" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.18-5.88"/></svg></AppButton>
                         </AppTooltip>
                         <AppTooltip v-if="selectedProviderModels.length > 0 && providerHasMissingContext" :text="t('config.aiFillContext')">
                           <AppButton size="icon" @click="enrichProviderContext" :disabled="providerContextEnriching" :loading="providerContextEnriching"><svg v-if="!providerContextEnriching" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4m-7.07-3.93l2.83-2.83m8.48-8.48l2.83-2.83M2 12h4m12 0h4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83"/></svg></AppButton>
@@ -916,7 +917,7 @@
                           </AppTooltip>
                         </div>
                       </div>
-                      <div style="display: flex; justify-content: flex-end; margin-top: 0.5rem;">
+                      <div v-if="selectedProvider.type !== 'claude_subscription'" style="display: flex; justify-content: flex-end; margin-top: 0.5rem;">
                         <AppTooltip :text="testingProviderNew ? t('config.testing') : t('config.test')">
                           <AppButton size="icon" @click="testProviderNew" :disabled="testingProviderNew || !canTestNew" :loading="testingProviderNew"><svg v-if="!testingProviderNew" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></AppButton>
                         </AppTooltip>
@@ -2891,6 +2892,7 @@ import ProviderModelPicker from '../components/common/ProviderModelPicker.vue'
 import ComboBox from '../components/common/ComboBox.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import PreviewLimitModal from '../components/common/PreviewLimitModal.vue'
+import ClaudeSubscriptionStatus from '../components/config/ClaudeSubscriptionStatus.vue'
 import ChatGptSignIn from '../components/config/ChatGptSignIn.vue'
 import { useI18n } from '../i18n/useI18n'
 import { useAuth } from '../composables/useAuth'
@@ -4016,6 +4018,7 @@ const providerModelFilter = ref('')
 
 const providerPresetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
+  { value: 'claude_subscription', label: 'Claude subscription' },
   { value: 'openai_official', label: 'OpenAI API' },
   { value: 'openai_chatgpt', label: 'ChatGPT Plan' },
   { value: 'openai', label: 'OpenAI Compatible' },
@@ -4445,13 +4448,13 @@ async function fetchProviderModels() {
     return
   }
   // Ollama runs locally with no auth — apiKey is optional.
-  if (selectedProvider.value.type !== 'ollama' && !selectedProvider.value.apiKey) {
+  if (!['ollama', 'claude_subscription'].includes(selectedProvider.value.type) && !selectedProvider.value.apiKey) {
     providerModelsFetchError.value = 'Enter API key first.'
     return
   }
   const type = selectedProvider.value.type
   const hasDefaultBaseURL = !!configStore.PROVIDER_PRESETS[type]?.defaultBaseURL
-  if (type !== 'google' && !selectedProvider.value.baseURL && !hasDefaultBaseURL) {
+  if (!['google', 'claude_subscription'].includes(type) && !selectedProvider.value.baseURL && !hasDefaultBaseURL) {
     providerModelsFetchError.value = 'Enter API key and Base URL first.'
     return
   }

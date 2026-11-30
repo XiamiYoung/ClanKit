@@ -155,3 +155,12 @@ it('creates separate OpenAI API and ChatGPT plan provider types', () => {
   expect(plan.apiKey).toBe('')
   expect(plan.model).toBe('')
 })
+
+it('makes subscription available for chat without API credentials', () => {
+  const store = useConfigStore()
+  const p = store.addProvider('claude_subscription')
+  expect(p.type).toBe('claude_subscription')
+  expect(p.apiKey).toBeUndefined()
+  expect(p.baseURL).toBeUndefined()
+  expect(store.activeProviders).toContain(p.id)
+})

@@ -932,6 +932,10 @@ function clearQuote() {
 // ── Error label formatting ──
 function formatErrorLabel(msg) {
   const code = msg.errorCode || 'unknown'
+  if (code.startsWith('claude_subscription.')) {
+    const label = t(`claudeSubscription.errors.${code.slice('claude_subscription.'.length)}`)
+    return msg.resetsAt ? `${label} ${new Date(msg.resetsAt * 1000).toLocaleString()}` : label
+  }
   // Try i18n key for known error codes — use a unique sentinel to detect missing keys
   const sentinel = '__MISSING__'
   const i18nKey = `chats.error_${code}`

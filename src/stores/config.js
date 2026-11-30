@@ -14,6 +14,7 @@ export const PROVIDER_PRESETS = {
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
     freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' },
   },
+  claude_subscription: { name: 'Claude subscription', type: 'claude_subscription', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
   openai_chatgpt: { name: 'ChatGPT Plan', type: 'openai_chatgpt', auth: 'oauth', defaultBaseURL: 'https://api.openai.com/v1', defaultAuthBaseURL: 'https://auth.openai.com', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' } },
   openai_official: {
     name: 'OpenAI API',
@@ -258,6 +259,7 @@ export const useConfigStore = defineStore('config', () => {
   function createProvider(presetType, name = null) {
     const preset = PROVIDER_PRESETS[presetType] || PROVIDER_PRESETS.custom
     const settings = {}
+    if (presetType === 'claude_subscription') settings.executablePath = ''
     if (presetType === 'openai_chatgpt') settings.authBaseURL = preset.defaultAuthBaseURL
     if (presetType === 'anthropic') {
       settings.opusModel = ''
@@ -273,8 +275,7 @@ export const useConfigStore = defineStore('config', () => {
       name: name || preset.name,
       alias: '',
       type: preset.type,
-      apiKey: '',
-      baseURL: preset.defaultBaseURL || '',
+      ...(presetType === 'claude_subscription' ? {} : { apiKey: '', baseURL: preset.defaultBaseURL || '' }),
       model: preset.defaultModels[0] || '',
       settings,
       modelSettings: {},
@@ -323,7 +324,7 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   const isConfigured = computed(() => {
-    return config.value.providers.some(p => p.apiKey && p.baseURL)
+    return config.value.providers.some(p => (p.apiKey && p.baseURL) || p.type === 'claude_subscription')
   })
 
   // Providers usable as agent backends — anything with credentials. The user
@@ -332,7 +333,7 @@ export const useConfigStore = defineStore('config', () => {
   const activeProviders = computed(() => {
     return config.value.providers
       // Ollama runs locally with no auth — apiKey is optional.
-      .filter(p => p.apiKey || p.type === 'ollama')
+      .filter(p => p.apiKey || p.type === 'ollama' || p.type === 'claude_subscription')
       .map(p => p.id)
   })
 

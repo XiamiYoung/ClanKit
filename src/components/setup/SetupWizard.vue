@@ -101,8 +101,9 @@
             <!-- Step 4: Configure Provider -->
             <template v-else-if="step === 4">
               <div class="sw-step-content">
+                <ClaudeSubscriptionStatus v-if="selectedProviderType === 'claude_subscription' && wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @checked="onSubscriptionChecked" />
                 <ChatGptSignIn v-if="selectedProviderType === 'openai_chatgpt' && wizardProviderId" :key="wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @signed-in="onChatgptSignedIn" @signed-out="onChatgptSignedOut" />
-                <template v-if="selectedProviderType !== 'openai_chatgpt'">
+                <template v-if="selectedProviderType !== 'openai_chatgpt' && selectedProviderType !== 'claude_subscription'">
                 <!-- API Key help panel -->
                 <div class="sw-apikey-help-panel">
                   <div class="sw-apikey-help-top">
@@ -192,14 +193,14 @@
                         <option value="">{{ t('setupWizard.selectModel') }}</option>
                         <option v-for="m in availableModels" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
                       </select>
-                      <AppButton size="compact" @click="handleFetchModels" :disabled="fetchingModels || !providerApiKey" :loading="fetchingModels">
+                      <AppButton size="compact" @click="handleFetchModels" :disabled="fetchingModels || (!providerApiKey && selectedProviderType !== 'claude_subscription')" :loading="fetchingModels">
                         {{ fetchingModels ? t('setupWizard.fetchingModels') : t('setupWizard.fetchModels') }}
                       </AppButton>
                     </div>
                     <p v-if="fetchError" class="sw-error-text">{{ fetchError }}</p>
                   </div>
                 </template>
-                <div class="sw-form-group">
+                <div v-if="selectedProviderType !== 'claude_subscription'" class="sw-form-group">
                   <div v-if="testResult" class="sw-test-result" :class="testResult.ok ? 'success' : 'error'">
                     <svg v-if="testResult.ok" style="width:1rem;height:1rem;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
                     <svg v-else style="width:1rem;height:1rem;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -417,6 +418,7 @@
 
 <script setup>
 import ChatGptSignIn from '../config/ChatGptSignIn.vue'
+import ClaudeSubscriptionStatus from '../config/ClaudeSubscriptionStatus.vue'
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useConfigStore, PROVIDER_PRESETS } from '../../stores/config'
@@ -573,7 +575,7 @@ watch(recommendedProvider, (val) => {
   if (!wizardProviderId.value) selectedProviderType.value = val
 })
 
-const wizardProviderTypes = ['google', 'qwen', 'anthropic', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
+const wizardProviderTypes = ['google', 'qwen', 'anthropic', 'claude_subscription', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
 
 const providerOptions = computed(() => {
   return wizardProviderTypes.map(type => {
@@ -595,6 +597,8 @@ const providerOptions = computed(() => {
 // ── Step 3: Configure provider ─────────────────────────────────────────────
 
 const wizardProviderId = ref(null)
+const subscriptionChecked = ref(false)
+async function onSubscriptionChecked() { subscriptionChecked.value = true; await handleFetchModels() }
 async function onChatgptSignedIn() {
   providerApiKey.value = configStore.getProvider(wizardProviderId.value)?.apiKey || ''
   await handleFetchModels()
@@ -642,6 +646,7 @@ const availableModels = computed(() => {
 })
 
 const canTest = computed(() => {
+  if (selectedProviderType.value === 'claude_subscription') return false
   if (!providerApiKey.value && selectedProviderType.value !== 'ollama') return false
   if (selectedProviderType.value === 'anthropic') return !!anthropicSonnet.value
   return !!selectedModelId.value
@@ -684,7 +689,7 @@ function ensureWizardProvider() {
 function syncProviderFields() {
   if (!wizardProviderId.value) return
   const type = selectedProviderType.value
-  const updates = {
+  const updates = type === 'claude_subscription' ? {} : {
     apiKey: providerApiKey.value,
     baseURL: providerBaseUrl.value || currentPreset.value?.defaultBaseURL || '',
   }
@@ -786,6 +791,7 @@ async function handleFetchModels() {
 
 // Auto-test when model is selected (non-Anthropic)
 watch(selectedModelId, (newVal) => {
+  if (selectedProviderType.value === 'claude_subscription') { syncProviderFields(); return }
   if (newVal && canTest.value && !testingConnection.value) handleTestConnection()
 })
 
@@ -982,7 +988,7 @@ const canProceed = computed(() => {
     case 1: return true
     case 2: return true                          // auth is optional; AuthForm/skip button drive progression
     case 3: return !!selectedProviderType.value
-    case 4: return !!testResult.value?.ok
+    case 4: return selectedProviderType.value === 'claude_subscription' ? subscriptionChecked.value && !!selectedModelId.value : !!testResult.value?.ok
     case 5: return !!profileName.value.trim()
     case 6: return !installingRecommended.value
     default: return true
@@ -1029,7 +1035,7 @@ async function _goNextInner() {
     const model = selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value
     await configStore.saveConfig({
       defaultProvider: selectedProviderType.value,
-      utilityModel: { provider: selectedProviderType.value, model },
+      ...(selectedProviderType.value === 'claude_subscription' ? {} : { utilityModel: { provider: selectedProviderType.value, model } }),
       setupWizardStep: 4,
     })
   } else if (current === 5) {

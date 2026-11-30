@@ -356,7 +356,7 @@
               <label class="field-label">{{ t('agents.import.agentModel') }}</label>
               <div class="model-select-row">
                 <select v-model="agentProviderType" class="field-select" @change="onAgentProviderChange">
-                  <option v-for="p in activeProviders" :key="p.type" :value="p.type">{{ p.label || p.type }}</option>
+                  <option v-for="p in agentProviders" :key="p.type" :value="p.type">{{ p.label || p.type }}</option>
                 </select>
                 <select v-model="agentModelId" class="field-select" style="flex:2;">
                   <option v-for="m in agentModelList" :key="m.id" :value="m.id">
@@ -991,6 +991,11 @@ const activeProviders = computed(() => {
   }))
 })
 
+const agentProviders = computed(() => {
+  const providers = configStore.config?.providers || []
+  return providers.filter(p => p?.apiKey || p?.type === 'claude_subscription').map(p => ({ type: p.type, label: p.alias || p.name || p.type, id: p.id || p.type }))
+})
+
 function formatContextWindow(n) {
   if (!n || n <= 0) return ''
   if (n >= 1_000_000) {
@@ -1132,8 +1137,8 @@ function initAgentModel() {
   if (um?.provider) {
     agentProviderType.value = um.provider
     agentModelId.value = um.model || ''
-  } else if (activeProviders.value.length > 0) {
-    agentProviderType.value = activeProviders.value[0].type
+  } else if (agentProviders.value.length > 0) {
+    agentProviderType.value = agentProviders.value[0].type
     onAgentProviderChange()
   }
 }

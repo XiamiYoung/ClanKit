@@ -775,6 +775,18 @@ export function useSendMessage({
     const chatId = chatsStore.activeChatId
     if (!chatId || isCompacting.value) return
 
+    const target = chatsStore.chats.find(c => c.id === chatId)
+    const ids = target?.groupAgentIds?.length ? target.groupAgentIds : [target?.systemAgentId || agentsStore.defaultSystemAgent?.id]
+    const hasSubscription = ids.some(id => {
+      const agent = agentsStore.getAgentById(id)
+      const providerId = target?.agentModelOverrides?.[id]?.provider || agent?.providerId || configStore.config.defaultProvider
+      return (configStore.config.providers || []).some(p => (p.id === providerId || p.type === providerId) && p.type === 'claude_subscription')
+    })
+    if (hasSubscription) {
+      await chatsStore.addMessage(chatId, { role: 'system', content: t('claudeSubscription.compactionUnsupported') })
+      return
+    }
+
     // If agent is running: backend iterates active loops (single + group) and calls
     // requestCompaction on each. Per-agent banners are then emitted via compaction_applied
     // chunks, which useChunkHandler renders into the chat.
