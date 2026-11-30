@@ -710,6 +710,9 @@ export function useSendMessage({
   // summary pair tagged with `_compactionAgentId` (so only this agent sees it in
   // `_buildAgentRuns` on the next turn) and a visible banner naming the agent.
   async function _compactStandaloneForAgent(chatId, targetChat, agent, { isGroup = false } = {}) {
+    // An external tool manages the context of its own session.
+    if (['claude-code', 'codex'].includes(agent?.runtime)) return
+
     const agentId   = agent?.id || null
     // Only expose the agent name in the banner for group chats — single-agent chats
     // only have one participant so the label is redundant noise.

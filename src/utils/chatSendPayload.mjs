@@ -83,6 +83,8 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
       return {
         role: m.role, content, ...tools,
         _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
+        // External members are sent each user message once; the id tells them apart.
+        ...(m.role === 'user' && m.id ? { _messageId: m.id } : {}),
         // Preserve manual-compaction checkpoint metadata so the backend can
         // slice from it (sliceFromLastCompaction). Without this the markers
         // arrive as plain {role,content} and compaction never reduces context.
@@ -172,6 +174,8 @@ export function buildTargetChatMeta(chat, { isGroup, activeSystemAgentIds, aiDoc
     mode: chat.mode || 'chat',
     chatWorkingPath: (chat.mode === 'productivity' && chat.workingPath) ? chat.workingPath : null,
     aiDocEnabled,
+    // External members work in the chat's folder whatever the chat mode.
+    externalWorkingPath: chat.workingPath || null,
     modeTransitionPending: chat.modeTransitionPending ? copy(chat.modeTransitionPending) : null,
     userAgentId: chat.userAgentId || null,
     systemAgentId: isGroup ? null : (activeSystemAgentIds[0] || chat.systemAgentId || null),
