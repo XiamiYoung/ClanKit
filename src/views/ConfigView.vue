@@ -662,6 +662,9 @@
                     <p class="hint">{{ t('config.providerAliasHint') }}</p>
                   </div>
 
+                  <ExternalProviderSettings v-if="isExternalProviderType(selectedProvider.type)" :key="selectedProvider.id" :provider="selectedProvider" />
+
+                  <template v-else>
                   <!-- Credentials -->
                   <div v-if="selectedProvider.type !== 'ollama'" class="form-section-subheader">
                     <div class="section-icon-sm" style="width: 1.25rem; height: 1.25rem;">
@@ -934,6 +937,7 @@
                   </template>
 
                   <!-- Advanced Settings (collapsed by default) -->
+                  </template>
                 </div>
               </template>
             </div>
@@ -2888,6 +2892,8 @@ import { useToolsStore } from '../stores/tools'
 import AppButton from '../components/common/AppButton.vue'
 import AppTooltip from '../components/common/AppTooltip.vue'
 import ProviderModelPicker from '../components/common/ProviderModelPicker.vue'
+import ExternalProviderSettings from '../components/config/ExternalProviderSettings.vue'
+import { isExternalProviderType } from '../utils/externalAgents'
 import ComboBox from '../components/common/ComboBox.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import PreviewLimitModal from '../components/common/PreviewLimitModal.vue'
@@ -4018,6 +4024,8 @@ const providerPresetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'openai_official', label: 'OpenAI API' },
   { value: 'openai_chatgpt', label: 'ChatGPT Plan' },
+  { value: 'claude_code', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
   { value: 'openai', label: 'OpenAI Compatible' },
   { value: 'openrouter', label: 'OpenRouter' },
   { value: 'deepseek', label: 'DeepSeek（深度求索）' },

@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   accumulateVoiceUsage: (chatId, usage) => ipcRenderer.invoke('agent:accumulate-voice-usage', { chatId, usage }),
   steerAgent: (payload) => ipcRenderer.invoke('agent:steer', payload),
   external: {
-    probe: (backend) => ipcRenderer.invoke('external:probe', backend),
+    probe: (backend, options) => ipcRenderer.invoke('external:probe', backend, options),
     session: (chatId, agentId) => ipcRenderer.invoke('external:session', chatId, agentId),
     openTerminal: (chatId, agentId) => ipcRenderer.invoke('external:open-terminal', chatId, agentId),
   },

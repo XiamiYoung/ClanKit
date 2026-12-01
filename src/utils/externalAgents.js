@@ -1,22 +1,26 @@
-/** Agents driven by an external tool, as the window sees them. */
+/** Agents whose provider is an external tool (Claude Code, Codex), as the window sees them. */
+import { useConfigStore } from '../stores/config'
+
+// sourceTypes mirrors electron/agent/external/providerRoute.js, which enforces it.
 export const EXTERNAL_TOOLS = [
-  { id: 'claude-code', name: 'Claude Code' },
-  { id: 'codex', name: 'Codex' },
+  { type: 'claude_code', id: 'claude-code', name: 'Claude Code', sourceTypes: ['anthropic'] },
+  { type: 'codex', id: 'codex', name: 'Codex', sourceTypes: ['openai', 'openai_official', 'custom'] },
 ]
 
-// Mirrors electron/agent/external/providerRoute.js, which enforces it.
-const PROVIDER_TYPES = {
-  'claude-code': ['anthropic'],
-  codex: ['openai', 'openai_official', 'custom'],
+export const externalTool = providerType => EXTERNAL_TOOLS.find(tool => tool.type === providerType) || null
+export const isExternalProviderType = providerType => !!externalTool(providerType)
+
+function toolOf(agent) {
+  if (!agent?.providerId) return null
+  const providers = useConfigStore().config?.providers || []
+  const provider = providers.find(entry => entry.id === agent.providerId || entry.type === agent.providerId)
+  return externalTool(provider?.type)
 }
 
-export const isExternalRuntime = runtime => EXTERNAL_TOOLS.some(tool => tool.id === runtime)
-export const isExternalAgent = agent => isExternalRuntime(agent?.runtime)
-export const externalToolName = runtime => EXTERNAL_TOOLS.find(tool => tool.id === runtime)?.name || ''
-export const compatibleProviderTypes = runtime => PROVIDER_TYPES[runtime] || []
+export const isExternalAgent = agent => !!toolOf(agent)
 
 /** "Claude Code / haiku" for an external agent, used where builtin agents show provider and model. */
-export const externalModelLabel = agent => [externalToolName(agent?.runtime), agent?.runtimeModel].filter(Boolean).join(' / ')
+export const externalModelLabel = agent => [toolOf(agent)?.name, agent?.modelId].filter(Boolean).join(' / ')
 
 /** Whether none, some or all of these chat members are driven by an external tool. */
 export function runtimeMix(memberIds, getAgent) {

@@ -8,7 +8,11 @@ const fs = require('fs')
 const { createSessionStore } = require('../agent/external/sessionStore')
 
 const MAX_DELIVERED = 1000
-const TOOL_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex' }
+// By provider type.
+const TOOLS = {
+  claude_code: { backend: 'claude-code', name: 'Claude Code' },
+  codex: { backend: 'codex', name: 'Codex' },
+}
 
 // Members with a running turn, by "chatId:agentId": the ones a message can be steered into.
 const running = new Map()
@@ -31,12 +35,31 @@ async function steerMember({ chatId, agentId, messageId, text }) {
 }
 
 /** Why an entry point that runs ClanKit's own loop cannot serve these agents, or null. */
-function externalRefusal(agentIds, agents) {
-  const found = agents.find(agent => agentIds.includes(agent.id) && isExternalAgent(agent))
+function externalRefusal(agentIds, agents, config) {
+  const found = agents.find(agent => agentIds.includes(agent.id) && isExternalAgent(agent, config))
   return found ? `${found.name} is driven by an external tool. Use it from the main chat view.` : null
 }
 
-const isExternalAgent = agent => Object.hasOwn(TOOL_NAMES, agent?.runtime || '')
+function toolProvider(agent, config) {
+  if (!agent?.providerId) return null
+  const provider = (config?.providers || []).find(entry => entry.id === agent.providerId || entry.type === agent.providerId)
+  return Object.hasOwn(TOOLS, provider?.type || '') ? provider : null
+}
+
+/** How to run an agent whose provider is an external tool; null for every other agent. */
+function externalSettings(agent, config) {
+  const provider = toolProvider(agent, config)
+  if (!provider) return null
+  return {
+    backend: TOOLS[provider.type].backend,
+    mode: provider.settings?.mode || null,
+    model: agent.modelId || null,
+    // The provider whose key and address the tool uses instead of its own sign-in.
+    providerId: provider.settings?.sourceProviderId || null,
+  }
+}
+
+const isExternalAgent = (agent, config) => !!toolProvider(agent, config)
 
 // Replaced by tests, which run without the tools installed.
 const deps = {
@@ -44,9 +67,10 @@ const deps = {
 }
 
 /** Entry points without a chat window cannot show an external member's permission requests. */
-function assertBuiltinRuntime(agent) {
-  if (!isExternalAgent(agent)) return
-  throw new Error(`Agent "${agent.name}" is driven by ${TOOL_NAMES[agent.runtime]} and can only be used in a chat window.`)
+function assertBuiltinRuntime(agent, config) {
+  const provider = toolProvider(agent, config)
+  if (!provider) return
+  throw new Error(`Agent "${agent.name}" is driven by ${TOOLS[provider.type].name} and can only be used in a chat window.`)
 }
 
 const sha1 = text => crypto.createHash('sha1').update(text).digest('hex')
@@ -220,7 +244,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     // Codex's default sandbox can fail to start and take the process with it. ClanKit does not widen
     // permissions by itself; it says where the user can.
     const hint = external.backend === 'codex' && error.code === 'adapter_crashed'
-      ? ' If this repeats, the permission mode may not work on this computer: choose another in the agent settings.'
+      ? ' If this repeats, the permission mode may not work on this computer: choose another in the Codex provider settings.'
       : ''
     send({ type: 'agent_error', errorCode: error.code || 'unknown', error: `${error.message}${hint}` })
     return result(false, error.message)
@@ -235,4 +259,4 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   }
 }
 
-module.exports = { buildExternalInput, fingerprint, isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, externalRefusal, deps }
+module.exports = { buildExternalInput, fingerprint, externalSettings, isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, externalRefusal, deps }

@@ -22,12 +22,15 @@ afterEach(() => {
 })
 
 const agents = [
-  { id: 'x', name: 'Cody', runtime: 'codex' },
+  { id: 'x', name: 'Cody', providerId: 'cx', modelId: null },
   { id: 'b', name: 'Bob', providerId: 'test', modelId: 'test-model' },
 ]
 const config = {
   defaultProvider: 'test',
-  providers: [{ id: 'test', type: 'custom', apiKey: 'test', baseURL: 'http://localhost:12345', model: 'test-model' }],
+  providers: [
+    { id: 'test', type: 'custom', apiKey: 'test', baseURL: 'http://localhost:12345', model: 'test-model' },
+    { id: 'cx', type: 'codex', settings: { mode: 'read-only', sourceProviderId: 'test' } },
+  ],
   utilityModel: { provider: 'custom', model: 'test-model' },
 }
 
@@ -250,5 +253,12 @@ describe('external members in chats', () => {
     })
     await vi.waitFor(() => expect(runners[0]?.disposed).toBe(true))
     expect(runners[0].prompts).toHaveLength(1)
+  })
+
+  it('starts the tool with what the provider settings say', async () => {
+    const runners = fakeRunners(say('hi'))
+    const { send } = setup()
+    await send({ isGroup: false, groupIds: ['x'] })
+    expect(runners[0].options).toMatchObject({ backend: 'codex', mode: 'read-only', providerId: 'test', model: null })
   })
 })

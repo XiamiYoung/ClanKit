@@ -51,12 +51,7 @@ CREATE TABLE IF NOT EXISTS agents (
   -- speaking agents only see facts about the user (name, role, location,
   -- key relations, recent context) — never the user's internal language
   -- DNA / decision instincts. Generated at save / import / regen time.
-  identity_card               TEXT,
-  -- Which program produces this agent's replies: ClanKit itself or an external tool.
-  runtime                     TEXT,
-  runtime_mode                TEXT,
-  runtime_model               TEXT,
-  runtime_provider_id         TEXT
+  identity_card               TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_agents_kind ON agents(kind);
 
@@ -122,10 +117,6 @@ function rowToAgent(row) {
     marketplaceVersion: row.marketplace_version || null,
     marketplaceSignature: row.marketplace_signature || null,
     identityCard: row.identity_card || null,
-    runtime: row.runtime || 'clankit',
-    runtimeMode: row.runtime_mode || null,
-    runtimeModel: row.runtime_model || null,
-    runtimeProviderId: row.runtime_provider_id || null,
   }
 }
 
@@ -153,10 +144,6 @@ function agentToRow(a) {
     marketplace_version: a.marketplaceVersion ?? null,
     marketplace_signature: a.marketplaceSignature || null,
     identity_card: a.identityCard || null,
-    runtime: a.runtime || 'clankit',
-    runtime_mode: a.runtimeMode || null,
-    runtime_model: a.runtimeModel || null,
-    runtime_provider_id: a.runtimeProviderId || null,
   }
 }
 
@@ -195,11 +182,6 @@ class AgentStore {
       if (!cols.includes('identity_card')) {
         db.exec('ALTER TABLE agents ADD COLUMN identity_card TEXT')
         logger.info('[AgentStore] migrated: added identity_card column to agents')
-      }
-      for (const column of ['runtime', 'runtime_mode', 'runtime_model', 'runtime_provider_id']) {
-        if (cols.includes(column)) continue
-        db.exec(`ALTER TABLE agents ADD COLUMN ${column} TEXT`)
-        logger.info(`[AgentStore] migrated: added ${column} column to agents`)
       }
     } catch (err) {
       logger.warn('[AgentStore] schema migration check failed:', err.message)
@@ -251,8 +233,7 @@ class AgentStore {
         category_ids, required_tool_ids, required_skill_ids,
         required_mcp_server_ids, required_knowledge_base_ids,
         marketplace_id, marketplace_version, marketplace_signature,
-        identity_card,
-        runtime, runtime_mode, runtime_model, runtime_provider_id
+        identity_card
       ) VALUES (
         @id, @kind, @name, @avatar, @description, @prompt,
         @provider_id, @model_id, @voice_id, @is_default, @is_builtin,
@@ -260,8 +241,7 @@ class AgentStore {
         @category_ids, @required_tool_ids, @required_skill_ids,
         @required_mcp_server_ids, @required_knowledge_base_ids,
         @marketplace_id, @marketplace_version, @marketplace_signature,
-        @identity_card,
-        @runtime, @runtime_mode, @runtime_model, @runtime_provider_id
+        @identity_card
       )
       ON CONFLICT(id) DO UPDATE SET
         kind=excluded.kind, name=excluded.name, avatar=excluded.avatar,
@@ -277,9 +257,7 @@ class AgentStore {
         marketplace_id=excluded.marketplace_id,
         marketplace_version=excluded.marketplace_version,
         marketplace_signature=excluded.marketplace_signature,
-        identity_card=excluded.identity_card,
-        runtime=excluded.runtime, runtime_mode=excluded.runtime_mode,
-        runtime_model=excluded.runtime_model, runtime_provider_id=excluded.runtime_provider_id
+        identity_card=excluded.identity_card
     `).run(r)
   }
 
@@ -450,8 +428,7 @@ class AgentStore {
           category_ids, required_tool_ids, required_skill_ids,
           required_mcp_server_ids, required_knowledge_base_ids,
           marketplace_id, marketplace_version, marketplace_signature,
-          identity_card,
-          runtime, runtime_mode, runtime_model, runtime_provider_id
+          identity_card
         ) VALUES (
           @id, @kind, @name, @avatar, @description, @prompt,
           @provider_id, @model_id, @voice_id, @is_default, @is_builtin,
@@ -459,8 +436,7 @@ class AgentStore {
           @category_ids, @required_tool_ids, @required_skill_ids,
           @required_mcp_server_ids, @required_knowledge_base_ids,
           @marketplace_id, @marketplace_version, @marketplace_signature,
-          @identity_card,
-          @runtime, @runtime_mode, @runtime_model, @runtime_provider_id
+          @identity_card
         )
       `)
       for (const a of (items || [])) {

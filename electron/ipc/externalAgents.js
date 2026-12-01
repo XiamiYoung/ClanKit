@@ -55,11 +55,17 @@ function createHandlers({ store, config, backend, probeBackend, launch }) {
   }
 
   return {
-    async probe(id) {
+    // `executablePath` is the value being edited in the settings page, which may not be saved yet.
+    async probe(id, { executablePath } = {}) {
       let path = null
       try {
-        const settings = config()
-        path = backend(id).locateExecutable(settings)
+        let settings = config()
+        const tool = backend(id)
+        if (executablePath !== undefined) {
+          const edited = { type: tool.providerType, settings: { executablePath } }
+          settings = { ...settings, providers: [edited, ...(settings.providers || [])] }
+        }
+        path = tool.locateExecutable(settings)
         const offered = await probeBackend({ backend: id, cwd: os.tmpdir(), config: settings })
         return { success: true, found: true, path, ...offered }
       } catch (error) {
@@ -97,7 +103,7 @@ function register() {
     probeBackend: external.probeBackend,
     launch: launchTerminal,
   })
-  ipcMain.handle('external:probe', (_, id) => handlers.probe(id))
+  ipcMain.handle('external:probe', (_, id, options) => handlers.probe(id, options))
   ipcMain.handle('external:session', (_, chatId, agentId) => handlers.session(chatId, agentId))
   ipcMain.handle('external:open-terminal', (_, chatId, agentId) => handlers.openTerminal(chatId, agentId))
   app?.on?.('before-quit', () => {

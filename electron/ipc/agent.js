@@ -28,7 +28,7 @@ const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
 const { HistoryIndex } = require('../memory/HistoryIndex')
 const { accumulateUsage } = require('./store')
-const { isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, externalRefusal } = require('./externalTurn')
+const { externalSettings, isExternalAgent, assertBuiltinRuntime, runExternalMember, steerMember, externalRefusal } = require('./externalTurn')
 const { utilityUsage } = require('../agent/core/utilityUsage')
 const { buildExtractionInput } = require('../agent/core/memoryWindow')
 const { getInstance: getChatStore } = require('../chat/ChatStore')
@@ -711,7 +711,7 @@ async function retrieveKnowledge(knowledgeConfig, query) {
  * assembly, loaded from disk. `userId` stands for the sender, who is not the app's owner.
  */
 async function buildExternalContext({ agent, groupIds = [], messages, userId, config }) {
-  assertBuiltinRuntime(agent)
+  assertBuiltinRuntime(agent, config)
   const { loadSkillPrompts } = require('./skills')
   const allData = {
     agents: normalizeAgents(ds.readAgentsCompat()),
@@ -737,11 +737,12 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
     if (!agent) return null
 
     // The tool brings its own model, instructions and tools: none of the agent's own are assembled.
-    if (isExternalAgent(agent)) {
+    const external = externalSettings(agent, baseCfg)
+    if (external) {
       return {
         agentId:   pid,
         agentName: agent.name,
-        external:  { backend: agent.runtime, mode: agent.runtimeMode || null, model: agent.runtimeModel || null, providerId: agent.runtimeProviderId || null },
+        external,
         roster:    groupIds.map(id => agentsById[id]).filter(Boolean).map(a => ({ id: a.id, name: a.name, description: a.description || '' })),
         isGroup:   groupIds.length > 1,
         enabledSkills: [],
@@ -887,6 +888,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
   const refusal = externalRefusal(
     [agentPrompts?.systemAgentId, ...(agentRuns || []).map(run => run.agentId)].filter(Boolean),
     normalizeAgents(ds.readAgentsCompat()),
+    ds.readJSON(ds.paths().CONFIG_FILE, {}),
   )
   if (refusal) return { success: false, error: refusal }
   const normalizedIncomingConfig = _normalizeLoopConfig(config, agentPrompts?.systemAgentId || null)
@@ -3345,7 +3347,7 @@ ipcMain.handle('agent:send-message', async (event, {
       if (!isGroup) {
         const singleId = respondingIds[0]
         const agent = agentsById[singleId]
-        if (agent && !isExternalAgent(agent)) {
+        if (agent && !isExternalAgent(agent, fullCfg)) {
           const resolvedProvider = agent.providerId || fullCfg.defaultProvider || 'anthropic'
           const isActive = _isProviderActive(fullCfg, resolvedProvider)
           if (!isActive) {

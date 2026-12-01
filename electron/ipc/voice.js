@@ -44,7 +44,9 @@ function register() {
     const { chatId, agentId, history, voiceConfig, agent, userAgent, whisperConfig } = params
     try {
       const { externalRefusal } = require('./externalTurn')
-      const refusal = externalRefusal([agent?.id || agentId], normalizeAgents(ds.readAgentsCompat()))
+      const refusal = externalRefusal(
+        [agent?.id || agentId], normalizeAgents(ds.readAgentsCompat()), ds.readJSON(ds.paths().CONFIG_FILE, {}),
+      )
       if (refusal) return { success: false, error: refusal }
       if (activeVoiceSession) {
         activeVoiceSession.stop()

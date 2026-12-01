@@ -23,6 +23,7 @@ function npmCodexBinaries(dir) {
 const BACKENDS = {
   'claude-code': {
     id: 'claude-code',
+    providerType: 'claude_code',
     name: 'Claude Code',
     adapterPackage: '@agentclientprotocol/claude-agent-acp',
     executableEnvName: 'CLAUDE_CODE_EXECUTABLE',
@@ -32,6 +33,7 @@ const BACKENDS = {
   },
   codex: {
     id: 'codex',
+    providerType: 'codex',
     name: 'Codex',
     adapterPackage: '@agentclientprotocol/codex-acp',
     executableEnvName: 'CODEX_PATH',
@@ -44,7 +46,7 @@ const BACKENDS = {
 const isFile = file => { try { return fs.statSync(file).isFile() } catch { return false } }
 
 function findExecutable(backend, config, { env = process.env, homeDir = os.homedir(), platform = process.platform } = {}) {
-  const configured = config?.externalAgents?.[backend.id]?.executablePath
+  const configured = config?.providers?.find(provider => provider.type === backend.providerType)?.settings?.executablePath
   if (configured) return isFile(configured) ? configured : null
 
   const pathDirs = (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean)

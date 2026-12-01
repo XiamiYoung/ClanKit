@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 const require = createRequire(import.meta.url)
 const { createHandlers } = require('../externalAgents')
+const { getBackend } = require('../../agent/external/backends')
 
 const id = '0199a1b2-1234-7abc-8def-0123456789ab'
 
@@ -49,6 +50,18 @@ describe('external agent IPC', () => {
     const { api, launch } = handlers({ backend: 'codex', sessionId: id, cwd: `${os.tmpdir()}/no-such-folder-xyz` })
     await expect(api.openTerminal('c', 'a')).resolves.toMatchObject({ success: false })
     expect(launch).not.toHaveBeenCalled()
+  })
+
+  it('checks the program path being edited before it is saved', async () => {
+    const seen = []
+    const { api } = handlers(null, {
+      config: () => ({ providers: [{ id: 'p', type: 'codex', settings: { executablePath: 'C:/old.exe' } }] }),
+      backend: getBackend,
+      probeBackend: async ({ config }) => { seen.push(getBackend('codex').locateExecutable(config)); return { modes: [], models: [] } },
+    })
+    await api.probe('codex', { executablePath: process.execPath })
+    await api.probe('codex', { executablePath: 'C:/no-such.exe' })
+    expect(seen).toEqual([process.execPath, null])
   })
 
   it('reports what the tool offers, or why it cannot be reached', async () => {

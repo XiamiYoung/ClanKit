@@ -15,6 +15,9 @@ export const PROVIDER_PRESETS = {
     freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' },
   },
   openai_chatgpt: { name: 'ChatGPT Plan', type: 'openai_chatgpt', auth: 'oauth', defaultBaseURL: 'https://api.openai.com/v1', defaultAuthBaseURL: 'https://auth.openai.com', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' } },
+  // Programs on this computer that answer with their own sign-in, tools and permissions.
+  claude_code: { name: 'Claude Code', type: 'claude_code', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
+  codex: { name: 'Codex', type: 'codex', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
   openai_official: {
     name: 'OpenAI API',
     type: 'openai_official',
@@ -331,8 +334,8 @@ export const useConfigStore = defineStore('config', () => {
   // there; we don't gate the picker on a separate "active" flag.
   const activeProviders = computed(() => {
     return config.value.providers
-      // Ollama runs locally with no auth — apiKey is optional.
-      .filter(p => p.apiKey || p.type === 'ollama')
+      // Ollama runs locally with no auth, and external tools sign in themselves.
+      .filter(p => p.apiKey || p.type === 'ollama' || PROVIDER_PRESETS[p.type]?.auth === 'local')
       .map(p => p.id)
   })
 

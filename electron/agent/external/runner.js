@@ -19,7 +19,7 @@ function launchSpec({ backend, config, route }) {
   const tool = getBackend(backend)
   const executable = tool.locateExecutable(config)
   if (!executable) {
-    throw Object.assign(new Error(`${tool.name} was not found on this computer. Install it and sign in, or set its path in config.json (externalAgents.${backend}.executablePath).`), { code: 'not_installed' })
+    throw Object.assign(new Error(`${tool.name} was not found on this computer. Install it and sign in, or set its program path in the provider settings.`), { code: 'not_installed' })
   }
   const entry = tool.adapterEntry()
   if (!entry) throw Object.assign(new Error(`The ${tool.name} adapter is not installed. Run npm install in the ClanKit folder.`), { code: 'not_installed' })

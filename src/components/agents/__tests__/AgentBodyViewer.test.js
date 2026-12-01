@@ -9,7 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 vi.mock('../../../stores/agents', () => ({
   useAgentsStore: () => ({
     agents: [],
-    getAgentById: vi.fn(id => (id === 'ext-1' ? { id, runtime: 'codex', runtimeMode: 'agent', runtimeModel: null, runtimeProviderId: null } : undefined)),
+    getAgentById: vi.fn(id => undefined),
     loadAgents: vi.fn(),
   }),
   BUILTIN_SYSTEM_AGENT_ID: '__builtin_system__',
@@ -27,9 +27,9 @@ vi.mock('../../../stores/models', () => ({
 
 vi.mock('../../../stores/config', () => ({
   useConfigStore: () => ({
-    config: { providers: [], language: 'en' },
+    config: { providers: [{ id: 'cx', type: 'codex' }, { id: 'p1', type: 'anthropic' }], language: 'en' },
     language: 'en',
-    activeProviders: [],
+    activeProviders: ['cx', 'p1'],
     getProviderDisplayName: vi.fn(() => ''),
   }),
 }))
@@ -165,45 +165,43 @@ describe('AgentBodyViewer', () => {
     expect(hotspots.length).toBeGreaterThanOrEqual(4)
   })
 
-  it('disables prompt and capability panels for external runtime', async () => {
-    const wrapper = mountViewer({ agentId: 'ext-1' })
+  it('disables the definition and capability panels for an external provider, not the model', async () => {
+    const wrapper = mountViewer({ agentProviderId: 'cx' })
     expect(wrapper.find('.bv-textarea-grow').attributes('disabled')).toBeDefined()
     expect(wrapper.find('.bv-external-note').exists()).toBe(true)
-    for (const panel of ['model', 'tools', 'skills', 'knowledge', 'mcp', 'memory']) {
+    for (const panel of ['tools', 'skills', 'knowledge', 'mcp', 'memory']) {
       wrapper.vm.togglePanel(panel)
       await wrapper.vm.$nextTick()
       expect(wrapper.find('.bv-detail-lock').attributes('inert'), panel).toBeDefined()
       wrapper.vm.togglePanel(panel)
     }
-    wrapper.vm.togglePanel('voice')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.bv-detail-lock').attributes('inert')).toBeUndefined()
+    for (const panel of ['model', 'voice']) {
+      wrapper.vm.togglePanel(panel)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.bv-detail-lock').attributes('inert'), panel).toBeUndefined()
+      wrapper.vm.togglePanel(panel)
+    }
   })
 
-  it('keeps previous values when switching runtime', async () => {
+  it('keeps the definition and capabilities when switching to an external provider', async () => {
     const wrapper = mountViewer({
       agentAvatar: 'a1', agentVoiceId: 'v', agentProviderId: 'p1', agentModelId: 'm1',
       agentRequiredSkillIds: ['s1'], agentRequiredToolIds: ['t1'],
     })
-    wrapper.vm.draftRuntime = 'claude-code'
+    wrapper.vm.selectProvider('cx')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.bv-textarea-grow').attributes('disabled')).toBeDefined()
     wrapper.vm.saveAll()
     expect(wrapper.emitted('update-agent')[0][0]).toMatchObject({
-      runtime: 'claude-code', runtimeMode: null, runtimeModel: null, runtimeProviderId: null,
-      prompt: 'You are a test agent.', providerId: 'p1', modelId: 'm1',
+      providerId: 'cx', modelId: null, prompt: 'You are a test agent.',
       requiredSkillIds: ['s1'], requiredToolIds: ['t1'],
     })
   })
 
   it('saves an external agent without a definition or model', () => {
-    const wrapper = mountViewer({ agentId: 'ext-1', agentPrompt: '', agentAvatar: 'a1', agentVoiceId: 'v' })
+    const wrapper = mountViewer({ agentProviderId: 'cx', agentPrompt: '', agentAvatar: 'a1', agentVoiceId: 'v' })
     wrapper.vm.saveAll()
-    expect(wrapper.emitted('update-agent')[0][0]).toMatchObject({ runtime: 'codex', runtimeMode: 'agent' })
-  })
-
-  it('offers no driver for user personas', () => {
-    expect(mountViewer({ agentType: 'users' }).findComponent({ name: 'ExternalRuntimeFields' }).exists()).toBe(false)
+    expect(wrapper.emitted('update-agent')[0][0]).toMatchObject({ providerId: 'cx', modelId: null })
   })
 
   it('calls memory:list-entries via electronAPI when mounting an existing agent', async () => {

@@ -60,15 +60,6 @@
 
             <span v-if="aiError && !readOnly" class="bv-ai-error">{{ aiError }}</span>
 
-            <!-- Which program produces this agent's replies -->
-            <ExternalRuntimeFields
-              v-if="agentType === 'system'"
-              v-model:runtime="draftRuntime"
-              v-model:mode="draftRuntimeMode"
-              v-model:model="draftRuntimeModel"
-              v-model:provider-id="draftRuntimeProviderId"
-              :read-only="readOnly"
-            />
             <p v-if="isExternal" class="bv-external-note">{{ t('external.lockedNote') }}</p>
 
             <!-- Agent Definition -->
@@ -362,17 +353,23 @@
                       <label class="bv-field-label">
                         {{ t('agents.model') }}
                         <span v-if="currentModelLabel && currentModelLabel !== '—'" class="bv-model-badge">{{ currentModelLabel }}</span>
-                        <span v-if="!draftModelId || ((draftProvider !== agentProviderId || draftModelId !== agentModelId) && !testModelResult?.ok)" class="bv-model-hint">
+                        <span v-if="!isExternal && (!draftModelId || ((draftProvider !== agentProviderId || draftModelId !== agentModelId) && !testModelResult?.ok))" class="bv-model-hint">
                           <svg style="width:11px;height:11px;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                           {{ !draftModelId ? t('agents.selectModelAndTest') : t('agents.testBeforeSave') }}
                         </span>
                       </label>
-                      <input v-if="draftProviderType !== 'anthropic'" v-model="modelFilter" type="text" :placeholder="t('agents.searchModels')" class="bv-input bv-input-sm" />
+                      <p v-if="isExternal" class="bv-external-model-note">{{ t('external.driverNote', { tool: externalTool(draftProviderType)?.name }) }}</p>
+                      <input v-if="externalSourceId" :value="draftModelId || ''" type="text" :placeholder="t('external.providerModel')" class="bv-input bv-input-sm" data-test="external-model" spellcheck="false" @change="draftModelId = $event.target.value.trim() || null" />
+                      <input v-else-if="draftProviderType !== 'anthropic'" v-model="modelFilter" type="text" :placeholder="t('agents.searchModels')" class="bv-input bv-input-sm" />
                       <div class="bv-model-list" ref="bvModelListRef">
                         <div v-if="modelsLoading" class="bv-detail-empty">{{ t('common.loading') }}...</div>
+                        <button v-if="isExternal" class="bv-model-item" :class="{ active: !draftModelId }" data-test="tool-default" @click="draftModelId = null; saveError = ''">
+                          <span class="bv-model-item-name">{{ t('external.toolDefault') }}</span>
+                        </button>
                         <button v-for="m in filteredModels" :key="m.id" class="bv-model-item" :class="{ active: draftModelId === m.id, 'bv-model-small-ctx': m.context_length && m.context_length < SMALL_CONTEXT_THRESHOLD }" @click="draftModelId = m.id; saveError = ''; testModelResult = null">
                           <span class="bv-model-item-name">{{ m.name || m.label || m.id }}</span>
                           <span
+                            v-if="!isExternal"
                             class="bv-model-ctx"
                             :class="m.context_length ? 'has-value' : 'is-missing'"
                             v-tooltip="m.context_length ? (m.contextSource === 'catalog' ? t('config.contextFromCatalog') : t('config.contextFromApi')) : t('config.contextUnknown')"
@@ -399,7 +396,7 @@
                         <span>{{ t('agents.smallContextWarning', { size: formatContextWindow(selectedModelContextWindow) }) }}</span>
                       </div>
 
-                      <div class="bv-test-row">
+                      <div v-if="!isExternal" class="bv-test-row">
                         <span v-if="testModelResult?.ok" class="bv-test-result" :class="testModelResult.smallCtx ? 'warn' : 'success'">
                           <svg v-if="!testModelResult.smallCtx" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
                           <svg v-else style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -821,8 +818,7 @@ import { getAvatarDataUri, STYLES, generateRandomBatch } from './agentAvatars'
 import { buildAgentEnhancementPrompt, buildAgentGenerationPrompt, detectAgentLanguage, extractJsonPayload } from '../../utils/agentDefinitionPrompts'
 import AppButton from '../common/AppButton.vue'
 import ComboBox from '../common/ComboBox.vue'
-import ExternalRuntimeFields from './ExternalRuntimeFields.vue'
-import { isExternalRuntime } from '../../utils/externalAgents'
+import { externalTool, isExternalProviderType } from '../../utils/externalAgents'
 
 const props = defineProps({
   agentId:          { type: String, required: true },
@@ -895,12 +891,9 @@ function panelIcon(panel) {
 
 // ── Driver ─────────────────────────────────────────────────────────────────
 const stored = agentsStore.getAgentById?.(props.agentId)
-const draftRuntime           = ref(stored?.runtime || 'clankit')
-const draftRuntimeMode       = ref(stored?.runtimeMode || null)
-const draftRuntimeModel      = ref(stored?.runtimeModel || null)
-const draftRuntimeProviderId = ref(stored?.runtimeProviderId || null)
-const isExternal = computed(() => props.agentType === 'system' && isExternalRuntime(draftRuntime.value))
-const LOCKED_PANELS = ['memory', 'model', 'tools', 'skills', 'knowledge', 'mcp']
+// An external tool brings its own instructions and tools. The model panel stays usable so that the
+// provider can be changed back.
+const LOCKED_PANELS = ['memory', 'tools', 'skills', 'knowledge', 'mcp']
 const panelLocked = computed(() => isExternal.value && LOCKED_PANELS.includes(activePanel.value))
 
 // ── Draft state ────────────────────────────────────────────────────────────
@@ -1253,11 +1246,19 @@ const draftProviderType = computed(() => {
   return provider?.type || draftProvider.value || ''
 })
 
+const isExternal = computed(() => props.agentType === 'system' && isExternalProviderType(draftProviderType.value))
+// An external tool pointed at another provider runs that provider's models.
+const externalSourceId = computed(() => (isExternal.value ? resolvedDraftProvider.value?.settings?.sourceProviderId || null : null))
+
 // Use provider instance ID for cache lookup, fall back to type
 const draftProviderKey = computed(() => {
   const provider = resolvedDraftProvider.value
-  return provider?.id || draftProviderType.value
+  return externalSourceId.value || provider?.id || draftProviderType.value
 })
+
+watch(draftProviderKey, key => {
+  if (isExternal.value && !externalSourceId.value && !props.readOnly) modelsStore.fetchModelsForProvider?.(key)
+}, { immediate: true })
 
 const availableProviderModels = computed(() => modelsStore.getModelsForProvider(draftProviderKey.value))
 
@@ -1365,7 +1366,7 @@ function formatContextWindow(n) {
 }
 
 const currentModelLabel = computed(() => {
-  if (!draftModelId.value) return '—'
+  if (!draftModelId.value) return isExternal.value ? t('external.toolDefault') : '—'
   const models = availableProviderModels.value
   const m = models.find(x => x.id === draftModelId.value)
   return m?.name || m?.label || draftModelId.value
@@ -1787,10 +1788,6 @@ function saveAll() {
     modelId:     isSystemAgent ? (draftModelId.value || null) : null,
     voiceId:     draftVoiceId.value,
     ...(isSystemAgent ? {
-      runtime:           draftRuntime.value,
-      runtimeMode:       draftRuntimeMode.value,
-      runtimeModel:      draftRuntimeModel.value,
-      runtimeProviderId: draftRuntimeProviderId.value,
     } : {}),
     requiredToolIds:          draftRequiredToolIds.value || [],
     requiredSkillIds:         draftRequiredSkillIds.value || [],
@@ -1815,6 +1812,7 @@ function saveAll() {
 
 <style scoped>
 .bv-unused { opacity: 0.5; }
+.bv-external-model-note { margin: 0; font-size: var(--fs-small); color: #9CA3AF; line-height: 1.5; }
 .bv-detail-lock { display: contents; }
 .bv-detail-lock.locked > .bv-detail-body { opacity: 0.5; }
 .bv-external-note { margin: 0; font-size: var(--fs-small); color: #9CA3AF; line-height: 1.5; }

@@ -1,10 +1,7 @@
 /** External tools (Claude Code, Codex) as chat members. */
 const runnerModule = require('./runner')
 
-const BACKENDS = new Set(['claude-code', 'codex'])
 const live = new Set()
-
-const isExternalAgent = agent => BACKENDS.has(agent?.runtime)
 
 function createExternalRunner(options) {
   const runner = runnerModule.createExternalRunner(options)
@@ -32,4 +29,4 @@ async function disposeAll() {
   await Promise.all([...live].map(runner => runner.dispose()))
 }
 
-module.exports = { isExternalAgent, createExternalRunner, probeBackend, disposeAll }
+module.exports = { createExternalRunner, probeBackend, disposeAll }

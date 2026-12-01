@@ -3,10 +3,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 vi.mock('../../../i18n/useI18n', () => ({ useI18n: () => ({ t: key => key }) }))
+vi.mock('../../../stores/config', () => ({
+  useConfigStore: () => ({ config: { providers: [{ id: 'cx', type: 'codex' }, { id: 'an', type: 'anthropic' }] } }),
+}))
 
 import PermissionPrompt from '../PermissionPrompt.vue'
 import ExternalSessionActions from '../ExternalSessionActions.vue'
-import { runtimeMix } from '../../../utils/externalAgents'
+import { runtimeMix, externalModelLabel } from '../../../utils/externalAgents'
 
 const options = [
   { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
@@ -46,7 +49,8 @@ describe('external members in chat', () => {
   })
 
   it('tells all-external, mixed and builtin chats apart', () => {
-    const agents = { x: { runtime: 'codex' }, b: { runtime: 'clankit' } }
+    const agents = { x: { providerId: 'cx' }, b: { providerId: 'an' } }
+    expect(externalModelLabel({ providerId: 'cx', modelId: 'small' })).toBe('Codex / small')
     const mix = ids => runtimeMix(ids, id => agents[id])
     expect([mix(['x']), mix(['x', 'b']), mix(['b']), mix([])]).toEqual(['all', 'mixed', 'none', 'none'])
   })

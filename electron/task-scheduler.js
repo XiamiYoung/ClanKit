@@ -230,7 +230,7 @@ function buildAgentConfig(agent, globalCfg) {
 // ── Execute a single step with a single agent ───────────────────────────────
 
 async function _runAgentStep(agent, promptText, globalCfg, agentArtifactsDir, artifactPath, skillsPath, DoCPath, sandboxConfig) {
-  require('./ipc/externalTurn').assertBuiltinRuntime(agent)
+  require('./ipc/externalTurn').assertBuiltinRuntime(agent, globalCfg)
   const agentCfg = buildAgentConfig(agent, globalCfg)
   agentCfg.agentArtifactsDir           = agentArtifactsDir
   agentCfg.artifactPath       = artifactPath || ''

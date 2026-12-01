@@ -10,6 +10,7 @@ import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { useI18n } from '../i18n/useI18n'
 import { useInterrupt } from './useInterrupt'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
+import { isExternalAgent } from '../utils/externalAgents'
 import { buildApiHistory, buildAttachmentMeta, buildTargetChatMeta, buildCompactionHistory, buildCompactionMessages } from '../utils/chatSendPayload.mjs'
 
 export { buildToolLog } from '../utils/chatSendPayload.mjs'
@@ -719,7 +720,7 @@ export function useSendMessage({
   // `_buildAgentRuns` on the next turn) and a visible banner naming the agent.
   async function _compactStandaloneForAgent(chatId, targetChat, agent, { isGroup = false } = {}) {
     // An external tool manages the context of its own session.
-    if (['claude-code', 'codex'].includes(agent?.runtime)) return
+    if (isExternalAgent(agent)) return
 
     const agentId   = agent?.id || null
     // Only expose the agent name in the banner for group chats — single-agent chats

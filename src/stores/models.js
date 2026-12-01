@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useConfigStore } from './config'
+import { externalTool } from '../utils/externalAgents'
 
 /**
  * Unified model cache store.
@@ -89,11 +90,34 @@ export const useModelsStore = defineStore('models', () => {
     return providerIdOrType
   }
 
+  /** The models an external tool offers, asked from the tool itself. */
+  async function _fetchToolModels(provider) {
+    const probe = window.electronAPI?.external?.probe
+    if (!probe) return false
+    loadingProviders.value = { ...loadingProviders.value, [provider.id]: true }
+    try {
+      const result = await probe(externalTool(provider.type).id)
+      if (!result?.success) return false
+      providerModels.value = {
+        ...providerModels.value,
+        [provider.id]: { type: provider.type, models: result.models || [], updatedAt: new Date().toISOString() },
+      }
+      await persistToDisk()
+      return true
+    } catch (err) {
+      console.warn('[models] tool model list failed', provider.type, err)
+      return false
+    } finally {
+      loadingProviders.value = { ...loadingProviders.value, [provider.id]: false }
+    }
+  }
+
   // ── Fetch models for a provider ─────────────────────────────────────────
 
   async function fetchModelsForProvider(providerId) {
     const provider = _getProviderConfig(providerId)
     if (!provider) return false
+    if (externalTool(provider.type)) return _fetchToolModels(provider)
     // Ollama runs locally and requires no API key; every other provider does.
     if (provider.type !== 'ollama' && !provider.apiKey) return false
 
