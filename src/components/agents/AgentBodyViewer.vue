@@ -1292,6 +1292,7 @@ async function testModelConnection() {
   testModelResult.value = null
   try {
     const res = await window.electronAPI.testProvider({
+      providerId: provider.id,
       provider: provider.type,
       apiKey: provider.apiKey,
       baseURL: provider.baseURL,
@@ -1302,7 +1303,7 @@ async function testModelConnection() {
       const ctxWarn = ctx && ctx < SMALL_CONTEXT_THRESHOLD
         ? ` — ${t('agents.smallContextBrief', { size: formatContextWindow(ctx) })}`
         : ''
-      testModelResult.value = { ok: true, message: `${res.ms}ms${ctxWarn}`, smallCtx: !!ctxWarn }
+      testModelResult.value = { ok: true, message: provider.type === 'claude_subscription' ? t('claudeSubscription.check') : `${res.ms}ms${ctxWarn}`, smallCtx: !!ctxWarn }
     } else {
       testModelResult.value = { ok: false, message: res.error }
     }
@@ -1487,6 +1488,7 @@ async function surpriseMe() {
     const res = await window.electronAPI.enhancePrompt({
       prompt,
       config,
+      agentId: props.agentId,
       agentName: draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1532,6 +1534,7 @@ async function generateFromDescription() {
     const res = await window.electronAPI.enhancePrompt({
       prompt,
       config,
+      agentId: props.agentId,
       agentName: existingName || draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1653,6 +1656,7 @@ async function enhanceDescription() {
     const res = await window.electronAPI.enhancePrompt({
       prompt,
       config,
+      agentId: props.agentId,
       agentName: draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1684,6 +1688,7 @@ async function enhancePrompt() {
         prompt: draftPrompt.value,
       }),
       config,
+      agentId: props.agentId,
       agentName: draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })

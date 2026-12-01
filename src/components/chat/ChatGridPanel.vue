@@ -805,6 +805,11 @@ async function onMentionSend(text) {
       for (const agentId of respondingIds) {
         const agent = agentsStore.getAgentById(agentId)
         if (!agent) continue
+        const selectedProvider = targetChat.agentModelOverrides?.[agentId]?.provider || agent.providerId
+        if (configStore.config.providers?.some(p => (p.id === selectedProvider || p.type === selectedProvider) && p.type === 'claude_subscription')) {
+          await chatsStore.addMessage(chatId, { role: 'assistant', agentId, agentName: agent.name, content: t('claudeSubscription.errors.not_permitted') })
+          continue
+        }
         const streamingMsgId = uuidv4()
         await chatsStore.addMessage(chatId, {
           id: streamingMsgId, role: 'assistant', content: '', streaming: true,
@@ -918,6 +923,13 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   }
   const hasLongBlobs = longBlobs && Object.keys(longBlobs).length > 0
   await chatsStore.addMessage(chatId, { role: 'user', content: displayContent, ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}), ...(hasLongBlobs ? { longBlobs } : {}) })
+  const gridAgentId = targetChat.systemAgentId || agentsStore.defaultSystemAgent?.id
+  const gridAgent = agentsStore.getAgentById(gridAgentId) || agentsStore.defaultSystemAgent
+  const gridProvider = targetChat.agentModelOverrides?.[gridAgentId]?.provider || gridAgent?.providerId || configStore.config.defaultProvider
+  if (configStore.config.providers?.some(p => (p.id === gridProvider || p.type === gridProvider) && p.type === 'claude_subscription')) {
+    await chatsStore.addMessage(chatId, { role: 'assistant', content: t('claudeSubscription.errors.not_permitted') })
+    return
+  }
   if (targetChat.messages) for (const m of targetChat.messages) if (m.streaming) m.streaming = false
   const streamingMsgId = uuidv4()
   await chatsStore.addMessage(chatId, { id: streamingMsgId, role: 'assistant', content: '', streaming: true, streamingStartedAt: Date.now(), segments: [] })

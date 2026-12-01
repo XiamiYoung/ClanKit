@@ -687,7 +687,7 @@ function getMsgAssistantProviderModel(msg) {
   if (!providerId && !modelId) return ''
   const providers = configStore.config?.providers || []
   const found = providers.find(p => p.id === providerId || p.type === providerId)
-  const providerName = found?.alias || found?.name || found?.type || providerId || ''
+  const providerName = found ? configStore.getProviderDisplayName(found) : providerId || ''
   const modelShort = modelId ? modelId.split('/').pop().split(':')[0] : ''
   if (providerName && modelShort) return `${providerName} / ${modelShort}`
   return providerName || modelShort
@@ -934,6 +934,10 @@ function clearQuote() {
 // ── Error label formatting ──
 function formatErrorLabel(msg) {
   const code = msg.errorCode || 'unknown'
+  if (code.startsWith('claude_subscription.')) {
+    const label = t(`claudeSubscription.errors.${code.slice('claude_subscription.'.length)}`)
+    return msg.resetsAt ? `${label} ${new Date(msg.resetsAt * 1000).toLocaleString()}` : label
+  }
   // Try i18n key for known error codes — use a unique sentinel to detect missing keys
   const sentinel = '__MISSING__'
   const i18nKey = `chats.error_${code}`

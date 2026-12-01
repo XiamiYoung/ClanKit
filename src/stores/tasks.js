@@ -6,6 +6,7 @@ import { useChatsStore } from './chats'
 import { useAgentsStore } from './agents'
 import { isLimitEnforced, PREVIEW_LIMITS } from '../utils/guestLimits'
 import { triggerPreviewLimit } from '../composables/usePreviewLimit'
+import { useI18n } from '../i18n/useI18n'
 
 // ── Store ─────────────────────────────────────────────────────────────────────
 
@@ -13,6 +14,7 @@ export const useTasksStore = defineStore('tasks', () => {
   const configStore  = useConfigStore()
   const chatsStore   = useChatsStore()
   const agentsStore = useAgentsStore()
+  const { t } = useI18n()
 
   // Task templates
   const tasks = ref([])
@@ -282,6 +284,8 @@ export const useTasksStore = defineStore('tasks', () => {
   // ── Run a single agent for a step ──────────────────────────────────────
 
   async function _runAgentForStep(agent, promptText, chatId, permissionMode = 'all_permissions', allowList = []) {
+    const providerId = agent.providerId || configStore.config.defaultProvider
+    if (configStore.config.providers?.some(p => (p.id === providerId || p.type === providerId) && p.type === 'claude_subscription')) throw new Error(t('claudeSubscription.errors.not_permitted'))
     const agentCfg = buildAgentConfig(agent)
 
     const agentPrompts = {

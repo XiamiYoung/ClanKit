@@ -47,6 +47,7 @@ const props = defineProps({
   provider: { type: Object, required: true },
 })
 
+const emit = defineEmits(['checked'])
 const { t } = useI18n()
 const configStore = useConfigStore()
 
@@ -70,6 +71,7 @@ const modes = computed(() => {
 })
 
 async function check() {
+  emit('checked', false)
   const mine = ++generation
   offered.value = []
   problem.value = ''
@@ -84,6 +86,7 @@ async function check() {
   if (result?.success) {
     offered.value = result.modes || []
     program.value = result.path || ''
+    emit('checked', true)
   } else {
     problem.value = result?.error || t('external.unavailable')
   }

@@ -52,7 +52,7 @@
  * @throws  If loopConfig fails validation (missing apiKey / baseURL / etc.).
  */
 async function withIsolatedAgentLoop(
-  { loopConfig, registrationKey, registrationMeta, systemAgentId } = {},
+  { loopConfig, registrationKey, registrationMeta, systemAgentId, subscriptionGrant } = {},
   block,
 ) {
   if (!loopConfig || typeof loopConfig !== 'object') {
@@ -79,6 +79,8 @@ async function withIsolatedAgentLoop(
   }
 
   const loop = new AgentLoop(normalized)
+  const { GRANTS } = require('./claudeSubscription/constants')
+  loop.subscriptionGrant = Object.values(GRANTS).includes(subscriptionGrant) ? subscriptionGrant : null
   require('./observability/tracing').enableLoopTracing(loop, registrationMeta || {})
   ipcAgent.registerLoop(registrationKey, loop, registrationMeta || {})
   try {

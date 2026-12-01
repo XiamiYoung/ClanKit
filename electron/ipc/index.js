@@ -24,6 +24,7 @@ function registerAll({ DEFAULT_CONFIG, imBridge, mcpManager } = {}) {
   require('./agentAnalysis').register()
   require('./auth').register()
   require('./chatgpt').register()
+  require('./claudeSubscription').register()
   require('./telemetry').register()
   require('./updater').register()
   require('./externalAgents').register()

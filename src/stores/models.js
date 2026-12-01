@@ -14,6 +14,7 @@ export const useModelsStore = defineStore('models', () => {
   // ── Core state ──────────────────────────────────────────────────────────
   // { [providerInstanceId]: { type, models: [{id, name, context_length}], updatedAt } }
   const providerModels = ref({})
+  const modelFetchErrors = ref({})
   const loadingProviders = ref({})  // { [providerInstanceId]: true }
   const enrichingProviders = ref({}) // { [providerInstanceId]: true }
 
@@ -35,6 +36,7 @@ export const useModelsStore = defineStore('models', () => {
     let changed = false
     const next = { ...providerModels.value }
     for (const [providerId, entry] of Object.entries(next)) {
+      if (entry?.type === 'claude_subscription') continue
       if (!entry?.models?.length) continue
       const needsEnrich = entry.models.some(m =>
         !m.context_length || !m.max_output_tokens ||
@@ -96,7 +98,7 @@ export const useModelsStore = defineStore('models', () => {
     if (!probe) return false
     loadingProviders.value = { ...loadingProviders.value, [provider.id]: true }
     try {
-      const result = await probe(externalTool(provider.type).id)
+      const result = await probe(externalTool(provider.type).id, { executablePath: provider.settings?.executablePath || '' })
       if (!result?.success) return false
       providerModels.value = {
         ...providerModels.value,
@@ -119,7 +121,7 @@ export const useModelsStore = defineStore('models', () => {
     if (!provider) return false
     if (externalTool(provider.type)) return _fetchToolModels(provider)
     // Ollama runs locally and requires no API key; every other provider does.
-    if (provider.type !== 'ollama' && !provider.apiKey) return false
+    if (provider.type !== 'ollama' && provider.type !== 'claude_subscription' && !provider.apiKey) return false
 
     const resolvedId = provider.id
     const type = provider.type
@@ -128,7 +130,17 @@ export const useModelsStore = defineStore('models', () => {
     try {
       let models = []
 
-      if (type === 'openai_chatgpt') {
+      if (type === 'claude_subscription') {
+        const result = await window.electronAPI?.claudeSubscriptionListModels?.({ providerId: resolvedId })
+        if (!result?.success) {
+          providerModels.value = { ...providerModels.value, [resolvedId]: { type, models: [] } }
+          modelFetchErrors.value = { ...modelFetchErrors.value, [resolvedId]: result?.error || 'Unable to load models' }
+          await persistToDisk()
+          return false
+        }
+        modelFetchErrors.value = { ...modelFetchErrors.value, [resolvedId]: '' }
+        models = result.models
+      } else if (type === 'openai_chatgpt') {
         if (!window.electronAPI?.chatgpt) return false
         const result = await window.electronAPI.chatgpt.listModels({ providerId: resolvedId })
         if (!result.success) return false
@@ -222,7 +234,7 @@ export const useModelsStore = defineStore('models', () => {
       }
 
       // Fill in missing context_length / max_output_tokens from the bundled litellm catalog
-      if (window.electronAPI?.enrichModelsFromCatalog) {
+      if (type !== 'claude_subscription' && window.electronAPI?.enrichModelsFromCatalog) {
         try {
           const res = await window.electronAPI.enrichModelsFromCatalog({ providerType: type, models })
           if (res?.success && Array.isArray(res.models)) models = res.models
@@ -238,6 +250,10 @@ export const useModelsStore = defineStore('models', () => {
       await persistToDisk()
       return true
     } catch (err) {
+      if (provider.type === 'claude_subscription') {
+        providerModels.value = { ...providerModels.value, [resolvedId]: { type, models: [] } }
+        modelFetchErrors.value = { ...modelFetchErrors.value, [resolvedId]: err.message }
+      }
       console.error(`Failed to fetch models for ${providerId}:`, err)
       return false
     } finally {
@@ -442,6 +458,7 @@ export const useModelsStore = defineStore('models', () => {
 
   return {
     providerModels,
+    modelFetchErrors,
     loadingProviders,
     enrichingProviders,
     // Lifecycle

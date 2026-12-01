@@ -1,4 +1,4 @@
-// @vitest-environment happy-dom
+﻿// @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
 import { ref } from 'vue'
@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from 'pinia'
 vi.mock('../../stores/config', () => ({
   useConfigStore: () => ({
     language: 'en',
+    PROVIDER_PRESETS: {},
     config: {
       language: 'en',
       dataPath: '/mock/data/path',
@@ -17,6 +18,7 @@ vi.mock('../../stores/config', () => ({
     },
     loadConfig: vi.fn(),
     saveConfig: vi.fn(),
+    getProviderDisplayName: provider => provider.alias || provider.name,
   }),
 }))
 vi.mock('../../stores/models', () => ({
@@ -88,6 +90,21 @@ describe('ConfigView', () => {
     expect(wrapper.find('.config-body').exists()).toBe(true)
     expect(wrapper.find('.config-subnav').exists()).toBe(true)
     expect(wrapper.find('.config-content').exists()).toBe(true)
+  })
+
+  it('separates subscription and external providers from API providers', async () => {
+    const wrapper = shallowMount(ConfigView, { global: { stubs: { teleport: true } } })
+    wrapper.vm.activeTopTab = 'ai'
+    wrapper.vm.activeSubTab = 'models'
+    wrapper.vm.showAddProviderModal = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Anthropic')
+    expect(wrapper.text()).not.toContain('Claude Code')
+    wrapper.vm.selectProviderCategory('subscription'); await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Claude Code')
+    expect(wrapper.text()).toContain('Codex')
+    expect(wrapper.text()).toContain('Claude subscription')
+    expect(wrapper.text()).not.toContain('Anthropic')
   })
 
   it('offers no web search option for the ChatGPT plan provider', async () => {

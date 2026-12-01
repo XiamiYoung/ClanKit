@@ -656,7 +656,7 @@
                       v-model="selectedProvider.alias"
                       type="text"
                       maxlength="20"
-                      :placeholder="selectedProvider.name"
+                      :placeholder="configStore.getProviderDisplayName({ ...selectedProvider, alias: '' })"
                       class="field"
                     />
                     <p class="hint">{{ t('config.providerAliasHint') }}</p>
@@ -674,8 +674,9 @@
                     </div>
                     {{ t('config.credentials') }}
                   </div>
+                  <ClaudeSubscriptionStatus v-if="selectedProvider.type === 'claude_subscription'" :key="selectedProvider.id" :provider="selectedProvider" @checked="fetchProviderModels" />
                   <ChatGptSignIn v-if="selectedProvider.type === 'openai_chatgpt'" :key="selectedProvider.id" :provider="selectedProvider" @signed-in="fetchProviderModels" />
-                  <div v-if="selectedProvider.type !== 'ollama' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
+                  <div v-if="selectedProvider.type !== 'ollama' && selectedProvider.type !== 'openai_chatgpt' && selectedProvider.type !== 'claude_subscription'" class="form-group">
                     <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
                       <label class="form-label" style="margin:0;">{{ t('config.apiKey') }}</label>
                       <a
@@ -715,7 +716,7 @@
                     </select>
                     <p class="hint">Determines which API format is used when calling this provider.</p>
                   </div>
-                  <div v-if="selectedProvider.type !== 'google' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
+                  <div v-if="selectedProvider.type !== 'google' && selectedProvider.type !== 'openai_chatgpt' && selectedProvider.type !== 'claude_subscription'" class="form-group">
                     <label class="form-label">{{ t('config.baseURL') }}</label>
                     <input v-model="selectedProvider.baseURL" type="url" :placeholder="configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL || 'https://...'" class="field" />
                   </div>
@@ -825,7 +826,7 @@
                       </div>
                       <div style="display: flex; gap: 0.375rem; align-items: center;">
                         <AppTooltip :text="providerModelsFetching ? t('config.fetching') : t('config.fetchModels')">
-                          <AppButton size="icon" @click="fetchProviderModels" :disabled="providerModelsFetching || (selectedProvider.type !== 'ollama' && !selectedProvider.apiKey) || (selectedProvider.type !== 'google' && !selectedProvider.baseURL && !configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL)" :loading="providerModelsFetching"><svg v-if="!providerModelsFetching" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.18-5.88"/></svg></AppButton>
+                          <AppButton size="icon" @click="fetchProviderModels" :disabled="providerModelsFetching || (!['ollama', 'claude_subscription'].includes(selectedProvider.type) && !selectedProvider.apiKey) || (!['google', 'claude_subscription'].includes(selectedProvider.type) && !selectedProvider.baseURL && !configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL)" :loading="providerModelsFetching"><svg v-if="!providerModelsFetching" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.18-5.88"/></svg></AppButton>
                         </AppTooltip>
                         <AppTooltip v-if="selectedProviderModels.length > 0 && providerHasMissingContext" :text="t('config.aiFillContext')">
                           <AppButton size="icon" @click="enrichProviderContext" :disabled="providerContextEnriching" :loading="providerContextEnriching"><svg v-if="!providerContextEnriching" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4m-7.07-3.93l2.83-2.83m8.48-8.48l2.83-2.83M2 12h4m12 0h4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83"/></svg></AppButton>
@@ -919,7 +920,7 @@
                           </AppTooltip>
                         </div>
                       </div>
-                      <div style="display: flex; justify-content: flex-end; margin-top: 0.5rem;">
+                      <div v-if="selectedProvider.type !== 'claude_subscription'" style="display: flex; justify-content: flex-end; margin-top: 0.5rem;">
                         <AppTooltip :text="testingProviderNew ? t('config.testing') : t('config.test')">
                           <AppButton size="icon" @click="testProviderNew" :disabled="testingProviderNew || !canTestNew" :loading="testingProviderNew"><svg v-if="!testingProviderNew" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></AppButton>
                         </AppTooltip>
@@ -954,6 +955,9 @@
                   </button>
                 </div>
                 <div class="modal-body">
+                  <div class="provider-kind-tabs" role="tablist" :aria-label="t('providerCategories.category')">
+                    <button v-for="kind in ['subscription', 'api']" :key="kind" type="button" role="tab" :aria-selected="addProviderCategory === kind" :class="{ active: addProviderCategory === kind }" @click="selectProviderCategory(kind)">{{ t('providerCategories.' + kind) }}</button>
+                  </div>
                   <div class="ap-provider-list">
                     <button
                       v-for="opt in addProviderListOptions"
@@ -968,6 +972,7 @@
                         <span v-if="opt.freeInfo" class="ap-badge" :class="opt.freeInfo.badge">{{ t(opt.freeInfo.labelKey) }}</span>
                         <a v-if="opt.apiKeyUrl" href="#" class="ap-apikey-link" @click.stop.prevent="openUrl(opt.apiKeyUrl)">{{ t('onboarding.getApiKey') }} →</a>
                       </div>
+                      <p v-if="opt.note" class="ap-provider-note">{{ opt.note }}</p>
                     </button>
                   </div>
                   <div v-if="addProviderPreset === 'custom'" class="form-group" style="margin-top: 0.875rem;">
@@ -2897,6 +2902,7 @@ import { isExternalProviderType } from '../utils/externalAgents'
 import ComboBox from '../components/common/ComboBox.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import PreviewLimitModal from '../components/common/PreviewLimitModal.vue'
+import ClaudeSubscriptionStatus from '../components/config/ClaudeSubscriptionStatus.vue'
 import ChatGptSignIn from '../components/config/ChatGptSignIn.vue'
 import { useI18n } from '../i18n/useI18n'
 import { useAuth } from '../composables/useAuth'
@@ -3614,6 +3620,12 @@ watch(() => route.query.tab, (tab) => {
 // full watcher + related logic lives in the "Models Page" section below.
 const modelsLeftNav = ref('empty')  // 'empty' | providerId | 'global' | 'utility'
 const addProviderPreset = ref('anthropic')
+const addProviderCategory = ref('api')
+const subscriptionProviderTypes = ['claude_code', 'codex', 'claude_subscription', 'openai_chatgpt']
+function selectProviderCategory(kind) {
+  addProviderCategory.value = kind
+  addProviderPreset.value = kind === 'subscription' ? 'claude_code' : 'anthropic'
+}
 const addProviderName = ref('')
 const addProviderProtocol = ref('openai')
 
@@ -3636,7 +3648,7 @@ function getSubTabStatus(subTab) {
     case 'security':  return 'configured'
     case 'email':     return form.smtp?.host ? 'configured' : 'empty'
     case 'im':        return (form.im?.telegram?.botToken || form.im?.whatsapp?.enabled || form.im?.feishu?.appId) ? 'configured' : 'empty'
-    case 'models':    return configStore.config.providers?.some(p => p.apiKey) ? 'configured' : 'empty'
+    case 'models':    return configStore.config.providers?.some(p => p.apiKey || configStore.PROVIDER_PRESETS[p.type]?.auth === 'local') ? 'configured' : 'empty'
     case 'voice':     return form.voiceCall?.whisperApiKey ? 'configured' : 'empty'
     case 'tts':       return 'configured' // Edge TTS always available
     case 'stt':       return (form.voiceCall?.mode && form.voiceCall.mode !== 'disabled') ? 'configured' : 'empty'
@@ -4022,8 +4034,9 @@ const providerModelFilter = ref('')
 
 const providerPresetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
+  { value: 'claude_subscription', label: 'Claude subscription' },
   { value: 'openai_official', label: 'OpenAI API' },
-  { value: 'openai_chatgpt', label: 'ChatGPT Plan' },
+  { value: 'openai_chatgpt', label: 'ChatGPT subscription' },
   { value: 'claude_code', label: 'Claude Code' },
   { value: 'codex', label: 'Codex' },
   { value: 'openai', label: 'OpenAI Compatible' },
@@ -4042,10 +4055,12 @@ const providerPresetOptions = [
   { value: 'custom', label: 'Custom' },
 ]
 
-const addProviderListOptions = computed(() => providerPresetOptions.map(opt => {
+const addProviderListOptions = computed(() => providerPresetOptions.filter(opt => subscriptionProviderTypes.includes(opt.value) === (addProviderCategory.value === 'subscription')).map(opt => {
   const preset = configStore.PROVIDER_PRESETS[opt.value] || {}
   return {
     ...opt,
+    label: preset.copyKey ? t(`${preset.copyKey}.name`) : opt.label,
+    note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : '',
     freeInfo: preset.freeInfo || null,
     apiKeyUrl: preset.apiKeyUrl || null,
   }
@@ -4061,7 +4076,7 @@ const PROVIDER_CHINESE_NAMES = {
 }
 
 function providerDisplayLabel(provider) {
-  const base = provider.alias || provider.name
+  const base = configStore.getProviderDisplayName(provider)
   const cn = PROVIDER_CHINESE_NAMES[provider.type]
   return cn ? `${base}（${cn}）` : base
 }
@@ -4335,6 +4350,7 @@ function openUrl(url) {
 }
 
 function openAddProvider(preset) {
+  addProviderCategory.value = subscriptionProviderTypes.includes(preset) ? 'subscription' : 'api'
   addProviderPreset.value = preset
   addProviderName.value = ''
   addProviderProtocol.value = 'openai'
@@ -4453,13 +4469,13 @@ async function fetchProviderModels() {
     return
   }
   // Ollama runs locally with no auth — apiKey is optional.
-  if (selectedProvider.value.type !== 'ollama' && !selectedProvider.value.apiKey) {
+  if (!['ollama', 'claude_subscription'].includes(selectedProvider.value.type) && !selectedProvider.value.apiKey) {
     providerModelsFetchError.value = 'Enter API key first.'
     return
   }
   const type = selectedProvider.value.type
   const hasDefaultBaseURL = !!configStore.PROVIDER_PRESETS[type]?.defaultBaseURL
-  if (type !== 'google' && !selectedProvider.value.baseURL && !hasDefaultBaseURL) {
+  if (!['google', 'claude_subscription'].includes(type) && !selectedProvider.value.baseURL && !hasDefaultBaseURL) {
     providerModelsFetchError.value = 'Enter API key and Base URL first.'
     return
   }
@@ -7938,6 +7954,13 @@ async function checkKnowledgeModelIfNeeded() {
   background: var(--accent-light);
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
+.ap-provider-note {
+  margin: 0.375rem 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  text-align: left;
+}
 .ap-provider-top {
   display: flex;
   align-items: center;
@@ -7969,4 +7992,11 @@ async function checkKnowledgeModelIfNeeded() {
   flex-shrink: 0;
 }
 .ap-apikey-link:hover { color: var(--accent-hover); text-decoration: underline; }
+</style>
+
+<style scoped>
+.ap-provider-note { display: block; margin-top: 0.25rem; color: var(--text-secondary); font-size: var(--fs-caption); text-align: left; }
+.provider-kind-tabs { display: flex; gap: 0.375rem; margin-bottom: 0.875rem; }
+.provider-kind-tabs button { flex: 1; padding: 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-primary); background: var(--bg-card); font-size: var(--fs-secondary); cursor: pointer; }
+.provider-kind-tabs button.active { background: linear-gradient(135deg, #0F0F0F, #1A1A1A, #374151); color: white; }
 </style>

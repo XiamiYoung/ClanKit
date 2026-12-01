@@ -26,6 +26,7 @@ export function useChunkHandler({
   const agentsStore = useAgentsStore()
   const { t } = useI18n()
 
+  const overageWarnings = new Set()
   const perChatStreamingMsgId = new Map()    // chatId → string
   const perChatStreamingSegments = new Map() // chatId → segment[]
 
@@ -237,6 +238,15 @@ export function useChunkHandler({
       return
     }
 
+    if (chunk.type === 'subscription_overage') {
+      const key = `${cId}:${chunk.agentId || ''}`
+      if (!overageWarnings.has(key)) {
+        overageWarnings.add(key)
+        await chatsStore.addMessage(cId, { role: 'system', content: t('claudeSubscription.overage') })
+      }
+      return
+    }
+
     if (chunk.type === 'agent_error') {
       // Store error detail + code on the streaming message so agent_end can display it
       const errKey = `${cId}:${chunk.agentId}`
@@ -246,6 +256,7 @@ export function useChunkHandler({
         if (errMsg) {
           errMsg.errorDetail = chunk.error
           errMsg.errorCode = chunk.errorCode || 'unknown'
+          errMsg.resetsAt = chunk.resetsAt ?? null
         }
       }
       dbg(`agent_error: [${chunk.errorCode}] ${chunk.agentName}`, 'error')

@@ -27,6 +27,8 @@ const { TaskManager }      = require('./managers/TaskManager')
 const { mcpManager }       = require('./mcp/McpManager')
 const { PermissionGate }   = require('./tools/PermissionGate')
 const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunner')
+const { PROVIDER_TYPE: CLAUDE_SUBSCRIPTION, GRANTS, ERROR_CODES } = require('./claudeSubscription/constants')
+const { ClaudeSubscriptionError } = require('./claudeSubscription/errors')
 
 // Extracted modules
 const spb = require('./systemPromptBuilder')
@@ -214,6 +216,10 @@ class AgentLoop {
     this.stopped = false
     this._abortController = new AbortController()
     this._cachedAbortPromise = null // Cache abort promise to avoid listener accumulation
+    this.isClaudeSubscription = config.provider?.type === CLAUDE_SUBSCRIPTION
+    // Set by withIsolatedAgentLoop from its own parameter, never from the config.
+    this.subscriptionGrant = null
+    this._runSubscriptionTurn = args => require('./claudeSubscription/runTurn').runTurn(args)
 
     // Core components — choose client based on provider
     // Support new config.provider structure or fall back to legacy
@@ -222,7 +228,7 @@ class AgentLoop {
     // If using new provider config structure
     if (config.provider && config.provider.type) {
       const pType = config.provider.type
-      isOpenAIProvider = pType !== 'anthropic' && pType !== 'google'
+      isOpenAIProvider = pType !== 'anthropic' && pType !== 'google' && pType !== CLAUDE_SUBSCRIPTION
 
       // Normalize config for clients
       if (isOpenAIProvider) {
@@ -231,7 +237,7 @@ class AgentLoop {
         if (!config.customModel) config.customModel = config.provider.model
         // _directAuth: standard Bearer auth for all direct providers (not proxy-based openai)
         config._directAuth = pType !== 'openai'
-      } else {
+      } else if (!this.isClaudeSubscription) {
         config.apiKey = config.provider.apiKey
         config.baseURL = config.provider.baseURL
         if (!config.customModel) config.customModel = config.provider.model
@@ -246,6 +252,18 @@ class AgentLoop {
       // this.anthropicClient.resolveModel() (e.g. contextManager) doesn't crash.
       this.anthropicClient = {
         resolveModel: () => this.geminiClient.resolveModel(),
+        resolveThinkingConfig: () => ({ thinking: null }),
+        markThinkingDowngrade: () => ({ thinking: null }),
+        markUseAdaptiveEffort: () => ({ thinking: null }),
+        getClient: () => null,
+        countTokens: async () => 0,
+      }
+    } else if (this.isClaudeSubscription) {
+      // The Claude program holds the login and sends the requests, so there is no API client.
+      this.isGoogle = false
+      this.isOpenAI = false
+      this.anthropicClient = {
+        resolveModel: () => config.customModel,
         resolveThinkingConfig: () => ({ thinking: null }),
         markThinkingDowngrade: () => ({ thinking: null }),
         markUseAdaptiveEffort: () => ({ thinking: null }),
@@ -497,6 +515,10 @@ class AgentLoop {
    * For OpenAI-compat providers: falls back to local message trimming.
    */
   async compactStandalone(messages, enabledAgents, enabledSkills, onChunk, agentPrompts) {
+    if (this.isClaudeSubscription) {
+      throw new ClaudeSubscriptionError(ERROR_CODES.COMPACTION_UNSUPPORTED, 'Compaction is not available with a Claude subscription yet.')
+    }
+
     this.toolRegistry.loadForAgents(enabledAgents || [], this.config.excludedToolNames || [])
 
     this.skillPrompts = new Map()
@@ -575,7 +597,87 @@ class AgentLoop {
    *        Either plain skill IDs (legacy) or full skill objects with systemPrompt
    */
   buildSystemPrompt(enabledAgents, enabledSkills, agentContext = {}, memoryContext = {}, ragContext = null) {
-    return spb.buildSystemPrompt(this.config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, memoryContext, ragContext)
+    const config = this.isClaudeSubscription ? { ...this.config, noTools: true } : this.config
+    return spb.buildSystemPrompt(config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, memoryContext, ragContext)
+  }
+
+  /**
+   * One turn on the user's Claude subscription. The Claude program talks to the model, so ClanKit's
+   * tool loop, retries and compaction do not apply.
+   */
+  async _runClaudeSubscription({ systemPrompt, messages, onChunk }) {
+    const dataPath = this.config.dataPath || require('../lib/dataStore').paths().DATA_DIR
+    // An empty folder, so the program finds no project instructions or files.
+    const cwd = path.join(dataPath, 'claude-subscription', 'cwd')
+    fs.mkdirSync(cwd, { recursive: true })
+
+    const { text, usage, contextWindow } = await this._runSubscriptionTurn({
+      executablePath: this.config.provider.executablePath,
+      model: this.config.customModel,
+      cwd,
+      systemPrompt,
+      messages,
+      onChunk,
+      signal: this._abortController.signal,
+    })
+
+    const context = this.contextManager
+    // The program knows the window of the plan and model in use; the app can only guess it.
+    if (contextWindow) {
+      context.hasKnownContext = true
+      context.maxContextTokens = contextWindow
+    }
+    const used = Object.values(usage).some(value => typeof value === 'number' && value > 0)
+    if (used) {
+      context.updateUsage({ usage: {
+        input_tokens: usage.inputTokens,
+        output_tokens: usage.outputTokens,
+        cache_read_input_tokens: usage.cacheReadInputTokens,
+        cache_creation_input_tokens: usage.cacheCreationInputTokens,
+      } })
+      onChunk({ type: 'context_update', metrics: context.getMetrics() })
+    }
+    this.contextSnapshot.metrics = context.getMetrics()
+    return text
+  }
+
+  /** What the context inspector shows for the request about to be sent. */
+  _snapshotContext({ systemPrompt, messages, tools, memorySections, agentPrompts, model }) {
+    return {
+      systemPrompt,
+      usage: measureContext({ systemPrompt, tools, messages }),
+      systemPromptCore: spb.stripInfraFromPrompt(systemPrompt),
+      memorySections,
+      agents: {
+        systemAgentPrompt: agentPrompts?.systemAgentPrompt || null,
+        userAgentPrompt: agentPrompts?.userAgentPrompt || null,
+        userIdentityCard: agentPrompts?.userIdentityCard || null,
+      },
+      messages: messages.map(m => {
+        let raw
+        if (Array.isArray(m.content)) {
+          raw = m.content.map(b => b.text || (b.type ? `[${b.type}]` : '[block]')).join(' ')
+        } else if (typeof m.content === 'string') {
+          raw = m.content
+        } else if (m.content == null) {
+          raw = ''
+        } else {
+          raw = JSON.stringify(m.content) || ''
+        }
+        return {
+          role: m.role,
+          contentPreview: raw.slice(0, 200),
+          contentLength: raw.length,
+          fullContent: raw
+        }
+      }),
+      tools: tools.map(t => ({
+        name: t.function?.name ?? t.name ?? '',
+        description: t.function?.description ?? t.description ?? ''
+      })),
+      model,
+      metrics: this.contextManager.getMetrics()
+    }
   }
 
   /**
@@ -624,6 +726,17 @@ class AgentLoop {
    * @returns {string} Final text output
    */
   async run(messages, enabledAgents, enabledSkills, onChunk, currentAttachments, agentPrompts, mcpServers, httpTools, ragContext) {
+    if (this.isClaudeSubscription) {
+      if (this.subscriptionGrant !== GRANTS.INTERACTIVE_CHAT) {
+        throw new ClaudeSubscriptionError(ERROR_CODES.NOT_PERMITTED,
+          'The Claude subscription is only available in a single-agent chat that you send yourself.')
+      }
+      // Text chat only: no tools, skills or integrations are loaded or described.
+      enabledAgents = []
+      enabledSkills = []
+      mcpServers = []
+      httpTools = []
+    }
     // Stash agentPrompts for the dispatch_subagent tool sites — sub-agent
     // inherits parent's persona/memory/language via parentAgentPrompts.
     this._lastAgentPrompts = agentPrompts || null
@@ -640,13 +753,14 @@ class AgentLoop {
     // these tools (see _isToolAllowed / the final filter on allToolsAnthropic).
     const _exclusiveTools = this.config.exclusiveTools === true
     this._exclusiveToolNames = _exclusiveTools ? new Set(Object.keys(this.config.extraTools || {})) : null
-    if (this.config.extraTools) {
+    const _skipAgentTools = _exclusiveTools || this.isClaudeSubscription
+    if (this.config.extraTools && !this.isClaudeSubscription) {
       if (_exclusiveTools) this.toolRegistry.useOnly(this.config.extraTools)
       else this.toolRegistry.addTools(this.config.extraTools)
     }
 
     // Register agent-specific tools
-    if (!_exclusiveTools && this.config.memoryDir && agentPrompts?.systemAgentId) {
+    if (!_skipAgentTools && this.config.memoryDir && agentPrompts?.systemAgentId) {
       // For analysis chats, search the target agent's history instead of the analyzer's
       const searchTargetId = agentPrompts.analysisTargetAgentId || agentPrompts.systemAgentId
       this.toolRegistry.registerSearchHistoryTool(this.config.memoryDir, searchTargetId)
@@ -658,7 +772,7 @@ class AgentLoop {
     // electron/agent/builtin-skills/agent-recommendation/.)
 
     // Register dedicated analysis tool for analysis chats
-    if (!_exclusiveTools && this.config.memoryDir && agentPrompts?.analysisTargetAgentId) {
+    if (!_skipAgentTools && this.config.memoryDir && agentPrompts?.analysisTargetAgentId) {
       const { AnalyzeAgentTool } = require('./tools/AnalyzeAgentTool')
       const analysisTool = new AnalyzeAgentTool(
         this.config.memoryDir,
@@ -901,6 +1015,13 @@ class AgentLoop {
     let conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
     const historyProvider = this.anthropicClient.isChatgptPlan ? 'openai_chatgpt' : _providerType
     conversationMessages = expandToolHistory(conversationMessages, { native: NATIVE_PROVIDERS.has(historyProvider) })
+    if (this.isClaudeSubscription) {
+      this.contextSnapshot = this._snapshotContext({
+        systemPrompt, messages: conversationMessages, tools: [], memorySections: [], agentPrompts,
+        model: this.config.customModel,
+      })
+      return this._runClaudeSubscription({ systemPrompt, messages: conversationMessages, onChunk })
+    }
     // Notes on the current task's earlier steps, filled in when room runs short.
     let taskNotes = { task: conversationMessages.findLast(startsUserTurn) }
     let toolsRan = false
@@ -1261,41 +1382,9 @@ class AgentLoop {
         const _memorySections = []
         if (userMd)          _memorySections.push({ title: 'User Profile',        content: userMd })
 
-        this.contextSnapshot = {
-          systemPrompt,
-          usage: measureContext({ systemPrompt, tools: allTools, messages: conversationMessages }),
-          systemPromptCore: spb.stripInfraFromPrompt(systemPrompt),
-          memorySections: _memorySections,
-          agents: {
-            systemAgentPrompt: agentPrompts?.systemAgentPrompt || null,
-            userAgentPrompt: agentPrompts?.userAgentPrompt || null,
-            userIdentityCard: agentPrompts?.userIdentityCard || null,
-          },
-          messages: conversationMessages.map(m => {
-            let raw
-            if (Array.isArray(m.content)) {
-              raw = m.content.map(b => b.text || (b.type ? `[${b.type}]` : '[block]')).join(' ')
-            } else if (typeof m.content === 'string') {
-              raw = m.content
-            } else if (m.content == null) {
-              raw = ''
-            } else {
-              raw = JSON.stringify(m.content) || ''
-            }
-            return {
-              role: m.role,
-              contentPreview: raw.slice(0, 200),
-              contentLength: raw.length,
-              fullContent: raw
-            }
-          }),
-          tools: allTools.map(t => ({
-            name: t.function?.name ?? t.name ?? '',
-            description: t.function?.description ?? t.description ?? ''
-          })),
-          model,
-          metrics: this.contextManager.getMetrics()
-        }
+        this.contextSnapshot = this._snapshotContext({
+          systemPrompt, messages: conversationMessages, tools: allTools, memorySections: _memorySections, agentPrompts, model,
+        })
 
         // ── Thinking configuration ──
         // thinkingCfg is { thinking, output_config? } from resolveThinkingConfig.

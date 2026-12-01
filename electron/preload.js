@@ -87,6 +87,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // ── Agent Loop ────────────────────────────────────────────────────────────
+  claudeSubscriptionPreflight: args => ipcRenderer.invoke('claude-subscription:preflight', args),
+  claudeSubscriptionListModels: args => ipcRenderer.invoke('claude-subscription:list-models', args),
+  claudeSubscriptionTestMessage: args => ipcRenderer.invoke('claude-subscription:test-message', args),
   runAgent: (params) => ipcRenderer.invoke('agent:run', params),
   runAgentAdditional: (params) => ipcRenderer.invoke('agent:run-additional', params),
   stopAgent: (chatId) => ipcRenderer.invoke('agent:stop', chatId),

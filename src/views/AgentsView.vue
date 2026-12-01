@@ -374,7 +374,7 @@ function onAgentImported() {
 function resolveDefaultProviderModel() {
   const cfg = configStore.config || {}
   const providers = Array.isArray(cfg.providers) ? cfg.providers : []
-  const active = providers.filter(p => p?.apiKey)
+  const active = providers.filter(p => p?.apiKey || p?.type === 'claude_subscription')
 
   const preferredProvider = cfg.utilityModel?.provider || ''
   const preferredModel = cfg.utilityModel?.model || ''

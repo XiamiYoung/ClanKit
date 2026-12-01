@@ -347,6 +347,7 @@ async function _runStartupIndexRecovery() {
 // ── Error classification ───────────────────────────────────────────────────────
 
 function _classifyError(err) {
+  if (err.name === 'ClaudeSubscriptionError') return `claude_subscription.${err.code}`
   const msg = (err.message || '').toLowerCase()
   const status = err.status || err.statusCode || 0
   if (msg.includes('maximum context length') || msg.includes('context_length_exceeded')) return 'context_overflow'
@@ -480,11 +481,12 @@ function _fallbackContextWindow(modelId, providerType) {
 
 // One-shot utility-model text caller for self-built summarization. Mirrors the
 // agent:enhance-prompt resolution. Returns async ({ system, prompt }) => string.
-function _buildUtilityModelCaller(config, chatId) {
+function _buildUtilityModelCaller(config, chatId, explicitOnly = false) {
   // Summaries cost tokens too, so they count toward the chat that asked for them.
   const record = response => { accumulateUsage(chatId, utilityUsage(response)).catch(() => {}) }
   return async ({ system, prompt }) => {
     let um = (config.utilityModel?.provider && config.utilityModel?.model) ? config.utilityModel : null
+    if (!um && explicitOnly) throw new Error('Utility model is not configured')
     if (!um) {
       const active = (config.providers || []).filter(p => p.apiKey)
       const fb = active.find(p => p.type === 'google' || p.baseURL) || active[0]
@@ -549,7 +551,7 @@ function _buildPersistLearnedWindow(providerType) {
 function _attachContextDeps(loopConfig, fullConfig) {
   try {
     loopConfig.chatStore = getChatStore(ds.paths().DATA_DIR)
-    loopConfig.utilityModelCaller = _buildUtilityModelCaller(fullConfig, loopConfig.chatId)
+    loopConfig.utilityModelCaller = _buildUtilityModelCaller(fullConfig, loopConfig.chatId, loopConfig.provider?.type === 'claude_subscription')
     const pType = loopConfig.provider?.type || loopConfig._resolvedProvider
       || loopConfig.defaultProvider || fullConfig.defaultProvider
     loopConfig.persistLearnedWindow = _buildPersistLearnedWindow(pType)
@@ -759,7 +761,7 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
     const resolvedModel    = perChatOverride?.model    || agent.modelId    || null
 
     const isBuiltinOrDefault = agent.isBuiltin || agent.isDefault
-    const hasGlobalProvider = baseCfg.providers?.some(p => p.apiKey)
+    const hasGlobalProvider = baseCfg.providers?.some(p => p.apiKey || p.type === 'claude_subscription')
     if (!resolvedProvider && !isBuiltinOrDefault && !hasGlobalProvider) return null
     // Non-builtin agents must have a model configured
     if (!isBuiltinOrDefault && !resolvedModel) {
@@ -1526,7 +1528,7 @@ ipcMain.handle('agent:compact', (event, chatId) => {
   const compacted = []
   // Single-agent path: key === chatId
   const direct = activeLoops.get(chatId)
-  if (direct && typeof direct.requestCompaction === 'function') {
+  if (direct && direct.config?.provider?.type !== 'claude_subscription' && typeof direct.requestCompaction === 'function') {
     direct.requestCompaction()
     const meta = activeLoopMeta.get(chatId)
     compacted.push({ agentId: meta?.agentId || null, agentName: meta?.agentName || null })
@@ -1535,7 +1537,7 @@ ipcMain.handle('agent:compact', (event, chatId) => {
   for (const [key, loop] of activeLoops) {
     if (key === chatId) continue
     if (!key.startsWith(chatId + ':')) continue
-    if (typeof loop.requestCompaction !== 'function') continue
+    if (loop.config?.provider?.type === 'claude_subscription' || typeof loop.requestCompaction !== 'function') continue
     loop.requestCompaction()
     const meta = activeLoopMeta.get(key)
     compacted.push({ agentId: meta?.agentId || null, agentName: meta?.agentName || null })
@@ -1544,6 +1546,8 @@ ipcMain.handle('agent:compact', (event, chatId) => {
 })
 
 ipcMain.handle('agent:compact-standalone', async (event, { chatId, messages, config, enabledAgents, enabledSkills }) => {
+  const normalizedConfig = _normalizeLoopConfig(config || {})
+  if (normalizedConfig.provider?.type === 'claude_subscription') return { success: false, errorCode: 'claude_subscription.compaction_unsupported', error: 'Compaction is unavailable for Claude subscription' }
   logger.agent('Standalone compaction requested', { chatId, msgCount: messages?.length })
   const loopConfig = { ...config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR, dataPath: ds.paths().DATA_DIR, chatId }
   // Non-Anthropic compaction summarizes via the utility model — attach it.
@@ -1751,6 +1755,12 @@ ipcMain.handle('agent:generate-greeting', async (event, { chatId, agentId, langu
     if (agent.type === 'user') { send({ type: 'done' }); return { success: false, skipped: true } }
 
     const loopCfg = _normalizeLoopConfig({ ...cfg }, agentId)
+    if (loopCfg.provider?.type === 'claude_subscription') {
+      const utility = cfg.utilityModel
+      if (!utility?.provider || !utility?.model) { send({ type: 'done' }); return { success: false, skipped: true } }
+      _applyProviderCredsToConfig(loopCfg, utility.provider)
+      loopCfg.customModel = utility.model
+    }
     if (!loopCfg.customModel) { send({ type: 'error', text: 'No model configured' }); return { success: false } }
     const validationError = _validateLoopConfig(loopCfg)
     if (validationError) { send({ type: 'error', text: validationError }); return { success: false } }
@@ -2167,7 +2177,7 @@ ipcMain.handle('agent:doc-permission-response', (_event, requestId, { blockId, d
 
 // -- Lightweight one-shot LLM call (for AI Enhance features) -----------------
 // Uses global config.utilityModel — falls back to first active configured provider.
-ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName, language }) => {
+ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentId, agentName, language }) => {
   // Defensive post-process: strip any [tracking_id]/[number]/[contact_id]/wxid_xxx
   // hallucinations from the LLM output. Mirrors the chat-import path so AI
   // Generate / AI Enhance flows in AgentBodyViewer + SetupWizard get the same
@@ -2179,6 +2189,10 @@ ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName
     let um = (config.utilityModel?.provider && config.utilityModel?.model) ? config.utilityModel : null
 
     // Fallback: pick the first active provider that has credentials
+    const backgroundAgent = agentId && normalizeAgents(ds.readAgentsCompat()).find(a => a.id === agentId)
+    const providerId = backgroundAgent?.providerId || config.defaultProvider
+    const defaultProvider = (config.providers || []).find(p => p.id === providerId || p.type === providerId)
+    if (!um && defaultProvider?.type === 'claude_subscription') return { success: false, error: 'Utility model is not configured' }
     if (!um) {
       const activeProviders = (config.providers || []).filter(p => p.apiKey)
       const fallback = activeProviders.find(p => p.type === 'google' || p.baseURL) || activeProviders[0]
@@ -2666,6 +2680,9 @@ ipcMain.handle('agent:suggest-chat-title', async (_event, { chatId, messages, at
       : null
 
     if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
+      const fallbackAgent = fallbackAgentId && normalizeAgents(ds.readAgentsCompat()).find(a => a.id === fallbackAgentId)
+      const fallbackProvider = (cfg.providers || []).find(p => p.id === fallbackAgent?.providerId || p.type === fallbackAgent?.providerId)
+      if (fallbackProvider?.type === 'claude_subscription') return { success: false, clear: false, error: 'Utility model is not configured' }
       // Fallback 1: chat's primary agent's provider/model.
       if (fallbackAgentId) {
         const agentsData = normalizeAgents(ds.readAgentsCompat())
@@ -2801,7 +2818,12 @@ Rules:
   }
 })
 
-ipcMain.handle('agent:test-provider', async (_, { provider, apiKey, baseURL, utilityModel }) => {
+ipcMain.handle('agent:test-provider', async (_, { provider, providerId, apiKey, baseURL, utilityModel }) => {
+  if (provider === 'claude_subscription') {
+    const { createHandlers } = require('./claudeSubscription')
+    const handlers = createHandlers({ readConfig: () => ds.readJSON(ds.paths().CONFIG_FILE, {}), runPreflight: args => require('../agent/claudeSubscription/preflight').runPreflight(args) })
+    return handlers.preflight({ providerId })
+  }
   try {
     if (!utilityModel) {
       return { success: false, error: 'Missing required field: utilityModel' }
@@ -2918,6 +2940,8 @@ ipcMain.handle('agent:send-message', async (event, {
   chatId, messages, groupIds, isGroup, text, pendingAttachments,
   enabledSkills, stickyTargetIds, targetChatMeta,
 }) => {
+  const { grantForSendMessage } = require('../agent/claudeSubscription/entryPolicy')
+  const subscriptionGrant = grantForSendMessage({ isGroup })
   logger.agent('IPC agent:send-message received', { chatId, isGroup, groupIds })
   // What the user typed. Later rounds send synthetic handoff text, which must not set the reply language.
   const userTexts = recentUserTexts(messages)
@@ -3049,6 +3073,7 @@ ipcMain.handle('agent:send-message', async (event, {
 
           const result = await withIsolatedAgentLoop({
             loopConfig,
+            subscriptionGrant,
             registrationKey:  loopKey,
             registrationMeta: { chatId, agentId: run.agentId, agentName: run.agentName, isGroup: true },
             systemAgentId:    run.agentId,
@@ -3092,7 +3117,7 @@ ipcMain.handle('agent:send-message', async (event, {
           })
           // Send error chunk so UI can display it with detail tooltip
           if (!event.sender.isDestroyed()) {
-            event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_error', agentId: run.agentId, agentName: run.agentName, errorCode: _classifyError(err), error: err.message } })
+            event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_error', agentId: run.agentId, agentName: run.agentName, errorCode: _classifyError(err), error: err.message, resetsAt: err.resetsAt ?? null } })
           }
           return { agentId: run.agentId, agentName: run.agentName, success: false, error: err.message, text: accumulator.getText() }
         } finally {
@@ -3103,7 +3128,9 @@ ipcMain.handle('agent:send-message', async (event, {
           if (activeLoop) {
             try { lastContextSnapshots.set(loopKey, activeLoop.getContextSnapshot()) } catch {}
             const _pMetrics  = activeLoop.contextManager.getMetrics()
-            const _pProvider = loopConfig.defaultProvider || loopConfig._resolvedProvider || _detectModelProviderType(loopConfig.customModel) || 'anthropic'
+            // Subscription use must not be counted as metered Anthropic use.
+            const _pProvider = (loopConfig.provider?.type === 'claude_subscription' && loopConfig.provider.type)
+              || loopConfig.defaultProvider || loopConfig._resolvedProvider || _detectModelProviderType(loopConfig.customModel) || 'anthropic'
             const _pModel    = activeLoop.anthropicClient.resolveModel()
             accumulateUsage(chatId, {
               inputTokens:         _pMetrics.inputTokens         || 0,

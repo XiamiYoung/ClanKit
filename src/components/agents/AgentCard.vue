@@ -263,7 +263,7 @@ const agentProviderLabel = computed(() => {
   const pid = props.agent.providerId
   if (!pid) return ''
   const provider = configStore.config.providers?.find(p => p.id === pid || p.type === pid)
-  if (provider) return provider.alias || provider.name || provider.type
+  if (provider) return configStore.getProviderDisplayName(provider)
   return PROVIDER_LABELS[pid] || pid.slice(0, 8)
 })
 
@@ -275,7 +275,7 @@ const isProviderInactive = computed(() => {
   // provider — credentials alone make it usable. Ollama is the exception:
   // it runs locally with no auth, so an empty apiKey is fine.
   if (!provider) return true
-  if (provider.type === 'ollama') return false
+  if (provider.type === 'ollama' || provider.type === 'claude_subscription') return false
   return !provider.apiKey
 })
 
@@ -285,7 +285,7 @@ const isProviderInactive = computed(() => {
 const isNoProviderConfigured = computed(() => {
   if (props.agent.providerId || props.agent.modelId) return false
   if (props.agent.isBuiltin || props.agent.isDefault) {
-    return !(configStore.config.providers?.some(p => p.apiKey))
+    return !(configStore.config.providers?.some(p => p.apiKey || p.type === 'claude_subscription'))
   }
   return true
 })

@@ -16,9 +16,11 @@ describe('external providers in the stores', () => {
     const provider = config.addProvider('codex')
     expect(provider).toMatchObject({ type: 'codex', name: 'Codex', apiKey: '', baseURL: '' })
     expect(config.activeProviders).toEqual([provider.id])
-    expect(config.isConfigured).toBe(false)
+    expect(config.isConfigured).toBe(true)
+    provider.settings.executablePath = 'C:/tools/codex.exe'
     const models = useModelsStore()
     await expect(models.fetchModelsForProvider(provider.id)).resolves.toBe(true)
+    expect(window.electronAPI.external.probe).toHaveBeenCalledWith('codex', { executablePath: 'C:/tools/codex.exe' })
     expect(models.getModelsForProvider(provider.id)).toEqual([{ id: 'small', name: 'Small' }])
     expect(config.addProvider('claude_code')).toMatchObject({ type: 'claude_code', name: 'Claude Code' })
   })

@@ -80,19 +80,23 @@
             <!-- Step 3: Choose Provider -->
             <template v-else-if="step === 3">
               <div class="sw-step-content">
+                <div class="sw-provider-tabs" role="tablist" :aria-label="t('providerCategories.category')">
+                  <button v-for="kind in ['subscription', 'api']" :key="kind" type="button" role="tab" :aria-selected="providerCategory === kind" :class="{ selected: providerCategory === kind }" @click="selectProviderCategory(kind)">{{ t('providerCategories.' + kind) }}</button>
+                </div>
                 <div class="sw-provider-list">
                   <button
                     v-for="opt in providerOptions"
                     :key="opt.value"
                     class="sw-provider-item"
                     :class="{ selected: selectedProviderType === opt.value }"
-                    @click="selectedProviderType = opt.value"
+                    @click="selectWizardProvider(opt.value)"
                   >
                     <div class="sw-provider-top">
                       <span class="sw-provider-name">{{ opt.label }}</span>
                       <span v-if="opt.recommended" class="sw-badge recommended">{{ t('onboarding.recommendedBadge') }}</span>
                       <span v-if="opt.freeInfo" class="sw-badge" :class="opt.freeInfo.badge">{{ t(opt.freeInfo.labelKey) }}</span>
                     </div>
+                    <p v-if="opt.note" class="sw-provider-note">{{ opt.note }}</p>
                   </button>
                 </div>
               </div>
@@ -101,8 +105,10 @@
             <!-- Step 4: Configure Provider -->
             <template v-else-if="step === 4">
               <div class="sw-step-content">
+                <ExternalProviderSettings v-if="isExternalProviderType(selectedProviderType) && wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @checked="onExternalChecked" />
+                <ClaudeSubscriptionStatus v-if="selectedProviderType === 'claude_subscription' && wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @checked="onSubscriptionChecked" />
                 <ChatGptSignIn v-if="selectedProviderType === 'openai_chatgpt' && wizardProviderId" :key="wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @signed-in="onChatgptSignedIn" @signed-out="onChatgptSignedOut" />
-                <template v-if="selectedProviderType !== 'openai_chatgpt'">
+                <template v-if="selectedProviderType !== 'openai_chatgpt' && selectedProviderType !== 'claude_subscription' && !isExternalProviderType(selectedProviderType)">
                 <!-- API Key help panel -->
                 <div class="sw-apikey-help-panel">
                   <div class="sw-apikey-help-top">
@@ -184,7 +190,7 @@
                     <input v-model="anthropicHaiku" class="sw-input font-mono" placeholder="e.g. claude-haiku-4-5" />
                   </div>
                 </template>
-                <template v-else>
+                <template v-else-if="!isExternalProviderType(selectedProviderType)">
                   <div class="sw-form-group">
                     <label class="sw-label">{{ t('setupWizard.selectModel') }}</label>
                     <div class="sw-input-row">
@@ -192,14 +198,14 @@
                         <option value="">{{ t('setupWizard.selectModel') }}</option>
                         <option v-for="m in availableModels" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
                       </select>
-                      <AppButton size="compact" @click="handleFetchModels" :disabled="fetchingModels || !providerApiKey" :loading="fetchingModels">
+                      <AppButton size="compact" @click="handleFetchModels" :disabled="fetchingModels || (!providerApiKey && selectedProviderType !== 'claude_subscription')" :loading="fetchingModels">
                         {{ fetchingModels ? t('setupWizard.fetchingModels') : t('setupWizard.fetchModels') }}
                       </AppButton>
                     </div>
                     <p v-if="fetchError" class="sw-error-text">{{ fetchError }}</p>
                   </div>
                 </template>
-                <div class="sw-form-group">
+                <div v-if="selectedProviderType !== 'claude_subscription' && !isExternalProviderType(selectedProviderType)" class="sw-form-group">
                   <div v-if="testResult" class="sw-test-result" :class="testResult.ok ? 'success' : 'error'">
                     <svg v-if="testResult.ok" style="width:1rem;height:1rem;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
                     <svg v-else style="width:1rem;height:1rem;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -417,6 +423,9 @@
 
 <script setup>
 import ChatGptSignIn from '../config/ChatGptSignIn.vue'
+import ClaudeSubscriptionStatus from '../config/ClaudeSubscriptionStatus.vue'
+import ExternalProviderSettings from '../config/ExternalProviderSettings.vue'
+import { isExternalProviderType } from '../../utils/externalAgents'
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useConfigStore, PROVIDER_PRESETS } from '../../stores/config'
@@ -505,7 +514,7 @@ async function runInstallRecommended() {
     const recIds = getRecommendedTemplateIds(lang)
     const templates = getAgentTemplates(lang).filter(t => recIds.includes(t.id))
     if (templates.length === 0) return
-    const providerId = selectedProviderType.value === 'openai_chatgpt' ? wizardProviderId.value : selectedProviderType.value
+    const providerId = ['openai_chatgpt', 'claude_subscription', 'claude_code', 'codex'].includes(selectedProviderType.value) ? wizardProviderId.value : selectedProviderType.value
     const modelId = selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value
     await installRecommendedTemplates({
       templates,
@@ -570,17 +579,38 @@ const recommendedProvider = computed(() => selectedLanguage.value === 'zh' ? 'qw
 const selectedProviderType = ref(recommendedProvider.value)
 
 watch(recommendedProvider, (val) => {
-  if (!wizardProviderId.value) selectedProviderType.value = val
+  if (!wizardProviderId.value && providerCategory.value === 'api') selectedProviderType.value = val
 })
 
-const wizardProviderTypes = ['google', 'qwen', 'anthropic', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
+const providerCategory = ref('api')
+const subscriptionProviderTypes = ['claude_code', 'codex', 'claude_subscription', 'openai_chatgpt']
+const externalChecked = ref(false)
+function onExternalChecked(ok) {
+  externalChecked.value = ok
+  if (wizardProviderId.value) configStore.updateProvider(wizardProviderId.value, { isActive: ok })
+}
+function selectWizardProvider(type) {
+  if (selectedProviderType.value === type) return
+  selectedProviderType.value = type
+  externalChecked.value = false
+  subscriptionChecked.value = false
+  testResult.value = null
+  selectedModelId.value = ''
+}
+function selectProviderCategory(kind) {
+  providerCategory.value = kind
+  selectWizardProvider(kind === 'subscription' ? 'claude_code' : recommendedProvider.value)
+}
+
+const wizardProviderTypes = ['claude_code', 'codex', 'google', 'qwen', 'anthropic', 'claude_subscription', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
 
 const providerOptions = computed(() => {
-  return wizardProviderTypes.map(type => {
+  return wizardProviderTypes.filter(type => subscriptionProviderTypes.includes(type) === (providerCategory.value === 'subscription')).map(type => {
     const preset = PROVIDER_PRESETS[type]
     return {
       value: type,
-      label: type === 'qwen' ? 'Qwen（通义千问）'
+      label: preset.copyKey ? t(`${preset.copyKey}.name`)
+           : type === 'qwen' ? 'Qwen（通义千问）'
            : type === 'glm' ? 'GLM（智谱清言）'
            : type === 'moonshot' ? 'Moonshot / Kimi（月之暗面）'
            : type === 'doubao' ? 'Doubao（豆包）'
@@ -588,6 +618,7 @@ const providerOptions = computed(() => {
            : preset.name,
       recommended: type === recommendedProvider.value,
       freeInfo: preset.freeInfo,
+      note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : isExternalProviderType(type) ? t('providerCategories.localAgentNote') : '',
     }
   })
 })
@@ -595,6 +626,12 @@ const providerOptions = computed(() => {
 // ── Step 3: Configure provider ─────────────────────────────────────────────
 
 const wizardProviderId = ref(null)
+const subscriptionChecked = ref(false)
+async function onSubscriptionChecked() {
+  subscriptionChecked.value = true
+  configStore.updateProvider(wizardProviderId.value, { isActive: true })
+  await handleFetchModels()
+}
 async function onChatgptSignedIn() {
   providerApiKey.value = configStore.getProvider(wizardProviderId.value)?.apiKey || ''
   await handleFetchModels()
@@ -642,6 +679,7 @@ const availableModels = computed(() => {
 })
 
 const canTest = computed(() => {
+  if (selectedProviderType.value === 'claude_subscription') return false
   if (!providerApiKey.value && selectedProviderType.value !== 'ollama') return false
   if (selectedProviderType.value === 'anthropic') return !!anthropicSonnet.value
   return !!selectedModelId.value
@@ -684,7 +722,7 @@ function ensureWizardProvider() {
 function syncProviderFields() {
   if (!wizardProviderId.value) return
   const type = selectedProviderType.value
-  const updates = {
+  const updates = type === 'claude_subscription' || isExternalProviderType(type) ? {} : {
     apiKey: providerApiKey.value,
     baseURL: providerBaseUrl.value || currentPreset.value?.defaultBaseURL || '',
   }
@@ -786,6 +824,7 @@ async function handleFetchModels() {
 
 // Auto-test when model is selected (non-Anthropic)
 watch(selectedModelId, (newVal) => {
+  if (selectedProviderType.value === 'claude_subscription') { syncProviderFields(); return }
   if (newVal && canTest.value && !testingConnection.value) handleTestConnection()
 })
 
@@ -982,7 +1021,7 @@ const canProceed = computed(() => {
     case 1: return true
     case 2: return true                          // auth is optional; AuthForm/skip button drive progression
     case 3: return !!selectedProviderType.value
-    case 4: return !!testResult.value?.ok
+    case 4: return isExternalProviderType(selectedProviderType.value) ? externalChecked.value : selectedProviderType.value === 'claude_subscription' ? subscriptionChecked.value && !!selectedModelId.value : !!testResult.value?.ok
     case 5: return !!profileName.value.trim()
     case 6: return !installingRecommended.value
     default: return true
@@ -1029,7 +1068,7 @@ async function _goNextInner() {
     const model = selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value
     await configStore.saveConfig({
       defaultProvider: selectedProviderType.value,
-      utilityModel: { provider: selectedProviderType.value, model },
+      ...(selectedProviderType.value === 'claude_subscription' || isExternalProviderType(selectedProviderType.value) ? {} : { utilityModel: { provider: selectedProviderType.value, model } }),
       setupWizardStep: 4,
     })
   } else if (current === 5) {
@@ -1039,7 +1078,7 @@ async function _goNextInner() {
     generatedPrompt.value = ''
     await configStore.saveConfig({ setupWizardStep: 5 })
     // Block on AI generation — loading shown in step 5
-    const ok = await generateAgentWithAI()
+    const ok = isExternalProviderType(selectedProviderType.value) || selectedProviderType.value === 'claude_subscription' ? true : await generateAgentWithAI()
     if (!ok) return // Stay on step 5 if AI failed
   } else if (current === 6) {
     // Create the agent
@@ -1275,8 +1314,8 @@ async function finishTour() {
     // the box. Per SSOT rule we only do this here, never on later startups.
     const utility = configStore.config.utilityModel || {}
     await agentsStore.applyWizardCapabilitiesToBuiltins({
-      providerId: selectedProviderType.value === 'openai_chatgpt' ? wizardProviderId.value : (utility.provider || selectedProviderType.value || null),
-      modelId:    utility.model    || (selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value) || null,
+      providerId: ['openai_chatgpt', 'claude_subscription', 'claude_code', 'codex'].includes(selectedProviderType.value) ? wizardProviderId.value : (utility.provider || selectedProviderType.value || null),
+      modelId:    (selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value) || null,
     })
     const chatTitle = t('setupWizard.firstChatName')
     // Wizard's first chat lives inside a dedicated demo folder so the user
@@ -1369,7 +1408,10 @@ watch(() => props.visible, (val) => {
   if (step.value >= 2) {
     const providers = configStore.config.providers || []
     const savedProvider = providers.length ? providers[providers.length - 1] : null
-    if (savedProvider) selectedProviderType.value = savedProvider.type
+    if (savedProvider) {
+      selectedProviderType.value = savedProvider.type
+      providerCategory.value = subscriptionProviderTypes.includes(savedProvider.type) ? 'subscription' : 'api'
+    }
   }
   // Restore full provider state
   if (step.value >= 3) {
@@ -1897,6 +1939,7 @@ watch(step, (val) => {
 .sw-provider-item.selected { border-color: #6366F1; background: #1E1E30; }
 
 .sw-provider-top { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.sw-provider-note { margin: 0.375rem 0 0; color: #9CA3AF; font-size: var(--fs-small); line-height: 1.5; text-align: left; }
 
 .sw-provider-name { font-size: var(--fs-body, 0.9375rem); font-weight: 500; color: #FFFFFF; }
 
@@ -2237,4 +2280,10 @@ watch(step, (val) => {
 @keyframes sw-spin {
   to { transform: rotate(360deg); }
 }
+</style>
+
+<style scoped>
+.sw-provider-tabs { display: flex; gap: 0.375rem; margin-bottom: 0.875rem; }
+.sw-provider-tabs button { flex: 1; padding: 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-primary); font-size: var(--fs-secondary); cursor: pointer; }
+.sw-provider-tabs button.selected { background: linear-gradient(135deg, #0F0F0F, #1A1A1A, #374151); color: white; }
 </style>
