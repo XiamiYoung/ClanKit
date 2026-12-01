@@ -1,6 +1,6 @@
 # Claude Code 和 Codex 作为 provider（简短设计）
 
-状态：等待确认。修改 `2026-12-01-external-agents-acp-design.md` 里"在 Agent 上选驱动方式"的部分，其余不变。
+状态：已确认并实现。修改 `2026-12-01-external-agents-acp-design.md` 里"在 Agent 上选驱动方式"的部分，其余不变。
 
 ## 目的
 

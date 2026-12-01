@@ -198,6 +198,11 @@ describe('AgentBodyViewer', () => {
     })
   })
 
+  it('does not start a new agent on an external tool when another provider exists', () => {
+    const wrapper = mountViewer({ isNew: true })
+    expect(wrapper.find('.bv-external-note').exists()).toBe(false)
+  })
+
   it('saves an external agent without a definition or model', () => {
     const wrapper = mountViewer({ agentProviderId: 'cx', agentPrompt: '', agentAvatar: 'a1', agentVoiceId: 'v' })
     wrapper.vm.saveAll()

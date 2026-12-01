@@ -1224,7 +1224,10 @@ const activeProviderOptions = computed(() => {
   })
 })
 
-const initProvider  = props.agentProviderId || configStore.activeProviders[0] || ''
+// A new agent starts on a provider ClanKit calls itself; an external tool is something to choose.
+const initProvider  = props.agentProviderId ||
+  configStore.activeProviders.find(id => !isExternalProviderType(resolveProvider(id)?.type)) ||
+  configStore.activeProviders[0] || ''
 const draftProvider = ref(initProvider)
 const draftModelId  = ref(props.agentModelId || null)
 const modelFilter   = ref('')

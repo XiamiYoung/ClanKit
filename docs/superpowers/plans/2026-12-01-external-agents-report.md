@@ -2,6 +2,8 @@
 
 日期：2026-12-01。分支 `feat/external-agents`（基线 `b78e3a0`），工作树 `D:\workspace\ClankAI\.worktrees\acp-claude`。未推送、未开 PR、未合并。
 
+> 之后的改动：入口已改为 provider（见 `../specs/2026-12-01-external-providers-design.md`）。第 2 节里"驱动方式"的步骤已过时：现在在设置页添加 `Claude Code` 或 `Codex` provider（权限模式在那里选），再在 Agent 的模型页选它。
+
 ## 1. 结论
 
 三个里程碑（接力、插话、复用 provider）的代码都已完成并提交。自动测试和真实工具冒烟通过。**没有启动过 ClanKit 界面**，所以界面实际观感和点击流程还没有人验证过。
