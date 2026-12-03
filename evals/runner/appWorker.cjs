@@ -13,6 +13,7 @@ const { registerAgentHandlers } = require('../driver/ipcHarness.cjs')
 const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues, imageRequestAgents, hasPrunedToolResult, toolResultGroups } = require('../driver/fixtures.cjs')
 const { startFakeMcp } = require('../driver/fakeMcp.cjs')
 const { observeExternalTools } = require('../driver/externalEvidence.cjs')
+const { needsNativeResume, trackNativeSessions, deleteNativeSessions } = require('../driver/nativeSessions.cjs')
 const { runCodeRepairTests, checkCodeRepairAvailable } = require('../driver/codeRepairSandbox.cjs')
 const { writeLegacyChat } = require('../driver/legacyChat.cjs')
 const { waitForMemory } = require('../driver/memoryWait.cjs')
@@ -26,7 +27,7 @@ const { snapshotWorkspace } = require('./agentWorker.cjs')
 const SETTLE_TIMEOUT_MS = 10000
 
 /** The config.json of the isolated run. Never contains secrets. */
-function buildEvalConfig({ suite, provider, additionalProviders = [], model, work, dataDir, langfuse, traceAttributes, overrides = {} }) {
+function buildEvalConfig({ suite, provider, additionalProviders = [], model, work, dataDir, langfuse, traceAttributes, overrides = {}, nativeResume = false }) {
   const runDirectory = path.dirname(work)
   return stripSecrets({
     language: suite.dataset.language || 'en',
@@ -43,6 +44,8 @@ function buildEvalConfig({ suite, provider, additionalProviders = [], model, wor
     _scenario: `eval-${suite.name}`,
     // Per-item settings, e.g. another app language or a global prompt.
     ...overrides,
+    // Without this the app saves native sessions as in a normal chat; see driver/nativeSessions.cjs.
+    ...(nativeResume ? {} : { _externalSessionPurpose: 'evaluation' }),
   })
 }
 
@@ -140,7 +143,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
     : provider
   const fixtureProviders = scenarioProviders(input.scenario?.agents || [], originalConfig, evalProvider, model)
   const restoreConfig = overlayConfigSecrets(ds, { providers: [evalProvider, ...fixtureProviders.additionalProviders], langfuse: originalConfig.langfuse })
-  const config = buildEvalConfig({ suite, provider: evalProvider, additionalProviders: fixtureProviders.additionalProviders, model, work, dataDir: paths.DATA_DIR, langfuse: originalConfig.langfuse, traceAttributes, overrides: input.scenario?.config })
+  const config = buildEvalConfig({ suite, provider: evalProvider, additionalProviders: fixtureProviders.additionalProviders, model, work, dataDir: paths.DATA_DIR, langfuse: originalConfig.langfuse, traceAttributes, overrides: input.scenario?.config, nativeResume: needsNativeResume(input.scenario) })
   ds.writeJSON(paths.CONFIG_FILE, config)
 
   require('../../electron/lib/builtinSkills').ensureBuiltinSkills(config.skillsPath, config.language)
@@ -221,6 +224,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const { propagateAttributes } = require('@langfuse/tracing')
   const { sanitize } = require('../../electron/agent/observability/loopObserver')
   const secrets = [provider.apiKey, ...fixtureProviders.additionalProviders.map(entry => entry.apiKey), originalConfig.langfuse?.secretKey]
+  const nativeSessions = trackNativeSessions(require('../../electron/ipc/externalTurn').deps)
   let result
   let opened = 0
   try {
@@ -314,6 +318,9 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   } catch (error) {
     result = { outcome: error.harnessError ? 'harness_error' : 'error', error: sanitize(error.message || String(error), secrets), response: '', turns: [], events: [], violations: [] }
   } finally {
+    nativeSessions.restore()
+    const cleanup = await deleteNativeSessions(nativeSessions.sessions(), config)
+    for (const failure of cleanup.failed) console.warn(`Native ${failure.backend} session ${failure.sessionId} was not deleted: ${failure.error}`)
     await tracing.flushTracing()
     tracing.setGenerationSink(null)
   }

@@ -99,7 +99,7 @@ const optionList = (options, id) => (options || []).find(option => option.id ===
   ?.flatMap(entry => entry.options || [entry])
   .map(entry => ({ id: entry.value, name: entry.name || entry.value, ...(entry.description ? { description: entry.description } : {}) })) || []
 
-function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId, requireResume = false, systemPrompt, nativeMcp = true, nativeSkills = true, discovery = false, onCommands, restrictedTask = false, followNativeMode = false, mcpServers = [], bridgeTools = [], bridgePermission = {}, secretSources = [], config, onChunk = () => {} }) {
+function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId, requireResume = false, sessionPersistence = 'ephemeral', systemPrompt, nativeMcp = true, nativeSkills = true, discovery = false, onCommands, restrictedTask = false, followNativeMode = false, mcpServers = [], bridgeTools = [], bridgePermission = {}, secretSources = [], config, onChunk = () => {} }) {
   // Codex has no switch for its built-in abilities, so a task of its own is read-only and has no
   // native MCP servers or Skills.
   if (restrictedTask && backend === 'codex') {
@@ -271,6 +271,7 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
 
   async function open() {
     try {
+      if (sessionPersistence !== 'persistent' && sessionId) throw Object.assign(new Error('Ephemeral sessions cannot be resumed.'), { code: 'task_unsupported' })
       if (restrictedTask && (mcpServers.length || sessionId)) throw Object.assign(new Error('This restricted task configuration is unsupported.'), { code: 'task_unsupported' })
       const provider = providerId ? (config?.providers || []).find(entry => entry.id === providerId) : null
       const route = providerId ? deps.providerRoute({ backend, provider, model, cwd }) : null
@@ -287,12 +288,17 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
         : null
       if (stopped) throw Object.assign(new Error('Stopped'), { code: 'unknown' })
       const spec = deps.launchSpec({ backend, config, route })
+      const ephemeralCodex = backend === 'codex' && sessionPersistence !== 'persistent'
+      let ephemeralReady = false
+      if (ephemeralCodex) spec.args = [...spec.args.slice(0, -1), '--require', unpacked(path.join(__dirname, 'codexEphemeralPreload.js')), spec.args.at(-1)]
       if (overrides) spec.env = { ...spec.env, CODEX_CONFIG: JSON.stringify(nativeSources.mergeConfig(JSON.parse(spec.env?.CODEX_CONFIG || '{}'), overrides)) }
-      client = createAcpClient({ ...spec, cwd, onUpdate, onRequest, hideStderr: mcpServers.length > 0 || !!relay || !!overrides })
+      if (ephemeralCodex) spec.env = { ...spec.env, CODEX_CONFIG: JSON.stringify(nativeSources.mergeConfig(JSON.parse(spec.env?.CODEX_CONFIG || '{}'), { features: { multi_agent: false, multi_agent_v2: false } })) }
+      client = createAcpClient({ ...spec, cwd, onUpdate, onRequest, onNotification: method => { if (method === 'clankit/ephemeral-ready') ephemeralReady = true }, hideStderr: mcpServers.length > 0 || !!relay || !!overrides })
 
       // Claude Code marks which of its commands are skills only for clients that declare this extension.
       const clientCapabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } }
       const initialized = await client.request('initialize', { protocolVersion: 1, clientCapabilities }, SETUP_TIMEOUT_MS)
+      if (ephemeralCodex && !ephemeralReady) throw Object.assign(new Error('Codex ephemeral sessions are unavailable; no persistent session was created.'), { code: 'ephemeral_unsupported' })
       steering = !!initialized?._meta?.steering?.supported
       const mcpCapabilities = initialized?.agentCapabilities?.mcpCapabilities || {}
       if (mcpServers.some(server => (server.type === 'http' && !mcpCapabilities.http) || (server.type === 'sse' && !mcpCapabilities.sse))) {
@@ -306,7 +312,7 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
       let resumed = false
       let resumeError = null
       let opened = null
-      const taskOptions = backend !== 'claude-code' ? null : restrictedTask ? { tools: [], settingSources: [], strictMcpConfig: true, skills: [], plugins: [], disableAllHooks: true, persistSession: false, additionalDirectories: [], allowedTools: bridgeTools.map(tool => `mcp__clankit__${tool.name}`) } : !nativeMcp || !nativeSkills ? { ...(!nativeMcp ? { strictMcpConfig: true } : {}), ...(!nativeSkills ? { disallowedTools: ['Skill'] } : {}) } : null
+      const taskOptions = backend !== 'claude-code' ? null : { ...(sessionPersistence !== 'persistent' || restrictedTask ? { persistSession: false } : {}), ...(restrictedTask ? { tools: [], settingSources: [], strictMcpConfig: true, skills: [], plugins: [], disableAllHooks: true, additionalDirectories: [], allowedTools: bridgeTools.map(tool => `mcp__clankit__${tool.name}`) } : { ...(!nativeMcp ? { strictMcpConfig: true } : {}), ...(!nativeSkills ? { disallowedTools: ['Skill'] } : {}) }) }
       const sessionParams = { cwd, mcpServers: [...mcpServers, ...(relayServer ? [relayServer] : bridgeTools.length ? [{ type: 'acp', name: 'clankit', serverId: bridgeId }] : [])], ...(taskOptions ? { _meta: { claudeCode: { options: taskOptions } } } : {}), ...(systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt }] } } : {}) }
       if (sessionId) {
         try {

@@ -9,6 +9,8 @@ export function useI18n() {
 
   const locale = computed(() => configStore.language || 'en')
 
+  const has = key => key.split('.').reduce((value, part) => value?.[part], messages[locale.value]) !== undefined
+
   const t = (key, ...args) => {
     const keys = key.split('.')
     let value = messages[locale.value]
@@ -31,5 +33,5 @@ export function useI18n() {
     return value
   }
 
-  return { t, locale }
+  return { t, has, locale }
 }

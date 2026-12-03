@@ -391,3 +391,28 @@ describe('overlapping turns of one member', () => {
     }
   })
 })
+
+
+describe('evaluation external sessions', () => {
+  it.each(['codex', 'claude-code'])('replays history without storing a resumable %s session', async backend => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clank-eval-session-'))
+    const original = deps.createRunner
+    const runners = []
+    deps.createRunner = vi.fn(options => {
+      const runner = { options, supportsSteering: false, open: vi.fn().mockResolvedValue({ sessionId: 'ephemeral-id', resumed: false }), prompt: vi.fn().mockResolvedValue({ stopReason: 'end_turn' }), dispose: vi.fn().mockResolvedValue() }
+      runners.push(runner)
+      return runner
+    })
+    const run = { agentId: 'a', agentName: 'A', external: { backend }, roster: [], messages: [{ role: 'user', content: 'first question', _messageId: 'one' }] }
+    const args = { run, chatId: 'c', chatMeta: { chatWorkingPath: dir }, config: { _externalSessionPurpose: 'evaluation' }, dataDir: dir, emit: vi.fn(), registry: { registerLoop: vi.fn(), unregisterLoop: vi.fn(), consumePendingStop: () => false, isChatCancelled: () => false } }
+    try {
+      expect((await runExternalMember(args)).success).toBe(true)
+      run.messages.push({ role: 'assistant', content: 'first answer', agentId: 'a' }, { role: 'user', content: 'second question', _messageId: 'two' })
+      expect((await runExternalMember(args)).success).toBe(true)
+      expect(runners[1].options).toMatchObject({ sessionPersistence: 'ephemeral', sessionId: null })
+      expect(runners[1].prompt.mock.calls[0][0]).toContain('first question')
+      expect(runners[1].prompt.mock.calls[0][0]).toContain('first answer')
+      expect(createSessionStore(dir).get('c', 'a')).toBeNull()
+    } finally { deps.createRunner = original; fs.rmSync(dir, { recursive: true, force: true }) }
+  })
+})

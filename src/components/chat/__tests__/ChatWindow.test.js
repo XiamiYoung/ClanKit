@@ -50,7 +50,7 @@ vi.mock('../../../stores/config', () => ({
   }),
 }))
 vi.mock('../../../i18n/useI18n', () => ({
-  useI18n: () => ({ t: (key) => key, locale: ref('en') }),
+  useI18n: () => ({ t: (key) => key, has: () => false, locale: ref('en') }),
 }))
 vi.mock('../../agents/agentAvatars', () => ({
   getAvatarDataUri: vi.fn(() => ''),

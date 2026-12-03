@@ -7,7 +7,7 @@ const readline = require('readline')
 
 const STDERR_TAIL = 2000
 
-function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit, hideStderr = false }) {
+function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit, onNotification, hideStderr = false }) {
   const pending = new Map()
   const incoming = new Map()
   let nextId = 0
@@ -25,7 +25,7 @@ function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit,
 
   function finish(detail) {
     if (exited) return
-    exited = Object.assign(new Error(`The external agent process stopped unexpectedly (${detail}).${stderr && !hideStderr ? ` ${stderr.trim().slice(-500)}` : ''}`), { code: 'adapter_crashed' })
+    exited = Object.assign(new Error(`The external agent process stopped unexpectedly (${detail}).${stderr && !hideStderr ? ` ${stderr.trim()}` : ''}`), { code: 'adapter_crashed' })
     for (const request of pending.values()) request.reject(exited)
     for (const controller of incoming.values()) controller.abort()
     incoming.clear()
@@ -65,6 +65,7 @@ function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit,
       if (message.id !== undefined) answer(message)
       else if (message.method === '$/cancel_request') incoming.get(message.params?.requestId)?.abort()
       else if (message.method === 'session/update') onUpdate?.(message.params)
+      else onNotification?.(message.method, message.params)
       return
     }
     const request = pending.get(message.id)

@@ -17,7 +17,7 @@ function make(behaviour = {}, options = {}) {
   const chunks = []
   const waiters = []
   const runner = external.createExternalRunner({
-    backend: 'codex', cwd: os.tmpdir(), config: {}, ...options,
+    backend: 'codex', cwd: os.tmpdir(), config: {}, sessionPersistence: 'persistent', ...options,
     onChunk: chunk => { chunks.push(chunk); waiters.splice(0).forEach(wake => wake()) },
   })
   const until = async predicate => { while (!chunks.some(predicate)) await new Promise(resolve => waiters.push(resolve)) }
@@ -37,6 +37,12 @@ describe('ACP client', () => {
     await expect(client.request('session/prompt', {})).rejects.toMatchObject({ code: 'adapter_crashed' })
     await expect(client.request('initialize', {})).rejects.toMatchObject({ code: 'adapter_crashed' })
     await client.kill()
+  })
+
+  it('keeps the missing module name when an adapter prints a long stack trace', async () => {
+    const script = `process.stderr.write("Error: Cannot find package '@anthropic-ai/claude-agent-sdk'\\n" + 'stack line\\n'.repeat(80)); process.exit(1)`
+    const client = createAcpClient({ command: process.execPath, args: ['-e', script] })
+    await expect(client.request('initialize', {})).rejects.toThrow("Cannot find package '@anthropic-ai/claude-agent-sdk'")
   })
 
   it('reports a program that cannot be started', async () => {
@@ -105,6 +111,26 @@ describe('external runner', () => {
     await runner.prompt('hi', [])
     expect(text()).toContain(expected)
     expect(chunks.some(chunk => chunk.type === 'permission_request')).toBe(false)
+  })
+  it('fails closed if a Codex adapter cannot confirm ephemeral transport', async () => {
+    const { runner } = make({}, { sessionPersistence: 'ephemeral' })
+    vi.mocked(runnerModule.deps.launchSpec).mockImplementation(() => {
+      const launch = spec({})
+      launch.env.CODEX_PATH = process.execPath
+      return launch
+    })
+    await expect(runner.open()).rejects.toMatchObject({ code: 'ephemeral_unsupported' })
+  })
+  it('requests an unpersisted Claude session for discovery while keeping native skills', async () => {
+    const { runner, text } = make({ echoLog: true }, { backend: 'claude-code', discovery: true, sessionPersistence: 'ephemeral' })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const call = JSON.parse(text()).find(([method]) => method === 'session/new')
+    expect(call[1]._meta.claudeCode.options).toEqual({ persistSession: false })
+  })
+  it('rejects attempts to resume an ephemeral session', async () => {
+    const { runner } = make({}, { backend: 'claude-code', sessionPersistence: 'ephemeral', sessionId: 'old' })
+    await expect(runner.open()).rejects.toMatchObject({ code: 'task_unsupported' })
   })
   it('disables native MCP only for the selected Claude Code session', async () => {
     const { runner, text } = make({ echoLog: true }, { backend: 'claude-code', nativeMcp: false })
@@ -430,10 +456,12 @@ describe('external runner', () => {
   })
 
   it('probes modes and models without sending a prompt', async () => {
-    vi.spyOn(runnerModule.deps, 'launchSpec').mockImplementation(() => spec({}))
-    await expect(external.probeBackend({ backend: 'codex', cwd: os.tmpdir(), config: {} })).resolves.toEqual({
-      modes: [{ id: 'agent', name: 'Agent' }], models: [{ id: 'small', name: 'Small' }],
-    })
+    const mockRunner = { open: vi.fn().mockResolvedValue({}), dispose: vi.fn().mockResolvedValue(), prompt: vi.fn(), configOptions: { modes: [{ id: 'agent', name: 'Agent' }], models: [{ id: 'small', name: 'Small' }] } }
+    const dispose = mockRunner.dispose
+    vi.spyOn(runnerModule, 'createExternalRunner').mockReturnValue(mockRunner)
+    await expect(external.probeBackend({ backend: 'codex', cwd: os.tmpdir(), config: {} })).resolves.toEqual(mockRunner.configOptions)
+    expect(mockRunner.prompt).not.toHaveBeenCalled()
+    expect(dispose).toHaveBeenCalled()
   })
 })
 

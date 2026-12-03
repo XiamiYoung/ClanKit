@@ -9,7 +9,7 @@ const { loadSuite } = require('../runner/suite.cjs')
 const { EXCLUDED_TOOLS } = require('../driver/appDriver.cjs')
 
 const run = path.resolve(os.tmpdir(), 'run', 'C01')
-const config = () => buildEvalConfig({
+const config = (options = {}) => buildEvalConfig({
   suite: { name: 'golden-chat', dataset: { language: 'en' } },
   provider: { id: 'p1', type: 'deepseek', baseURL: 'http://localhost:1', apiKey: 'SECRET' },
   model: 'm1',
@@ -17,6 +17,7 @@ const config = () => buildEvalConfig({
   dataDir: path.join(run, 'appdata', 'clankit', 'data'),
   langfuse: { enabled: true, baseUrl: 'http://localhost:3000', publicKey: 'pk', secretKey: 'LFSECRET' },
   traceAttributes: { sessionId: 's' },
+  ...options,
 })
 
 describe('buildEvalConfig', () => {
@@ -46,9 +47,13 @@ describe('buildEvalConfig', () => {
     const result = config()
     expect(result).toMatchObject({
       defaultProvider: 'p1', utilityModel: { provider: 'deepseek', model: 'm1' }, excludedToolNames: EXCLUDED_TOOLS,
-      sandboxConfig: { defaultMode: 'sandbox', sandboxAllowList: [], dangerBlockList: [] }, _scenario: 'eval-golden-chat',
+      sandboxConfig: { defaultMode: 'sandbox', sandboxAllowList: [], dangerBlockList: [] }, _scenario: 'eval-golden-chat', _externalSessionPurpose: 'evaluation',
     })
     expect(result.providers).toHaveLength(1)
+  })
+
+  it('saves native sessions as a normal chat does for items that must resume them', () => {
+    expect(config({ nativeResume: true })).not.toHaveProperty('_externalSessionPurpose')
   })
 })
 

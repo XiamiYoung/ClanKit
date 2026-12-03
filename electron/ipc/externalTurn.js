@@ -233,7 +233,10 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   try {
     if (registry.consumePendingStop(chatId) || cancelled()) return result(false, 'Cancelled before start')
     const cwd = workingFolder(chatMeta)
-    store = createSessionStore(dataDir)
+    const ephemeral = config?._externalSessionPurpose === 'evaluation'
+    // Evaluations replay the recorded conversation without saving a native session id.
+    let transientRecord = null
+    store = ephemeral ? { get: () => transientRecord, set: (_chat, _agent, value) => { transientRecord = value } } : createSessionStore(dataDir)
     const providerId = null
     const model = external.model || null
     const skills = run.externalSkills || []
@@ -296,6 +299,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     }
     runner = deps.createRunner({
       backend: external.backend, cwd, model, providerId, systemPrompt, nativeMcp, nativeSkills, mcpServers, bridgeTools, bridgePermission,
+      sessionPersistence: ephemeral ? 'ephemeral' : 'persistent',
       secretSources: toolSecretSources(assignedTools),
       sessionId: reusable ? record.sessionId : null, config: runnerConfig, onChunk, followNativeMode: true,
     })
@@ -429,7 +433,7 @@ async function runExternalCompact({ chatId, agentId, agentName, backend, toolPro
     const overrides = chatMeta.chatDangerOverrides || []
     const bridgePermission = { globalMode: sandbox.defaultMode || 'sandbox', sandboxAllowList: sandbox.sandboxAllowList || [], dangerBlockList: (sandbox.dangerBlockList || []).filter(entry => !overrides.includes(entry.pattern)), chatMode: chatMeta.permissionMode || 'inherit', chatAllowList: chatMeta.chatAllowList || [] }
     const mcpServers = require('../agent/external/mcpConfig').toAcpServers(run?.externalMcp || [])
-    runner = deps.createRunner({ backend, cwd: record.cwd, model: record.model, providerId: record.providerId, sessionId: record.sessionId, requireResume: true, nativeMcp: record.nativeMcp !== false, nativeSkills: record.nativeSkills !== false, mcpServers, bridgeTools, bridgePermission, secretSources: toolSecretSources(assignedTools), config: runnerConfig, followNativeMode: true, onChunk: send })
+    runner = deps.createRunner({ backend, sessionPersistence: 'persistent', cwd: record.cwd, model: record.model, providerId: record.providerId, sessionId: record.sessionId, requireResume: true, nativeMcp: record.nativeMcp !== false, nativeSkills: record.nativeSkills !== false, mcpServers, bridgeTools, bridgePermission, secretSources: toolSecretSources(assignedTools), config: runnerConfig, followNativeMode: true, onChunk: send })
     member = { runner, steered: () => {} }
     running.set(key, member)
     registry.registerLoop(key, runner, { chatId, agentId, agentName, external: true })
