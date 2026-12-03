@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.1](https://github.com/XiamiYoung/ClanKit/compare/v1.1.0...v1.1.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **chat:** stop logging a missing translation warning for old error messages ([bd7f95f](https://github.com/XiamiYoung/ClanKit/commit/bd7f95f562aa7d6750e79969d5e645f1e7c25928))
+* **evals:** delete the native sessions of evaluation items that must resume them ([bd7f95f](https://github.com/XiamiYoung/ClanKit/commit/bd7f95f562aa7d6750e79969d5e645f1e7c25928))
+* start Claude Code in the packaged app and keep background sessions out of external tool history ([#63](https://github.com/XiamiYoung/ClanKit/issues/63)) ([bd7f95f](https://github.com/XiamiYoung/ClanKit/commit/bd7f95f562aa7d6750e79969d5e645f1e7c25928))
+
 ## [1.1.0](https://github.com/XiamiYoung/ClanKit/compare/v1.0.0...v1.1.0) (2026-12-03)
 
 
