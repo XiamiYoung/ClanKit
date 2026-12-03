@@ -89,6 +89,14 @@ describe('buildTargetChatMeta', () => {
     })
   })
 
+  it('copies per-agent chat overrides into the runtime payload', () => {
+    const chat = { agentOverrides: { a1: { modelId: 'model-b', requiredSkillIds: [] } } }
+    const meta = buildTargetChatMeta(chat, options)
+    expect(meta.agentOverrides).toEqual(chat.agentOverrides)
+    meta.agentOverrides.a1.requiredSkillIds.push('s1')
+    expect(chat.agentOverrides.a1.requiredSkillIds).toEqual([])
+  })
+
   it('group meta has no systemAgentId', () => {
     expect(buildTargetChatMeta({ mode: 'chat' }, { ...options, isGroup: true }).systemAgentId).toBeNull()
   })

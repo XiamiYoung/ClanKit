@@ -9,6 +9,7 @@ const path = require('path')
 const { createSessionStore, mcpFingerprint: fingerprintMcp } = require('../agent/external/sessionStore')
 const { materializeMedia } = require('../agent/external/mediaFiles')
 const { summarizeRebuild } = require('../agent/external/rebuildHistory')
+const { buildFilePlacement } = require('../agent/filePlacement')
 
 // By provider type.
 const TOOLS = {
@@ -56,6 +57,7 @@ function externalSettings(agent, config) {
     backend: TOOLS[provider.type].backend,
     toolProviderId: provider.id,
     model: agent.modelId || null,
+    effort: agent.externalOptions?.effort || null,
   }
 }
 
@@ -63,15 +65,16 @@ const isExternalAgent = (agent, config) => !!toolProvider(agent, config)
 
 /**
  * What ClanKit remembers about the user and about this member, chosen the way a built-in agent's
- * prompt chooses it. Null when there is nothing.
+ * prompt chooses it. `ownOverride`, when given, stands in for the member's own memory. Null when
+ * there is nothing.
  */
-async function loadMemory({ userAgentId, agentId, query }) {
+async function loadMemory({ userAgentId, agentId, query, ownOverride }) {
   const prompts = require('../agent/systemPromptBuilder')
   const memoryDir = require('../lib/dataStore').paths().MEMORY_DIR
   const profile = userAgentId ? prompts.readFileIfExists(path.join(memoryDir, 'users', userAgentId, 'USER.md')) : null
   // Retrieval failures must never break a reply.
   const find = (id, type) => (id && query ? prompts.resolveMemoryContentForPrompt(id, type, query).catch(() => null) : null)
-  const [aboutUser, own] = await Promise.all([find(userAgentId, 'users'), find(agentId, 'system')])
+  const [aboutUser, own] = await Promise.all([find(userAgentId, 'users'), ownOverride ?? find(agentId, 'system')])
   const sections = [
     profile && `## User Profile\n${prompts.prepareMemoryContent(profile)}`,
     aboutUser && `## What I remember about the user\n${aboutUser}`,
@@ -99,6 +102,9 @@ function assertBuiltinRuntime(agent, config) {
 }
 
 const sha1 = text => crypto.createHash('sha1').update(text).digest('hex')
+
+/** A chat with its own memory for a member must not write to that member's saved memory. */
+const hasChatMemory = run => Object.hasOwn(run?.agentPrompts || {}, 'memoryOverride')
 
 function textOf(content) {
   if (typeof content === 'string') return content
@@ -239,6 +245,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     store = ephemeral ? { get: () => transientRecord, set: (_chat, _agent, value) => { transientRecord = value } } : createSessionStore(dataDir)
     const providerId = null
     const model = external.model || null
+    const effort = external.effort || null
     const skills = run.externalSkills || []
     const skillNote = skills.length ? `ClanKit skills available to this member:\n${skills.map(skill => `- ${skill.id}: ${skill.name || skill.id}`).join('\n')}\nUse the ClanKit load_skill tool to read a skill's instructions before following them.` : ''
     const assignedTools = run.externalClanKitTools === false ? [] : (run.externalTools || [])
@@ -271,10 +278,15 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     const knowledgeFingerprint = knowledgeIds.length ? sha1(JSON.stringify(knowledgeIds)) : null
     const memory = !!run.externalMemory
     // Tool availability is part of the session configuration.
-    const toolFingerprint = sha1(JSON.stringify([assignedTools, run.externalClanKitTools !== false, memory, run.externalKnowledge !== false, chatMeta?.analysisTargetAgentId || null, 'parity-1']))
+    const chatMemory = memory && hasChatMemory(run) ? run.agentPrompts.memoryOverride : null
+    const toolFingerprint = sha1(JSON.stringify([assignedTools, run.externalClanKitTools !== false, memory, run.externalKnowledge !== false, chatMeta?.analysisTargetAgentId || null, 'parity-1',
+      // A resumed session would keep the memory it was sent before.
+      ...(chatMemory === null ? [] : [chatMemory])]))
     const record = store.get(chatId, agentId)
     const reusable = !!record && record.backend === external.backend && record.cwd === cwd &&
       (record.providerId || null) === providerId && (record.model || null) === model &&
+      // Another level can be set on a session, but not a return to the tool's own default.
+      (!record.effort || !!effort) &&
       (record.promptFingerprint || null) === promptFingerprint &&
       (record.knowledgeFingerprint || null) === knowledgeFingerprint &&
       (record.skillFingerprint || null) === skillFingerprint &&
@@ -288,7 +300,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     const { buildAssignedTools, toolSecretSources } = require('../agent/external/assignedTools')
     const bridgeTools = [
       ...(skills.length ? require('../agent/external/skillTools').buildSkillTools({ skills, dataDir, config: bridgeConfig, agentId, agentName }) : []),
-      ...buildAssignedTools({ httpTools: assignedTools, clanKitToolsEnabled: run.externalClanKitTools !== false, knowledgeEnabled: run.externalKnowledge !== false, memory, memoryDir: path.join(dataDir, 'memory'), analysisTargetId: chatMeta?.analysisTargetAgentId, config: bridgeConfig, agentId, agentName, userAgentId: run.agentPrompts?.userAgentId || null }),
+      ...buildAssignedTools({ httpTools: assignedTools, clanKitToolsEnabled: run.externalClanKitTools !== false, knowledgeEnabled: run.externalKnowledge !== false, memory, memoryEditing: !hasChatMemory(run), memoryDir: path.join(dataDir, 'memory'), analysisTargetId: chatMeta?.analysisTargetAgentId, config: bridgeConfig, agentId, agentName, userAgentId: run.agentPrompts?.userAgentId || null }),
     ]
     const sandbox = config?.sandboxConfig || {}
     const overrides = chatMeta?.chatDangerOverrides || []
@@ -298,7 +310,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
       chatMode: chatMeta?.permissionMode || 'inherit', chatAllowList: chatMeta?.chatAllowList || [],
     }
     runner = deps.createRunner({
-      backend: external.backend, cwd, model, providerId, systemPrompt, nativeMcp, nativeSkills, mcpServers, bridgeTools, bridgePermission,
+      backend: external.backend, cwd, model, effort, providerId, systemPrompt, nativeMcp, nativeSkills, mcpServers, bridgeTools, bridgePermission,
       sessionPersistence: ephemeral ? 'ephemeral' : 'persistent',
       secretSources: toolSecretSources(assignedTools),
       sessionId: reusable ? record.sessionId : null, config: runnerConfig, onChunk, followNativeMode: true,
@@ -354,7 +366,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     // Resumed sessions keep their first instructions, so memory travels with a message, and again
     // only when it differs from what the session already has.
     // A reply never fails because memory could not be read.
-    const remembered = memory ? await deps.loadMemory({ userAgentId: run.agentPrompts?.userAgentId || null, agentId, query }).catch(() => null) : null
+    const remembered = memory ? await deps.loadMemory({ userAgentId: run.agentPrompts?.userAgentId || null, agentId, query, ...(chatMemory === null ? {} : { ownOverride: chatMemory }) }).catch(() => null) : null
     const memoryFingerprint = remembered ? sha1(remembered) : null
     const knownMemory = resumed ? record.memoryFingerprint || null : null
     const memoryNote = remembered && memoryFingerprint !== knownMemory
@@ -372,11 +384,11 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     turnId = crypto.randomUUID()
     const confirmed = resumed ? (record?.delivered || []) : []
     const pendingIds = [...new Set([...previousPending, ...input.delivered.filter(id => !confirmed.includes(id))])]
-    store.set(chatId, agentId, { backend: external.backend, sessionId, cwd, providerId, model, promptFingerprint, knowledgeFingerprint, skillFingerprint, mcpFingerprint, toolFingerprint, nativeMcp, nativeSkills,
+    store.set(chatId, agentId, { backend: external.backend, sessionId, cwd, providerId, model, effort, promptFingerprint, knowledgeFingerprint, skillFingerprint, mcpFingerprint, toolFingerprint, nativeMcp, nativeSkills,
       memoryFingerprint: resumed ? record.memoryFingerprint || null : null, delivered: confirmed, pending: { turnId, ids: pendingIds, ...(summarized ? { rebuild: true } : {}) } })
 
     const { stopReason } = await runner.prompt(
-      [replyLanguage === 'latin' ? "Reply in the user's language." : `Reply in ${{ zh: 'Chinese', en: 'English', ja: 'Japanese', ko: 'Korean' }[replyLanguage] || replyLanguage}, unless the user requests another language.`, retrying ? '[Some messages below were sent in an interrupted turn and are being submitted again because delivery could not be confirmed. Avoid repeating completed actions.]' : '', input.text, memoryNote, knowledgeNote, replyExamples, memoryConfirmation, ...turnNotes(run)].filter(Boolean).join('\n\n'),
+      [replyLanguage === 'latin' ? "Reply in the user's language." : `Reply in ${{ zh: 'Chinese', en: 'English', ja: 'Japanese', ko: 'Korean' }[replyLanguage] || replyLanguage}, unless the user requests another language.`, retrying ? '[Some messages below were sent in an interrupted turn and are being submitted again because delivery could not be confirmed. Avoid repeating completed actions.]' : '', buildFilePlacement({ ...config, dataPath: dataDir, aiDocEnabled: chatMeta?.aiDocEnabled !== false }), input.text, memoryNote, knowledgeNote, replyExamples, memoryConfirmation, ...turnNotes(run)].filter(Boolean).join('\n\n'),
       uniqueFiles([...input.attachments, ...(run.attachments || [])]),
     )
     if (stopReason !== 'end_turn') { send({ type: 'external_session_notice', kind: 'unconfirmed' }); return result(false, stopReason === 'cancelled' ? 'Cancelled' : `External turn ended: ${stopReason}`) }
@@ -427,13 +439,13 @@ async function runExternalCompact({ chatId, agentId, agentName, backend, toolPro
     const { buildAssignedTools, toolSecretSources } = require('../agent/external/assignedTools')
     const bridgeTools = run ? [
       ...(skills.length ? require('../agent/external/skillTools').buildSkillTools({ skills, dataDir, config: bridgeConfig, agentId, agentName }) : []),
-      ...buildAssignedTools({ httpTools: assignedTools, clanKitToolsEnabled: run.externalClanKitTools !== false, knowledgeEnabled: run.externalKnowledge !== false, memory: !!run.externalMemory, memoryDir: path.join(dataDir, 'memory'), analysisTargetId: chatMeta.analysisTargetAgentId, config: bridgeConfig, agentId, agentName, userAgentId: run.agentPrompts?.userAgentId || null }),
+      ...buildAssignedTools({ httpTools: assignedTools, clanKitToolsEnabled: run.externalClanKitTools !== false, knowledgeEnabled: run.externalKnowledge !== false, memory: !!run.externalMemory, memoryEditing: !hasChatMemory(run), memoryDir: path.join(dataDir, 'memory'), analysisTargetId: chatMeta.analysisTargetAgentId, config: bridgeConfig, agentId, agentName, userAgentId: run.agentPrompts?.userAgentId || null }),
     ] : []
     const sandbox = config?.sandboxConfig || {}
     const overrides = chatMeta.chatDangerOverrides || []
     const bridgePermission = { globalMode: sandbox.defaultMode || 'sandbox', sandboxAllowList: sandbox.sandboxAllowList || [], dangerBlockList: (sandbox.dangerBlockList || []).filter(entry => !overrides.includes(entry.pattern)), chatMode: chatMeta.permissionMode || 'inherit', chatAllowList: chatMeta.chatAllowList || [] }
     const mcpServers = require('../agent/external/mcpConfig').toAcpServers(run?.externalMcp || [])
-    runner = deps.createRunner({ backend, sessionPersistence: 'persistent', cwd: record.cwd, model: record.model, providerId: record.providerId, sessionId: record.sessionId, requireResume: true, nativeMcp: record.nativeMcp !== false, nativeSkills: record.nativeSkills !== false, mcpServers, bridgeTools, bridgePermission, secretSources: toolSecretSources(assignedTools), config: runnerConfig, followNativeMode: true, onChunk: send })
+    runner = deps.createRunner({ backend, sessionPersistence: 'persistent', cwd: record.cwd, model: record.model, effort: record.effort, providerId: record.providerId, sessionId: record.sessionId, requireResume: true, nativeMcp: record.nativeMcp !== false, nativeSkills: record.nativeSkills !== false, mcpServers, bridgeTools, bridgePermission, secretSources: toolSecretSources(assignedTools), config: runnerConfig, followNativeMode: true, onChunk: send })
     member = { runner, steered: () => {} }
     running.set(key, member)
     registry.registerLoop(key, runner, { chatId, agentId, agentName, external: true })

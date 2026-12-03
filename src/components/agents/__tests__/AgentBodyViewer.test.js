@@ -20,7 +20,7 @@ vi.mock('../../../stores/models', () => ({
     models: [],
     loadModels: vi.fn(),
     getModelLabel: vi.fn(() => ''),
-    getModelsForProvider: vi.fn(id => id === 'cx' ? [{ id: 'small', name: 'Small' }, { id: 'large', name: 'Large' }] : []),
+    getModelsForProvider: vi.fn(id => id === 'gpt' ? [{ id: 'sol', name: 'Sol', efforts: ['low', 'high'] }] : id === 'cx2' ? [{ id: 'small', name: 'Small', efforts: ['low'], defaultEffort: 'low' }, { id: 'large', name: 'Large', efforts: ['low', 'high'], defaultEffort: 'high', toolDefault: true }] : id === 'cx' ? [{ id: 'small', name: 'Small', efforts: ['low', 'medium'] }, { id: 'large', name: 'Large', efforts: ['low', 'medium', 'max'] }] : []),
     fetchModelsForProvider: vi.fn().mockResolvedValue(true),
     isLoading: vi.fn(() => false),
   }),
@@ -28,9 +28,9 @@ vi.mock('../../../stores/models', () => ({
 
 vi.mock('../../../stores/config', () => ({
   useConfigStore: () => ({
-    config: { providers: [{ id: 'cx', type: 'codex' }, { id: 'cc', type: 'claude_code' }, { id: 'p1', type: 'anthropic' }], language: 'en' },
+    config: { providers: [{ id: 'cx', type: 'codex' }, { id: 'cx2', type: 'codex' }, { id: 'gpt', type: 'openai_chatgpt' }, { id: 'cc', type: 'claude_code' }, { id: 'p1', type: 'anthropic' }], language: 'en' },
     language: 'en',
-    activeProviders: ['cx', 'p1'],
+    activeProviders: ['cx', 'p1', 'gpt'],
     getProviderDisplayName: vi.fn(() => ''),
   }),
 }))
@@ -158,6 +158,151 @@ describe('AgentBodyViewer', () => {
     const wrapper = mountViewer({ readOnly: true })
     expect(wrapper.findAll('.bv-readonly-text').length).toBeGreaterThan(0)
     expect(wrapper.find('.bv-input').exists()).toBe(false)
+  })
+
+  it('edits chat overrides without changing global memory', async () => {
+    window.electronAPI.memory.write.mockClear()
+    window.electronAPI.memory.read.mockResolvedValueOnce('Default memory')
+    const wrapper = mountViewer({
+      fromChat: true, readOnly: true, agentProviderId: 'p1', agentModelId: 'm1',
+      agentRequiredSkillIds: ['default'], chatOverrides: { requiredSkillIds: [], memoryOverride: 'Private memory' },
+    })
+    await vi.waitFor(() => expect(wrapper.vm.memoryLoaded).toBe(true))
+    expect(wrapper.findAll('.bv-chat-badge').length).toBe(2)
+    wrapper.vm.togglePanel('memory')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.bv-detail-body textarea').exists()).toBe(true)
+    wrapper.vm.chatMemoryDraft = 'Chat memory'
+    await wrapper.vm.$nextTick()
+    wrapper.vm.saveAll()
+    expect(wrapper.emitted('update-agent')[0][0]).toMatchObject({
+      providerId: 'p1', modelId: 'm1', requiredSkillIds: [], memoryOverride: 'Chat memory',
+    })
+    expect(window.electronAPI.memory.write).not.toHaveBeenCalled()
+  })
+
+  it('edits the switches of an external member for one chat, keeping its provider fixed', async () => {
+    const wrapper = mountViewer({
+      fromChat: true, readOnly: true, agentProviderId: 'cx', agentModelId: 'large',
+      agentExternalOptions: { sendKnowledge: false },
+      chatOverrides: { modelId: null, externalOptions: { sendKnowledge: true, useNativeMcp: false } },
+    })
+    // Model, knowledge and MCP differ from the member's own settings.
+    expect(wrapper.findAll('.bv-chat-badge').length).toBe(3)
+    wrapper.vm.togglePanel('mcp')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-test="use-native-mcp"]').element.checked).toBe(false)
+    expect(wrapper.find('[data-test="use-native-mcp"]').element.disabled).toBe(false)
+    wrapper.vm.saveAll()
+    const saved = wrapper.emitted('update-agent')[0][0]
+    expect(saved).not.toHaveProperty('providerId')
+    expect(saved.modelId).toBeNull()
+    expect(saved.voiceId).toBeUndefined()
+    expect(saved.externalOptions).toMatchObject({ sendKnowledge: true, useNativeMcp: false, sendMemory: true })
+  })
+
+  it('returns the switches of a panel to the member defaults', async () => {
+    const wrapper = mountViewer({
+      fromChat: true, readOnly: true, agentProviderId: 'cx',
+      chatOverrides: { externalOptions: { useNativeMcp: false } },
+    })
+    wrapper.vm.togglePanel('mcp')
+    await wrapper.vm.$nextTick()
+    wrapper.find('.bv-reset-chat').element.click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-test="use-native-mcp"]').element.checked).toBe(true)
+    expect(wrapper.find('.bv-reset-chat').exists()).toBe(false)
+  })
+
+  it('does not offer external tools as the chat provider of a built-in agent', async () => {
+    const wrapper = mountViewer({ fromChat: true, readOnly: true, agentProviderId: 'p1', agentModelId: 'm1' })
+    expect(wrapper.vm.activeProviderOptions.map(option => option.id)).toEqual(['p1', 'gpt'])
+  })
+
+  it('offers the thinking levels of the selected external model and saves the choice', async () => {
+    const wrapper = mountViewer({ agentProviderId: 'cx', agentModelId: 'large', agentAvatar: 'a1', agentVoiceId: 'v', agentExternalOptions: { effort: 'max' } })
+    const ids = () => wrapper.vm.effortOptions.map(option => option.id)
+    expect(ids()).toEqual(['default', 'low', 'medium', 'max'])
+    wrapper.vm.togglePanel('model')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-test="thinking-effort"]').exists()).toBe(true)
+    // The level goes away with a model that does not offer it.
+    wrapper.vm.selectModel('small')
+    expect(wrapper.vm.draftEffort).toBeNull()
+    // The tool's default model: only what every model offers.
+    wrapper.vm.selectModel(null)
+    expect(ids()).toEqual(['default', 'low', 'medium'])
+    wrapper.vm.selectEffort('medium')
+    wrapper.vm.saveAll()
+    expect(wrapper.emitted('update-agent')[0][0].externalOptions.effort).toBe('medium')
+  })
+
+  it('changes the thinking effort with one click from any state', async () => {
+    const wrapper = mountViewer({ agentProviderId: 'cx', agentModelId: 'large' })
+    wrapper.vm.togglePanel('model')
+    await wrapper.vm.$nextTick()
+    const level = id => wrapper.find(`[data-test="effort-${id}"]`)
+    const pressed = () => wrapper.findAll('[data-test="thinking-effort"] button[aria-pressed="true"]').map(button => button.text())
+    expect(pressed()).toEqual(['external.toolDefault'])
+    for (const [id, shown] of [['medium', 'Medium'], ['max', 'Max'], ['default', 'external.toolDefault']]) {
+      level(id).element.click()
+      await wrapper.vm.$nextTick()
+      expect(pressed()).toEqual([shown])
+    }
+  })
+
+  it('names what the tool default currently stands for', async () => {
+    const wrapper = mountViewer({ agentProviderId: 'cx2', agentModelId: null })
+    wrapper.vm.togglePanel('model')
+    await wrapper.vm.$nextTick()
+    const text = id => wrapper.find(`[data-test="${id}"]`).text()
+    expect(text('tool-default')).toBe('external.toolDefault (Large)')
+    expect(text('effort-default')).toBe('external.toolDefault (High)')
+    wrapper.vm.selectModel('small')
+    await wrapper.vm.$nextTick()
+    expect(text('effort-default')).toBe('external.toolDefault (Low)')
+    expect(text('tool-default')).toBe('external.toolDefault (Large)')
+  })
+
+  it('offers the thinking levels of a ChatGPT subscription model and saves the choice', async () => {
+    const wrapper = mountViewer({ agentProviderId: 'gpt', agentModelId: 'sol', agentPrompt: 'p', agentDescription: 'd', agentVoiceId: 'v', agentAvatar: 'a' })
+    wrapper.vm.togglePanel('model')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('[data-test="thinking-effort"] button').map(button => button.text())).toEqual(['external.modelDefault', 'Low', 'High'])
+    // No tool entry: a subscription member always names its model.
+    expect(wrapper.find('[data-test="tool-default"]').exists()).toBe(false)
+    wrapper.find('[data-test="effort-high"]').element.click()
+    await wrapper.vm.$nextTick()
+    wrapper.vm.saveAll()
+    expect(wrapper.emitted('update-agent')?.at(-1)[0].externalOptions.effort).toBe('high')
+  })
+
+  it('overrides the thinking effort of a ChatGPT subscription member for one chat', async () => {
+    const wrapper = mountViewer({ fromChat: true, readOnly: true, agentProviderId: 'gpt', agentModelId: 'sol' })
+    wrapper.vm.selectEffort('low')
+    wrapper.vm.saveAll()
+    expect(wrapper.emitted('update-agent').at(-1)[0].effort).toBe('low')
+  })
+
+  it('overrides the thinking effort for one chat', async () => {
+    const wrapper = mountViewer({
+      fromChat: true, readOnly: true, agentProviderId: 'cx', agentModelId: 'large',
+      agentExternalOptions: { effort: 'low' }, chatOverrides: { effort: 'max' },
+    })
+    expect(wrapper.vm.draftEffort).toBe('max')
+    expect(wrapper.findAll('.bv-chat-badge').length).toBe(1)
+    wrapper.vm.selectEffort('default')
+    wrapper.vm.saveAll()
+    expect(wrapper.emitted('update-agent')[0][0].effort).toBeNull()
+    wrapper.vm.resetChatPanel('model')
+    expect(wrapper.vm.draftEffort).toBe('low')
+  })
+
+  it('shows no thinking effort for a built-in agent', async () => {
+    const wrapper = mountViewer({ agentProviderId: 'p1', agentModelId: 'm1' })
+    wrapper.vm.togglePanel('model')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-test="thinking-effort"]').exists()).toBe(false)
   })
 
   it('shows capability hotspots for system agent type', () => {

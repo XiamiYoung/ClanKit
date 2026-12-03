@@ -861,6 +861,7 @@
     :agent-required-skill-ids="bodyViewerTarget.agentRequiredSkillIds"
     :agent-required-mcp-server-ids="bodyViewerTarget.agentRequiredMcpServerIds"
     :agent-required-knowledge-base-ids="bodyViewerTarget.agentRequiredKnowledgeBaseIds"
+    :chat-overrides="bodyViewerTarget.chatOverrides"
     :from-chat="true"
     :read-only="true"
     @close="closeBodyViewer"
@@ -993,6 +994,7 @@ import ChatWindow from '../components/chat/ChatWindow.vue'
 import ChatHeader from '../components/chat/ChatHeader.vue'
 import ChatMentionInput from '../components/chat/ChatMentionInput.vue'
 import { parseMentions } from '../utils/mentions'
+import { nextChatAgentOverride, agentInChat } from '../utils/chatAgentOverride.mjs'
 import { paletteRgb, rgbForChat } from '../utils/chatPalette'
 import { computeContextBars } from '../utils/contextBars'
 import { v4 as uuidv4 } from 'uuid'
@@ -1189,7 +1191,8 @@ async function handleSpeakMessage(msg) {
   try {
     const agentId = resolveSpeakAgentId(msg)
     const agent = agentId ? agentsStore.getAgentById(agentId) : null
-    const voice = agent?.voiceId
+    const override = chatsStore.activeChat?.agentOverrides?.[agentId]
+    const voice = override && 'voiceId' in override ? override.voiceId : agent?.voiceId
     if (!voice) { stopSpeakMessage(); return }
 
     const sessionId = crypto.randomUUID()
@@ -1285,15 +1288,22 @@ function triggerMemoryExtractionOnSwitch(leavingChatId) {
 
   const sysId = chat.systemAgentId || agentsStore.defaultSystemAgent?.id
   const usrId = chat.userAgentId || agentsStore.defaultUserAgent?.id
-  const participants = chat.groupAgentIds?.length > 0
+  // Members whose memory this chat replaces or withholds learn nothing from it.
+  const hasMemoryOverride = id => {
+    const override = chat.agentOverrides?.[id] || {}
+    return Object.prototype.hasOwnProperty.call(override, 'memoryOverride') || override.externalOptions?.sendMemory === false
+  }
+  const participants = (chat.groupAgentIds?.length > 0
     ? chat.groupAgentIds.map(pid => {
         const p = agentsStore.getAgentById(pid)
         return p ? { id: p.id, name: p.name, type: 'system' } : null
       }).filter(Boolean)
-    : (sysId ? [{ id: sysId, name: agentsStore.getAgentById(sysId)?.name || 'Assistant', type: 'system' }] : null)
+    : (sysId ? [{ id: sysId, name: agentsStore.getAgentById(sysId)?.name || 'Assistant', type: 'system' }] : []))
+    .filter(p => !hasMemoryOverride(p.id))
+  if (!participants.length) return
 
   const agentPrompts = {
-    systemAgentId: sysId || '__default_system__',
+    systemAgentId: participants[0].id,
     userAgentId: usrId || agentsStore.defaultUserAgent?.id || '__default_user__',
   }
 
@@ -1571,13 +1581,14 @@ const activeModelContextUnknown = computed(() => {
   const agent = agentsStore.getAgentById(agentId)
   if (isExternalAgent(agent)) return false
   const override = chat.agentModelOverrides?.[agentId]
-  const providerId = override?.provider || agent?.providerId || configStore.config.defaultProvider
+  const agentOverride = chat.agentOverrides?.[agentId]
+  const providerId = agentOverride?.providerId || override?.provider || agent?.providerId || configStore.config.defaultProvider
   const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
   if (provider?.type === 'openai_chatgpt') {
-    const model = override?.model || agent?.modelId || provider.model
+    const model = agentOverride?.modelId || override?.model || agent?.modelId || provider.model
     return !!model && !modelsStore.getChatgptContextWindows?.()?.[provider.id]?.[model]
   }
-  const modelId = agent?.modelId
+  const modelId = agentOverride?.modelId || override?.model || agent?.modelId
   if (!modelId) return false
   return modelsStore.getContextSource(modelId, { excludeChatgptPlan: true }) === null
 })
@@ -1794,7 +1805,8 @@ onErrorCaptured((err, instance, info) => {
 function singleAgentOf(chat) {
   if (!chat || chat.groupAgentIds?.length > 0) return null
   const id = chat.systemAgentId || agentsStore.defaultSystemAgent?.id
-  return id ? agentsStore.getAgentById(id) : null
+  // The skills sent with a message are chosen from this, so it has to include what this chat assigns.
+  return id ? agentInChat(agentsStore.getAgentById(id), chat) : null
 }
 const currentSingleAgent = computed(() => singleAgentOf(chatsStore.activeChat))
 
@@ -1847,14 +1859,14 @@ const chatRuntimeMix = computed(() => runtimeMix(activeSystemAgentIds.value, id 
 const _agentUsesAnthropic = (agentId) => {
   if (!agentId) return false
   const agent = agentsStore.getAgentById(agentId)
-  if (!agent?.providerId || isExternalAgent(agent)) return false
-  const provider = configStore.getProvider(agent.providerId)
+  if (!agent || isExternalAgent(agent)) return false
+  const provider = configStore.getProvider(chatsStore.activeChat?.agentOverrides?.[agentId]?.providerId || agent.providerId)
   return provider?.type === 'anthropic'
 }
 const hasChatgptPlanAgent = computed(() => activeSystemAgentIds.value.some(id => {
   const agent = agentsStore.getAgentById(id)
   if (!agent || isExternalAgent(agent)) return false
-  const providerId = chatsStore.activeChat?.agentModelOverrides?.[id]?.provider || agent.providerId || configStore.config.defaultProvider
+  const providerId = chatsStore.activeChat?.agentOverrides?.[id]?.providerId || chatsStore.activeChat?.agentModelOverrides?.[id]?.provider || agent.providerId || configStore.config.defaultProvider
   const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
   return provider?.type === 'openai_chatgpt'
 }))
@@ -1923,6 +1935,8 @@ const bodyViewerTarget = ref(null) // { agentId, agentType, agentName, agentDesc
 
 function openBodyViewer(agentId, agentType, agentName) {
   const agent = agentsStore.getAgentById(agentId)
+  // External members never ran on the older per-chat model override.
+  const legacyModel = isExternalAgent(agent) ? null : chatsStore.activeChat?.agentModelOverrides?.[agentId]
   bodyViewerTarget.value = {
     agentId,
     agentType,
@@ -1938,6 +1952,12 @@ function openBodyViewer(agentId, agentType, agentName) {
     agentModelId: agent?.modelId || null,
     agentVoiceId: agent?.voiceId || null,
     agentAvatar: agent?.avatar || null,
+    chatId: chatsStore.activeChatId,
+    chatOverrides: {
+      ...(legacyModel?.provider ? { providerId: legacyModel.provider } : {}),
+      ...(legacyModel?.model ? { modelId: legacyModel.model } : {}),
+      ...(chatsStore.activeChat?.agentOverrides?.[agentId] || {}),
+    },
   }
 }
 
@@ -1952,18 +1972,17 @@ async function handleBodyViewerUpdateAgent(updates) {
   const agent = agentsStore.getAgentById(pid)
   if (!agent) return
 
-  // ── All fields → global agent (providerId/modelId changes are ignored in chat context) ──
-  const globalUpdates = { ...updates }
-  delete globalUpdates.providerId
-  delete globalUpdates.modelId
-  if (Object.keys(globalUpdates).length > 0) {
-    const updated = { ...agent, ...globalUpdates }
-    await agentsStore.saveAgent(updated)
-    if (!bodyViewerTarget.value) return
-    bodyViewerTarget.value.agentPrompt = updated.prompt ?? bodyViewerTarget.value.agentPrompt
-    bodyViewerTarget.value.agentDescription = updated.description ?? bodyViewerTarget.value.agentDescription
-    if (globalUpdates.voiceId !== undefined) bodyViewerTarget.value.agentVoiceId = updated.voiceId ?? null
-  }
+  const chatId = bodyViewerTarget.value.chatId
+  const chat = chatsStore.chats.find(c => c.id === chatId)
+  if (!chat) return
+  const next = nextChatAgentOverride(agent, chat.agentOverrides?.[pid], updates)
+  const overrides = { ...(chat.agentOverrides || {}) }
+  if (Object.keys(next).length) overrides[pid] = next
+  else delete overrides[pid]
+  const legacyOverrides = { ...(chat.agentModelOverrides || {}) }
+  delete legacyOverrides[pid]
+  await chatsStore.setChatSettings(chatId, { agentOverrides: overrides, agentModelOverrides: legacyOverrides })
+  if (bodyViewerTarget.value?.chatId === chatId && bodyViewerTarget.value?.agentId === pid) bodyViewerTarget.value.chatOverrides = next
 }
 
 // System agent config popover state moved to ChatHeader

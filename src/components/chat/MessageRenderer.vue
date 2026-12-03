@@ -403,13 +403,7 @@
         <div class="flex items-end gap-0.5 h-5">
           <span v-for="n in 5" :key="n" class="wave-bar" :style="`--bar-color:${wavebarColor.bar}; --bar-glow:${wavebarColor.glow}; animation-delay:${(n-1)*0.13}s;`" />
         </div>
-        <div v-if="cachedTokens" class="flex items-center gap-1.5 wavebar-tokens" :style="`font-family:'JetBrains Mono',monospace; font-size:0.7rem; line-height:1.25rem; --wb-color:${wavebarColor.bar}; --wb-bright:${wavebarColor.glow};`">
-          <span>{{ t('chats.tokenIn') }} {{ formatTokenCount(cachedTokens.input) }}</span>
-          <span style="opacity:0.5;">·</span>
-          <span>{{ t('chats.tokenOut') }} {{ formatTokenCount(cachedTokens.output) }}</span>
-          <span style="opacity:0.5;">·</span>
-          <span style="font-weight:600;">{{ t('chats.tokenTotal') }} {{ formatTokenCount(cachedTokens.total) }}</span>
-        </div>
+        <TokenUsageSummary v-if="cachedTokens" :usage="cachedTokens" />
       </div>
 
     <!-- ── Agent Progress Panel (single row) - HIDDEN ────────────────────────── -->
@@ -449,13 +443,12 @@
       <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       <span>{{ t('chats.cookingFor') }} {{ formatDuration(elapsedMs) }}…</span>
     </div>
-    <div v-else-if="!message.streaming && message.durationMs" class="flex items-center gap-2 mt-1.5" style="color:#A09890; font-size:var(--fs-small);">
-      <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      <span>{{ t('chats.cookedFor') }} {{ formatDuration(message.durationMs) }}</span>
-      <template v-if="finalTokens">
-        <span style="opacity:0.5;">·</span>
-        <span style="font-family:'JetBrains Mono',monospace; color:#A09890;">{{ t('chats.tokenIn') }} {{ formatTokenCount(finalTokens.input) }} · {{ t('chats.tokenOut') }} {{ formatTokenCount(finalTokens.output) }} · <span style="font-weight:600;">{{ t('chats.tokenTotal') }} {{ formatTokenCount(finalTokens.total) }}</span></span>
-      </template>
+    <div v-else-if="!message.streaming && message.durationMs" class="message-completion mt-1.5">
+      <div class="flex items-center gap-2" style="color:var(--text-muted); font-size:var(--fs-small);">
+        <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span>{{ t('chats.cookedFor') }} {{ formatDuration(message.durationMs) }}</span>
+      </div>
+      <TokenUsageSummary v-if="finalTokens" :usage="finalTokens" />
     </div>
     </template>
     <Teleport to="body">
@@ -481,6 +474,7 @@ import DOMPurify from 'dompurify'
 import PermissionPrompt from './PermissionPrompt.vue'
 import PlanCard from './PlanCard.vue'
 import GeneratedMedia from './GeneratedMedia.vue'
+import TokenUsageSummary from './TokenUsageSummary.vue'
 import { extractLocalMedia } from '../../utils/chatLocalMedia'
 import AppButton from '../common/AppButton.vue'
 import { useRouter } from 'vue-router'
@@ -1192,8 +1186,8 @@ const currentAgentStepIndex = computed(() => {
 const currentTokens = computed(() => {
   // First priority: message.tokenUsage (set from step-complete)
   const tu = props.message.tokenUsage
-  if (tu && (tu.input || tu.output)) {
-    return { input: tu.input || 0, output: tu.output || 0, total: (tu.input || 0) + (tu.output || 0) }
+  if (tu && (tu.input || tu.output || tu.cacheRead)) {
+    return tokenSummary(tu)
   }
   // Fall back to agent step details (available in step-tools events)
   const step = currentAgentStep.value
@@ -1201,7 +1195,7 @@ const currentTokens = computed(() => {
   const input = step.details.inputTokens || 0
   const output = step.details.outputTokens || 0
   if (input === 0 && output === 0) return null
-  return { input, output, total: input + output }
+  return tokenSummary({ input, output })
 })
 
 // Cached tokens: once set, never goes back to null (prevents flicker when streaming ends)
@@ -1217,16 +1211,22 @@ const finalTokens = computed(() => {
   if (!t) return null
   const input = t.input || 0
   const output = t.output || 0
-  if (input === 0 && output === 0) return null
-  return { input, output, total: input + output }
+  if (input === 0 && output === 0 && !t.cacheRead) return null
+  return tokenSummary(t)
 })
 
-function formatTokenCount(count) {
-  if (!count) return '0'
-  if (count < 1000) return count.toString()
-  if (count < 1000000) return (count / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
-  return (count / 1000000).toFixed(2).replace(/\.?0+$/, '') + 'M'
+function tokenSummary(usage) {
+  const input = usage.input || 0
+  const output = usage.output || 0
+  const cacheRead = Number.isFinite(usage.cacheRead) ? usage.cacheRead : null
+  const cacheWrite = Number.isFinite(usage.cacheWrite) ? usage.cacheWrite : null
+  const fullInput = input + (cacheRead ?? 0)
+  const cacheComplete = usage.cacheComplete !== false
+  return { input, output, cacheRead, cacheWrite, cacheComplete, fullInput, ...(Object.hasOwn(usage, 'roundCostUsd') ? { roundCostUsd: usage.roundCostUsd } : {}),
+    cachePercent: cacheRead != null && cacheComplete && fullInput ? Math.round(cacheRead / fullInput * 100) : null,
+    total: fullInput + output }
 }
+
 
 const hasSubmitPlan = computed(() =>
   (props.message.segments || []).some(s => s.type === 'tool' && s.name === 'submit_plan')
@@ -2140,27 +2140,13 @@ function diffMarker(type) {
 }
 
 /* Token text: bright spot sweeps left→right over the characters only */
-.wavebar-tokens {
-  background-image: linear-gradient(
-    90deg,
-    var(--wb-color, #4c8446) 25%,
-    var(--wb-bright, #4c844680) 50%,
-    var(--wb-color, #4c8446) 75%
-  );
-  background-size: 300% 100%;
-  background-position: 150% center;
-  -webkit-background-clip: text;
-  background-clip: text;
-  transition: background-image 1s ease;
-  -webkit-text-fill-color: transparent;
-  animation: wavebar-text-sweep 3.5s linear infinite;
-  line-height: 1;
+.message-completion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.85rem;
 }
 
-@keyframes wavebar-text-sweep {
-  from { background-position: 150% center; }
-  to   { background-position: -50% center; }
-}
 
 /* ── Inline blob chip (sent messages) ── */
 .msg-blob-chip {

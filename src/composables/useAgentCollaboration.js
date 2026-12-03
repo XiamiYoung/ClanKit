@@ -130,6 +130,8 @@ export function useAgentCollaboration({
       maxAgentRounds: targetChat.maxAgentRounds ?? 10,
       mode: targetChat.mode || 'chat',
       chatWorkingPath: (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null,
+      externalWorkingPath: targetChat.workingPath || null,
+      agentOverrides: JSON.parse(JSON.stringify(targetChat.agentOverrides || {})),
       aiDocEnabled: isAiDocEnabledForChat(targetChat),
       modeTransitionPending: targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null,
       userAgentId: targetChat.userAgentId || null,

@@ -21,7 +21,7 @@ class OpenAIClient {
     if (this.isChatgptPlan) {
       const { createChatgptClient } = require('./chatgptResponsesAdapter')
       const { getChatgptAuth, REF_PREFIX } = require('../../lib/chatgptAuth')
-      this.client = createChatgptClient({ providerId: apiKey.slice(REF_PREFIX.length), auth: getChatgptAuth() })
+      this.client = createChatgptClient({ providerId: apiKey.slice(REF_PREFIX.length), auth: getChatgptAuth(), effort: config.reasoningEffort })
       return
     }
     // _directAuth: use standard Bearer auth (DeepSeek, direct OpenAI endpoints).

@@ -27,7 +27,7 @@ function _getDb() {
   return _Database
 }
 
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 
 // Read-side oversize-message defense — see fix/runaway-output-cap-and-oversize-defense.
 // When an assistant message's `content` exceeds this threshold, getMessages and
@@ -80,6 +80,8 @@ CREATE TABLE IF NOT EXISTS chats (
   is_group_chat                   INTEGER NOT NULL DEFAULT 0,
   group_agent_ids                 TEXT NOT NULL DEFAULT '[]',
   group_agent_overrides           TEXT NOT NULL DEFAULT '{}',
+  agent_overrides                 TEXT NOT NULL DEFAULT '{}',
+  agent_model_overrides           TEXT NOT NULL DEFAULT '{}',
   group_audience_mode             TEXT NOT NULL DEFAULT 'auto',
   group_audience_agent_ids        TEXT NOT NULL DEFAULT '[]',
   working_path                    TEXT,
@@ -222,6 +224,8 @@ function rowToChat(row) {
     isGroupChat: _01bool(row.is_group_chat),
     groupAgentIds: deserializeJsonField(row.group_agent_ids, []),
     groupAgentOverrides: deserializeJsonField(row.group_agent_overrides, {}),
+    agentOverrides: deserializeJsonField(row.agent_overrides, {}),
+    agentModelOverrides: deserializeJsonField(row.agent_model_overrides, {}),
     groupAudienceMode: row.group_audience_mode || 'auto',
     groupAudienceAgentIds: deserializeJsonField(row.group_audience_agent_ids, []),
     workingPath: row.working_path || null,
@@ -264,6 +268,8 @@ function chatToRow(chat) {
     is_group_chat: _bool01(chat.isGroupChat),
     group_agent_ids: serializeJsonField(chat.groupAgentIds) || '[]',
     group_agent_overrides: serializeJsonField(chat.groupAgentOverrides) || '{}',
+    agent_overrides: serializeJsonField(chat.agentOverrides) || '{}',
+    agent_model_overrides: serializeJsonField(chat.agentModelOverrides) || '{}',
     group_audience_mode: chat.groupAudienceMode || 'auto',
     group_audience_agent_ids: serializeJsonField(chat.groupAudienceAgentIds) || '[]',
     working_path: chat.workingPath || null,
@@ -403,6 +409,12 @@ class ChatStore {
     if (!chatCols.includes('use_ai_doc')) {
       db.exec('ALTER TABLE chats ADD COLUMN use_ai_doc INTEGER NOT NULL DEFAULT 1')
     }
+    if (!chatCols.includes('agent_overrides')) {
+      db.exec("ALTER TABLE chats ADD COLUMN agent_overrides TEXT NOT NULL DEFAULT '{}'")
+    }
+    if (!chatCols.includes('agent_model_overrides')) {
+      db.exec("ALTER TABLE chats ADD COLUMN agent_model_overrides TEXT NOT NULL DEFAULT '{}'")
+    }
     db.pragma(`user_version = ${SCHEMA_VERSION}`)
     this._db = db
     return db
@@ -504,7 +516,7 @@ class ChatStore {
       INSERT INTO chats (
         id, title, icon, type, system_agent_id, user_agent_id, provider, model,
         usage, context_metrics, per_agent_context_metrics, last_context_snapshot,
-        is_group_chat, group_agent_ids, group_agent_overrides,
+        is_group_chat, group_agent_ids, group_agent_overrides, agent_overrides, agent_model_overrides,
         group_audience_mode, group_audience_agent_ids,
         working_path, coding_mode, coding_provider,
         permission_mode, chat_allow_list, chat_danger_overrides, max_agent_rounds, use_ai_doc,
@@ -515,7 +527,7 @@ class ChatStore {
       ) VALUES (
         @id, @title, @icon, @type, @system_agent_id, @user_agent_id, @provider, @model,
         @usage, @context_metrics, @per_agent_context_metrics, @last_context_snapshot,
-        @is_group_chat, @group_agent_ids, @group_agent_overrides,
+        @is_group_chat, @group_agent_ids, @group_agent_overrides, @agent_overrides, @agent_model_overrides,
         @group_audience_mode, @group_audience_agent_ids,
         @working_path, @coding_mode, @coding_provider,
         @permission_mode, @chat_allow_list, @chat_danger_overrides, @max_agent_rounds, @use_ai_doc,
@@ -535,6 +547,8 @@ class ChatStore {
         is_group_chat=excluded.is_group_chat,
         group_agent_ids=excluded.group_agent_ids,
         group_agent_overrides=excluded.group_agent_overrides,
+        agent_overrides=excluded.agent_overrides,
+        agent_model_overrides=excluded.agent_model_overrides,
         group_audience_mode=excluded.group_audience_mode,
         group_audience_agent_ids=excluded.group_audience_agent_ids,
         working_path=excluded.working_path,

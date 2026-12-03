@@ -95,11 +95,17 @@ function attachmentBlocks(attachments) {
   return blocks
 }
 
-const optionList = (options, id) => (options || []).find(option => option.id === id)?.options
-  ?.flatMap(entry => entry.options || [entry])
-  .map(entry => ({ id: entry.value, name: entry.name || entry.value, ...(entry.description ? { description: entry.description } : {}) })) || []
+const optionEntries = (options, id) => (options || []).find(option => option.id === id)?.options
+  ?.flatMap(entry => entry.options || [entry]) || []
+// A model entry says which thinking levels it takes.
+const reasoningOf = entry => entry?._meta?.jetbrains?.air?.reasoningEfforts
+const optionList = (options, id) => optionEntries(options, id).map(entry => {
+  const efforts = reasoningOf(entry)?.values
+  return { id: entry.value, name: entry.name || entry.value, ...(entry.description ? { description: entry.description } : {}), ...(efforts?.length ? { efforts } : {}) }
+})
+const thinkingLevel = options => (options || []).find(option => option.category === 'thought_level')?.currentValue
 
-function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId, requireResume = false, sessionPersistence = 'ephemeral', systemPrompt, nativeMcp = true, nativeSkills = true, discovery = false, onCommands, restrictedTask = false, followNativeMode = false, mcpServers = [], bridgeTools = [], bridgePermission = {}, secretSources = [], config, onChunk = () => {} }) {
+function createExternalRunner({ backend, cwd, mode, model, effort, providerId, sessionId, requireResume = false, sessionPersistence = 'ephemeral', systemPrompt, nativeMcp = true, nativeSkills = true, discovery = false, onCommands, restrictedTask = false, followNativeMode = false, mcpServers = [], bridgeTools = [], bridgePermission = {}, secretSources = [], config, onChunk = () => {} }) {
   // Codex has no switch for its built-in abilities, so a task of its own is read-only and has no
   // native MCP servers or Skills.
   if (restrictedTask && backend === 'codex') {
@@ -147,6 +153,7 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
   let stopped = false
   let prompting = false
   let contextUsage = null
+  let promptCostUsd = null
   let killTimer = null
   let configOptions = []
   let bridgeFailed = false
@@ -217,6 +224,7 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
         emitMapped({ type: 'external_status', title: failure.title, details: typeof failure.details === 'string' ? failure.details : '' })
       }
     }
+    if (backend === 'claude-code' && update?.sessionUpdate === 'usage_update' && update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0) promptCostUsd = update.cost.amount
     if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used) && update.used >= 0 && Number.isFinite(update.size) && update.size > 0) {
       contextUsage = { effectiveInputTokens: update.used, maxTokens: update.size, percentage: update.used / update.size * 100 }
       return
@@ -263,10 +271,50 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
 
   async function setOption(configId, value) {
     try {
-      await client.request('session/set_config_option', { sessionId: session, configId, value }, SETUP_TIMEOUT_MS)
+      return await client.request('session/set_config_option', { sessionId: session, configId, value }, SETUP_TIMEOUT_MS)
     } catch (error) {
       throw Object.assign(new Error(`Could not set the ${configId} to "${value}": ${error.message}`), { code: 'mode_failed' })
     }
+  }
+
+  // The tools name the thinking level setting differently, and offer it per model.
+  async function setEffort(value) {
+    const option = configOptions.find(entry => entry.category === 'thought_level')
+    if (!option || !optionList(configOptions, option.id).some(level => level.id === value)) {
+      throw Object.assign(new Error(`Could not set the thinking effort to "${value}": the selected model does not offer it.`), { code: 'mode_failed' })
+    }
+    await setOption(option.id, value)
+  }
+
+  /**
+   * The models offered, with the one that runs when none is chosen and the thinking level each would
+   * get when no level is chosen. Claude Code may switch the session's model to find out.
+   */
+  async function describeModels() {
+    let current = configOptions.find(option => option.id === 'model')?.currentValue
+    let listed = optionList(configOptions, 'model')
+    if (backend === 'claude-code') {
+      // Its "default" entry only points at another model of the list.
+      const recommendedModel = listed.find(model => model.id === 'default')
+      listed = listed.filter(model => model !== recommendedModel)
+      if (current === 'default') current = listed.find(model => model.name === recommendedModel?.description)?.id
+    }
+    const configured = thinkingLevel(configOptions)
+    const recommended = new Map(optionEntries(configOptions, 'model').map(entry => [entry.value, reasoningOf(entry)?.recommended]))
+    const described = []
+    for (const model of listed) {
+      let level = null
+      if (model.efforts) {
+        if (model.id === current) level = configured
+        // Codex keeps the configured level on a model that has it, and takes the model's own otherwise.
+        else if (backend === 'codex') level = configured
+        // Claude Code keeps a level per model, so it is asked.
+        else level = await setOption('model', model.id).then(reply => thinkingLevel(reply?.configOptions) || 'default', () => null)
+        if (level !== null && !model.efforts.includes(level)) level = recommended.get(model.id)
+      }
+      described.push({ ...model, ...(model.id === current ? { toolDefault: true } : {}), ...(level ? { defaultEffort: level } : {}) })
+    }
+    return described
   }
 
   async function open() {
@@ -342,7 +390,8 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
       const selected = mode || (followNativeMode && backend === 'codex' && !restrictedTask ? await nativeMode() : null)
       if (selected) await setOption('mode', selected)
       // With a provider the model is part of the route: it need not be in the tool's own list.
-      if (model && !providerId) await setOption('model', model)
+      if (model && !providerId) configOptions = (await setOption('model', model))?.configOptions || configOptions
+      if (effort) await setEffort(effort)
       return { sessionId: session, resumed, ...(resumeError ? { resumeError } : {}) }
     } catch (error) {
       if (error.message) error.message = redact(error.message)
@@ -384,12 +433,13 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
   async function prompt(text, attachments) {
     if (stopped) return { stopReason: 'cancelled' }
     contextUsage = null
+    promptCostUsd = null
     prompting = true
     try {
       const result = await client.request('session/prompt', { sessionId: session, prompt: [{ type: 'text', text }, ...attachmentBlocks(attachments)] })
       const usage = result?.usage
       const valid = value => Number.isFinite(value) && value >= 0
-      const metrics = { ...contextUsage }
+      const metrics = { ...contextUsage, roundCostUsd: null }
       if (usage && valid(usage.inputTokens) && valid(usage.outputTokens)) {
         const cacheRead = valid(usage.cachedReadTokens) ? usage.cachedReadTokens : 0
         const cacheWrite = valid(usage.cachedWriteTokens) ? usage.cachedWriteTokens : 0
@@ -397,8 +447,22 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
         metrics.inputTokens = usage.inputTokens
         metrics.cacheReadInputTokens = cacheRead
         metrics.cacheCreationInputTokens = cacheWrite
+        metrics.cacheReadAvailable = valid(usage.cachedReadTokens)
+        metrics.cacheWriteAvailable = valid(usage.cachedWriteTokens)
+        metrics.cacheTotalAvailable = metrics.cacheReadAvailable && metrics.cacheWriteAvailable
         metrics.outputTokens = usage.outputTokens
         if (!contextUsage) metrics.effectiveInputTokens = metrics.inputTokens + cacheRead + cacheWrite
+      }
+      if (promptCostUsd != null) metrics.roundCostUsd = promptCostUsd
+      else if (backend === 'codex' && result?.stopReason === 'end_turn' && Array.isArray(result?._meta?.quota?.model_usage) && result._meta.quota.model_usage.length === 1) {
+        const modelId = result._meta.quota.model_usage[0]?.model
+        if (modelId) {
+          const { resolvePricing, calculateCost } = require('../roundCost')
+          const selectedProvider = config?.providers?.[0]
+          const pricing = resolvePricing({ modelId, providerType: 'codex', providerId: selectedProvider?.type === 'codex' ? selectedProvider.id : null, dataDir: config?.dataPath, config })
+          const estimate = calculateCost(pricing, metrics)
+          if (estimate != null) metrics.roundCostUsd = estimate
+        }
       }
       if (Object.keys(metrics).length) emitMapped({ type: 'context_update', metrics })
       return { stopReason: stopped ? 'cancelled' : result?.stopReason || 'end_turn' }
@@ -446,7 +510,7 @@ function createExternalRunner({ backend, cwd, mode, model, providerId, sessionId
   }
 
   return {
-    open, prompt, listing, steer, stop, dispose,
+    open, prompt, listing, steer, stop, dispose, describeModels,
     get supportsSteering() { return steering },
     get isStopped() { return stopped },
     get configOptions() { return { modes: optionList(configOptions, 'mode'), models: optionList(configOptions, 'model') } },

@@ -97,6 +97,13 @@ describe('useAgentCollaboration', () => {
       expect(runningKeys.has('c1:a1')).toBe(true)
     })
 
+    it('sends what this chat overrides along with a queued message', async () => {
+      const collab = createCollab()
+      const agentOverrides = { a1: { requiredMcpServerIds: ['added'] } }
+      await collab._fireGroupAgentsDirect('c1', { messages: [], groupAgentIds: ['a1', 'a2'], agentOverrides, workingPath: 'D:/work' }, 'Hi', ['a1'], [])
+      expect(window.electronAPI.runAgentAdditional.mock.calls[0][0].targetChatMeta).toMatchObject({ agentOverrides, externalWorkingPath: 'D:/work' })
+    })
+
     it('cleans up running keys on IPC error', async () => {
       window.electronAPI.runAgentAdditional.mockRejectedValueOnce(new Error('fail'))
       const runningKeys = reactive(new Set())

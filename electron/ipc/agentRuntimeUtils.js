@@ -133,8 +133,11 @@ function normalizeLoopConfig(cfg, systemAgentId = null) {
 
   if (systemAgentId) {
     try {
-      const agentRecords = normalizeAgents(ds.readAgentsCompat())
-      const agent = agentRecords.find(item => item.id === systemAgentId)
+      const record = normalizeAgents(ds.readAgentsCompat()).find(item => item.id === systemAgentId)
+      // The thinking level of a ChatGPT subscription member; one already set for this run is kept.
+      if (record && !('reasoningEffort' in normalized)) normalized.reasoningEffort = record.externalOptions?.effort || null
+      // A model chosen for one chat stands in for the one saved on the agent.
+      const agent = normalized.chatModel || record
       if (agent?.providerId && Array.isArray(normalized.providers) && !normalized.providers.some(p => p.id === agent.providerId || p.type === agent.providerId)) {
         for (const field of ['apiKey', 'baseURL', 'openaiApiKey', 'openaiBaseURL', '_directAuth', '_resolvedProvider', 'defaultProvider', 'provider']) delete normalized[field]
         normalized._providerResolutionError = `Provider "${agent.providerId}" not found`

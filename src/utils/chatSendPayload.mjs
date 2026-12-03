@@ -183,6 +183,7 @@ export function buildTargetChatMeta(chat, { isGroup, activeSystemAgentIds, aiDoc
     // External members work in the chat's folder whatever the chat mode.
     externalWorkingPath: chat.workingPath || null,
     modeTransitionPending: chat.modeTransitionPending ? copy(chat.modeTransitionPending) : null,
+    agentOverrides: copy(chat.agentOverrides || {}),
     userAgentId: chat.userAgentId || null,
     systemAgentId: isGroup ? null : (activeSystemAgentIds[0] || chat.systemAgentId || null),
     groupAudienceMode: chat.groupAudienceMode || 'auto',

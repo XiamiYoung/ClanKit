@@ -814,7 +814,7 @@ function _showAgentWarn(msg) {
 function _checkAgentConfig(agentId) {
   const agent = agentsStore.getAgentById(agentId)
   if (!agent || agent.isBuiltin || agent.isDefault || isExternalAgent(agent)) return true
-  if (!agent.modelId) {
+  if (!(chat.value?.agentOverrides?.[agentId]?.modelId || agent.modelId)) {
     _showAgentWarn(t('agents.noModelWarning', { name: agent.name }))
     return false
   }
@@ -862,9 +862,9 @@ function onSysAvatarClick(pid) {
 function _resolveAgentProviderModel(agentId) {
   const agent = agentsStore.getAgentById(agentId)
   if (!agent) return ''
-  if (isExternalAgent(agent)) return externalModelLabel(agent)
-  const providerId = agent.providerId
-  const modelId = agent.modelId
+  if (isExternalAgent(agent)) return externalModelLabel({ ...agent, ...chat.value?.agentOverrides?.[agentId] })
+  const providerId = chat.value?.agentOverrides?.[agentId]?.providerId || agent.providerId
+  const modelId = chat.value?.agentOverrides?.[agentId]?.modelId || agent.modelId
   if (!providerId && !modelId) return ''
   const providers = configStore.config?.providers || []
   const found = providers.find(p => p.id === providerId || p.type === providerId)

@@ -535,12 +535,13 @@ const derivedMaxTokens = computed(() => {
   const ids = chatAgentIds.value
   let best = 0
   for (const agentId of ids) {
-    const agent = agentsStore.getAgentById(agentId)
+    const defaultAgent = agentsStore.getAgentById(agentId)
+    const agent = defaultAgent ? { ...defaultAgent, ...chat?.agentOverrides?.[agentId] } : null
     const override = chat?.agentModelOverrides?.[agentId]
-    const providerId = override?.provider || agent?.providerId || configStore.config.defaultProvider
+    const providerId = chat?.agentOverrides?.[agentId]?.providerId || override?.provider || agent?.providerId || configStore.config.defaultProvider
     const provider = configStore.config.providers?.find(p => p.id === providerId || p.type === providerId)
     if (provider?.type === 'openai_chatgpt') {
-      const modelId = override?.model || agent?.modelId || provider.model
+      const modelId = chat?.agentOverrides?.[agentId]?.modelId || override?.model || agent?.modelId || provider.model
       best = Math.max(best, planWindows?.[provider.id]?.[modelId] || 0)
     } else {
       const modelId = agent?.modelId || chat?.model
@@ -647,7 +648,8 @@ const agentCards = computed(() => {
   const cumOut = cumulativeOutputByAgent.value
 
   return chatAgentIds.value.map(agentId => {
-    const agent = agentsStore.getAgentById(agentId)
+    const defaultAgent = agentsStore.getAgentById(agentId)
+    const agent = defaultAgent ? { ...defaultAgent, ...chatsStore.activeChat?.agentOverrides?.[agentId] } : null
     // Single-agent: use the top-level snapshot; group: use per-agent snap
     const snap = snapMap[agentId] || (isSingle ? contextSnapshot.value : null)
     const rawMetrics = props.perAgentContextMetrics?.[agentId] || null

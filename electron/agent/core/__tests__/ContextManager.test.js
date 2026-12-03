@@ -219,6 +219,16 @@ describe('ContextManager — prompt caching (effectiveInputTokens)', () => {
     expect(m.percentage).toBe(8)   // round(76391 / 1_000_000 * 100) — not 0
   })
 
+  it('splits OpenAI cached tokens without double counting and marks absent data unknown', () => {
+    const cm = new ContextManager(null, 100000)
+    cm.updateOpenAiUsage({ prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } })
+    expect(cm.getMetrics()).toMatchObject({ inputTokens: 20, cacheReadInputTokens: 80, cacheReadAvailable: true, cacheTotalAvailable: true, effectiveInputTokens: 100 })
+    cm.updateOpenAiUsage({ prompt_tokens: 12000, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 4000, cache_write_tokens: 7000 } })
+    expect(cm.getMetrics()).toMatchObject({ inputTokens: 1000, cacheReadInputTokens: 4000, cacheCreationInputTokens: 7000, cacheWriteAvailable: true, effectiveInputTokens: 12000 })
+    cm.updateOpenAiUsage({ prompt_tokens: 50, completion_tokens: 2 })
+    expect(cm.getMetrics()).toMatchObject({ inputTokens: 50, cacheReadAvailable: false, effectiveInputTokens: 50 })
+  })
+
   it('updateUsage populates all three cache fields from response.usage', () => {
     const cm = new ContextManager(null, 1_000_000)
     cm.updateUsage({ usage: {

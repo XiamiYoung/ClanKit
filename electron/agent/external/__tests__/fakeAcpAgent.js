@@ -25,10 +25,18 @@ function startBridge(server) {
   return mcp
 }
 
+// A tool that says which model and thinking level it would use if nothing were chosen.
+function defaultOptions(model, effort) {
+  const entry = ([value, efforts]) => ({ value, name: value.toUpperCase(), ...(behaviour.defaults.descriptions?.[value] ? { description: behaviour.defaults.descriptions[value] } : {}), ...(efforts.length ? { _meta: { jetbrains: { air: { reasoningEfforts: { values: efforts, recommended: efforts[0] } } } } } : {}) })
+  return [{ id: 'model', currentValue: model, options: Object.entries(behaviour.defaults.models).map(entry) },
+    ...(effort ? [{ id: 'effort', category: 'thought_level', currentValue: effort, options: [] }] : [])]
+}
+
 const handlers = {
   initialize: id => send({ id, result: { protocolVersion: 1, ...(behaviour.bridge ? { agentCapabilities: { mcpCapabilities: { acp: true } } } : {}), _meta: behaviour.noSteering ? {} : { steering: { supported: true } } } }),
   'providers/set': id => send({ id, result: {} }),
   'session/new': async (id, params) => { sessionId = 'new-session';
+    if (behaviour.defaults) return send({ id, result: { sessionId, configOptions: defaultOptions(behaviour.defaults.model, behaviour.defaults.effort) } });
     if (behaviour.commands) setTimeout(() => update(sessionId, { sessionUpdate: 'available_commands_update', availableCommands: behaviour.commands }), 20);
     if (behaviour.stdioBridge && !behaviour.skipBridge) await startBridge(params.mcpServers.find(server => server.name === 'clankit_tools')).request('tools/list', {}); if (behaviour.bridgeStartupFails) update(sessionId, { sessionUpdate: 'tool_call', title: 'mcp__clankit__startup', status: 'failed' }); send({ id, result: { sessionId, configOptions: [{ id: 'mode', options: [{ value: 'agent', name: 'Agent' }] }, { id: 'model', options: [{ value: 'small', name: 'Small' }] }] } }) },
   'session/load': (id, params) => {
@@ -40,6 +48,9 @@ const handlers = {
   },
   'session/set_config_option': (id, params) => {
     if (params.value === 'bad') return send({ id, error: { code: -32602, message: 'Unknown value' } })
+    if (behaviour.defaults && params.configId === 'model') return send({ id, result: { configOptions: defaultOptions(params.value, behaviour.defaults.afterSwitch[params.value]) } })
+    // The thinking levels offered depend on the selected model.
+    if (behaviour.efforts && params.configId === 'model') return send({ id, result: { configOptions: [{ id: behaviour.effortId, category: 'thought_level', options: behaviour.efforts.map(value => ({ value, name: value })) }] } })
     send({ id, result: {} })
   },
   'session/prompt': (id, params) => {
@@ -71,7 +82,7 @@ const handlers = {
     if (behaviour.echoLog) { chunk(sessionId, JSON.stringify(log)); return send({ id, result: { stopReason: 'end_turn' } }) }
     for (const body of behaviour.updates || []) update(sessionId, body)
     chunk(sessionId, 'hello')
-    send({ id, result: { stopReason: 'end_turn', ...(behaviour.usage ? { usage: behaviour.usage } : {}) } })
+    send({ id, result: { stopReason: 'end_turn', ...(behaviour.usage ? { usage: behaviour.usage } : {}), ...(behaviour.quota ? { _meta: { quota: behaviour.quota } } : {}) } })
   },
   'session/cancel': () => {
     if (!behaviour.ignoreCancel) send({ id: promptId, result: { stopReason: 'cancelled' } })

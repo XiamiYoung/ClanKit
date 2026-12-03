@@ -139,3 +139,22 @@ it('fails if a stream terminates without a completion event', async () => {
   const consume = async () => { for await (const item of stream) void item }
   await expect(consume()).rejects.toThrow('without response.completed')
 })
+
+
+describe('ChatGPT thinking effort', () => {
+  const sent = async (effort, params = {}) => {
+    const requests = []
+    const client = createChatgptClient({
+      providerId: 'p', effort,
+      auth: { getAccess: async () => ({ accessToken: 'secret', resource: 'https://example.test/v1' }) },
+      createSdk: () => ({ responses: { async *create(request) { requests.push(request); yield { type: 'response.completed' } } } }),
+    })
+    await client.chat.completions.create({ model: 'm', messages: [{ role: 'user', content: 'hi' }], ...params })
+    return requests[0].reasoning
+  }
+
+  it('asks for the chosen level, and says nothing when the model default applies', async () => {
+    expect(await sent('high')).toEqual({ effort: 'high' })
+    expect(await sent(null)).toBeUndefined()
+  })
+})

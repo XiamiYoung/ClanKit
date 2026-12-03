@@ -112,6 +112,8 @@ function migrate(dataDir) {
       isGroupChat:             hot.isGroupChat             ?? meta.isGroupChat             ?? false,
       groupAgentIds:           hot.groupAgentIds           ?? meta.groupAgentIds           ?? [],
       groupAgentOverrides:     hot.groupAgentOverrides     ?? meta.groupAgentOverrides     ?? {},
+      agentOverrides:          hot.agentOverrides          ?? meta.agentOverrides          ?? {},
+      agentModelOverrides:     hot.agentModelOverrides     ?? meta.agentModelOverrides     ?? {},
       groupAudienceMode:       hot.groupAudienceMode       ?? meta.groupAudienceMode       ?? 'auto',
       groupAudienceAgentIds:   hot.groupAudienceAgentIds   ?? meta.groupAudienceAgentIds   ?? [],
       workingPath:             hot.workingPath             ?? meta.workingPath             ?? null,

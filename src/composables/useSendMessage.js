@@ -12,6 +12,7 @@ import { useInterrupt } from './useInterrupt'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
 import { isExternalAgent } from '../utils/externalAgents'
 import { buildApiHistory, buildAttachmentMeta, buildTargetChatMeta, buildCompactionHistory, buildCompactionMessages } from '../utils/chatSendPayload.mjs'
+import { effortInChat } from '../utils/chatAgentOverride.mjs'
 
 export { buildToolLog } from '../utils/chatSendPayload.mjs'
 
@@ -699,14 +700,16 @@ export function useSendMessage({
 
     const raw = configStore.config
     const override = targetChat.agentModelOverrides?.[agentId]
-    const effectiveProvider = override?.provider || agent?.providerId || raw.defaultProvider
+    const agentOverride = targetChat.agentOverrides?.[agentId]
+    const effectiveProvider = agentOverride?.providerId || override?.provider || agent?.providerId || raw.defaultProvider
     const provider = (raw.providers || []).find(p => p.id === effectiveProvider || p.type === effectiveProvider)
     const chatgptPlan = provider?.type === 'openai_chatgpt'
-    const chatProvider = chatgptPlan ? effectiveProvider : agent?.providerId || 'anthropic'
+    const chatProvider = effectiveProvider
     const cfg = { ...raw }
     applyProviderCredsToConfig(cfg, chatProvider)
-    const resolvedModel = chatgptPlan ? override?.model || agent?.modelId || provider.model : agent?.modelId || null
+    const resolvedModel = agentOverride?.modelId || (chatgptPlan ? override?.model : null) || agent?.modelId || (chatgptPlan ? provider.model : null)
     if (resolvedModel) cfg.customModel = resolvedModel
+    cfg.reasoningEffort = effortInChat(agent, targetChat)
     if (chatgptPlan) cfg.modelContextWindow = modelsStore.getChatgptContextWindows()[provider.id]?.[resolvedModel] || null
 
     try {

@@ -51,6 +51,15 @@ describe('sub-agent context', () => {
 })
 
 describe('retrieval query', () => {
+  it('uses the chat memory override instead of retrieving global agent memory', async () => {
+    const spy = vi.spyOn(spb, 'resolveMemoryContentForPrompt').mockResolvedValue('global memory')
+    const { loop, calls } = openAiLoop()
+    await run(loop, [{ role: 'user', content: 'hello' }], { systemAgentId: 's1', memoryOverride: 'local memory' })
+    expect(spy).not.toHaveBeenCalled()
+    expect(JSON.stringify(calls[0].messages)).toContain('local memory')
+    expect(JSON.stringify(calls[0].messages)).not.toContain('global memory')
+  })
+
   it('uses what the user typed, not the handoff text of the last message', async () => {
     const spy = vi.spyOn(spb, 'resolveMemoryContentForPrompt').mockResolvedValue(null)
     const { loop } = openAiLoop()

@@ -311,10 +311,17 @@ import { parseMentions } from '../../utils/mentions'
 import { useI18n } from '../../i18n/useI18n'
 import { useInterrupt } from '../../composables/useInterrupt'
 import { isAiDocEnabledForChat } from '../../utils/aidocMeta'
+import { chatModelChoice, knowledgeInChat, effortInChat } from '../../utils/chatAgentOverride.mjs'
 
 function filterByRequired(items, requiredIds) {
   if (!requiredIds || requiredIds.length === 0) return []
   return items.filter(item => requiredIds.includes(item.id))
+}
+
+function applyMemoryOverride(agent, prompts, config) {
+  if (!agent || !Object.prototype.hasOwnProperty.call(agent, 'memoryOverride')) return
+  prompts.memoryOverride = agent.memoryOverride
+  config.excludedToolNames = [...new Set([...(config.excludedToolNames || []), 'read_memory', 'update_memory'])]
 }
 
 function resolveProviderCreds(cfg, providerType) {
@@ -804,8 +811,9 @@ async function onMentionSend(text) {
     targetChat.isRunning = true
     try {
       for (const agentId of respondingIds) {
-        const agent = agentsStore.getAgentById(agentId)
-        if (!agent) continue
+        const defaultAgent = agentsStore.getAgentById(agentId)
+        if (!defaultAgent) continue
+        const agent = { ...defaultAgent, ...targetChat.agentOverrides?.[agentId] }
         const streamingMsgId = uuidv4()
         await chatsStore.addMessage(chatId, {
           id: streamingMsgId, role: 'assistant', content: '', streaming: true,
@@ -816,6 +824,8 @@ async function onMentionSend(text) {
         applyProviderCredsToConfig(singleCfg, pProvider)
         const pModel = agent.modelId || targetChat.model || null
         if (pModel) singleCfg.customModel = pModel
+        singleCfg.chatModel = chatModelChoice(defaultAgent, targetChat)
+        singleCfg.reasoningEffort = effortInChat(defaultAgent, targetChat)
         singleCfg.mode = targetChat.mode || 'chat'
         singleCfg.chatWorkingPath = (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null
         singleCfg.aiDocEnabled = isAiDocEnabledForChat(targetChat)
@@ -825,6 +835,7 @@ async function onMentionSend(text) {
         const agentPrompts = { systemAgentId: agentId, systemAgentName: agent.name, systemAgentDescription: agent.description || '', userAgentId: usrAgent?.id || '__default_user__' }
         if (agent.prompt) agentPrompts.systemAgentPrompt = agent.prompt
         if (usrAgent?.prompt) agentPrompts.userAgentPrompt = usrAgent.prompt
+        applyMemoryOverride(agent, agentPrompts, singleCfg)
 
         try {
           const res = await window.electronAPI.runAgent({
@@ -835,7 +846,7 @@ async function onMentionSend(text) {
             mcpServers: JSON.parse(JSON.stringify(filterByRequired(mcpStore.servers, agent.requiredMcpServerIds ?? []))),
             httpTools: JSON.parse(JSON.stringify(filterByRequired(toolsStore.tools, agent.requiredToolIds ?? []))),
 
-            knowledgeConfig: { knowledgeBases: JSON.parse(JSON.stringify(knowledgeStore.kbConfigs || {})) },
+            knowledgeConfig: JSON.parse(JSON.stringify(knowledgeInChat(defaultAgent, targetChat, knowledgeStore.kbConfigs))),
             chatPermissionMode: targetChat.permissionMode || 'inherit',
             chatAllowList: JSON.parse(JSON.stringify(targetChat.chatAllowList || [])),
             chatDangerOverrides: JSON.parse(JSON.stringify(targetChat.chatDangerOverrides || [])),
@@ -939,7 +950,8 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   cfg.chatWorkingPath = (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null
   cfg.aiDocEnabled = isAiDocEnabledForChat(targetChat)
   cfg.modeTransitionPending = targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null
-  const sysAgent = targetChat.systemAgentId ? agentsStore.getAgentById(targetChat.systemAgentId) : agentsStore.defaultSystemAgent
+  const defaultAgent = targetChat.systemAgentId ? agentsStore.getAgentById(targetChat.systemAgentId) : agentsStore.defaultSystemAgent
+  const sysAgent = defaultAgent ? { ...defaultAgent, ...targetChat.agentOverrides?.[defaultAgent.id] } : null
   const usrAgent = targetChat.userAgentId ? agentsStore.getAgentById(targetChat.userAgentId) : agentsStore.defaultUserAgent
   const agentPrompts = {}
   if (sysAgent?.name) agentPrompts.systemAgentName = sysAgent.name
@@ -953,6 +965,9 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   applyProviderCredsToConfig(singleCfg, agentProvider)
   const agentModel = sysAgent?.modelId || targetChat.model || null
   if (agentModel) singleCfg.customModel = agentModel
+  singleCfg.chatModel = chatModelChoice(defaultAgent, targetChat)
+  singleCfg.reasoningEffort = effortInChat(defaultAgent, targetChat)
+  applyMemoryOverride(sysAgent, agentPrompts, singleCfg)
   try {
     const res = await window.electronAPI.runAgent({
       chatId, messages: JSON.parse(JSON.stringify(apiMessages)), config: JSON.parse(JSON.stringify(singleCfg)),
@@ -960,7 +975,7 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
       ...(pendingAttachments.length > 0 ? { currentAttachments: JSON.parse(JSON.stringify(pendingAttachments)) } : {}),
       mcpServers: JSON.parse(JSON.stringify(filterByRequired(mcpStore.servers, sysAgent?.requiredMcpServerIds ?? []))),
       httpTools: JSON.parse(JSON.stringify(filterByRequired(toolsStore.tools, sysAgent?.requiredToolIds ?? []))),
-      knowledgeConfig: { knowledgeBases: JSON.parse(JSON.stringify(knowledgeStore.kbConfigs || {})) },
+      knowledgeConfig: JSON.parse(JSON.stringify(knowledgeInChat(defaultAgent, targetChat, knowledgeStore.kbConfigs))),
       chatPermissionMode: targetChat.permissionMode || 'inherit',
       chatAllowList: JSON.parse(JSON.stringify(targetChat.chatAllowList || [])),
       chatDangerOverrides: JSON.parse(JSON.stringify(targetChat.chatDangerOverrides || [])),

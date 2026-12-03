@@ -87,7 +87,7 @@ const pendingStops = new Set()         // chatIds where stop was requested befor
 const lastContextSnapshots = new Map() // chatId -> snapshot
 const chatLoadedSkills = new Map()     // chatId -> Map(agentId -> Map(skillId -> content))
 // External members take part in ClanKit memory unless their access is off.
-const _usesMemory = run => !run.external || !!run.externalMemory
+const _usesMemory = run => (!run.external || !!run.externalMemory) && !Object.prototype.hasOwnProperty.call(run.agentPrompts || {}, 'memoryOverride')
 
 /** Facts waiting for the user's confirmation, as an instruction for one reply; they are asked once. */
 function _takePendingMemory(chatId) {
@@ -388,6 +388,9 @@ function _filterByRequired(items, requiredIds) {
   return (items || []).filter(item => requiredIds.includes(item.id))
 }
 
+// What a run is confined to when the saved config says nothing about the sandbox.
+const defaultSandbox = () => ({ defaultMode: 'sandbox', sandboxAllowList: [] })
+
 // Skills that ship with every agent regardless of agent.requiredSkillIds.
 // These are docs/prompt-only skills that teach the LLM how to use always-on
 // core tools (manage_agents / manage_tasks etc). Adding the SKILL.md content
@@ -464,9 +467,9 @@ function _injectAlwaysOnSkills(agentSkills, enabledSkills, dataPath) {
  * `requiredKnowledgeBaseIds`. There is no longer a global on/off switch —
  * assignment is the gate. Built-in default Clank gets all KBs by convention.
  */
-function _buildAgentKnowledgeConfig(agent, knowledgeCfg) {
+function _buildAgentKnowledgeConfig(agent, knowledgeCfg, hasChatOverride = false) {
   const requiredIds = agent?.requiredKnowledgeBaseIds ?? []
-  const includeAll = agent?.id === '__default_system__' && agent?.isBuiltin
+  const includeAll = !hasChatOverride && agent?.id === '__default_system__' && agent?.isBuiltin
   const kbConfigs = knowledgeCfg.knowledgeBases || {}
   const enabledKbs = {}
   for (const [kbId, cfg] of Object.entries(kbConfigs)) {
@@ -690,7 +693,8 @@ function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allDat
   )
   const agentMcp       = _filterByRequired(mcpServers,     agent.requiredMcpServerIds  ?? [])
   const agentTools     = _filterByRequired(tools,          agent.requiredToolIds        ?? [])
-  const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {})
+  const hasKnowledgeOverride = Object.prototype.hasOwnProperty.call(targetChatMeta.agentOverrides?.[pid] || {}, 'requiredKnowledgeBaseIds')
+  const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {}, hasKnowledgeOverride)
   if (agentKnowledge) agentPrompts.hasKnowledge = true
 
   // Per-agent conversation view: other agents' messages prefixed with [Name]:
@@ -785,11 +789,14 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
   const agentsById = Object.fromEntries((allData.agents || []).map(a => [a.id, a]))
 
   return respondingIds.map(pid => {
-    const agent = agentsById[pid]
-    if (!agent) return null
+    const originalAgent = agentsById[pid]
+    if (!originalAgent) return null
+    const agent = require('../agent/chatAgentOverrides').applyChatAgentOverrides(originalAgent, targetChatMeta.agentOverrides?.[pid])
 
     const external = externalSettings(agent, baseCfg)
     if (external) {
+      const agentPrompts = _externalPrompts(pid, allData.agents, targetChatMeta)
+      if (Object.prototype.hasOwnProperty.call(agent, 'memoryOverride')) agentPrompts.memoryOverride = agent.memoryOverride
       return {
         agentId:   pid,
         agentName: agent.name,
@@ -810,7 +817,7 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
         roster:    groupIds.map(id => agentsById[id]).filter(Boolean).map(a => ({ id: a.id, name: a.name, description: a.description || '' })),
         isGroup:   groupIds.length > 1,
         enabledSkills: [],
-        agentPrompts: _externalPrompts(pid, allData.agents, targetChatMeta),
+        agentPrompts,
         messages:  rawMessages,
       }
     }
@@ -819,8 +826,8 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
 
     // Apply per-chat model override if present (takes priority over agent global default)
     const perChatOverride = targetChatMeta.agentModelOverrides?.[pid]
-    const resolvedProvider = perChatOverride?.provider || agent.providerId || null
-    const resolvedModel    = perChatOverride?.model    || agent.modelId    || null
+    const resolvedProvider = targetChatMeta.agentOverrides?.[pid]?.providerId || perChatOverride?.provider || agent.providerId || null
+    const resolvedModel    = targetChatMeta.agentOverrides?.[pid]?.modelId || perChatOverride?.model || agent.modelId || null
 
     const isBuiltinOrDefault = agent.isBuiltin || agent.isDefault
     const hasGlobalProvider = baseCfg.providers?.some(p => p.apiKey)
@@ -840,6 +847,12 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
       const providerEntry = (baseCfg.providers || []).find(p => p.type === effectiveProvider || p.id === effectiveProvider)
       if (providerEntry?.model) agentCfg.customModel = providerEntry.model
     }
+    agentCfg.reasoningEffort = agent.externalOptions?.effort || null
+    const chatOverride = targetChatMeta.agentOverrides?.[pid]
+    if (perChatOverride || chatOverride?.providerId || chatOverride?.modelId) {
+      // Kept on the config so preparing the loop does not return to the agent's saved model.
+      agentCfg.chatModel = { providerId: effectiveProvider, modelId: agentCfg.customModel || null }
+    }
     // Pass model context window from Vue metadata (if known).
     // Use the actually-resolved model (which may come from provider defaults
     // or Anthropic's activeModel fallback) rather than agent.modelId alone.
@@ -855,6 +868,10 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
     }
 
     const context = _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allData)
+    if (Object.prototype.hasOwnProperty.call(agent, 'memoryOverride')) {
+      context.agentPrompts.memoryOverride = agent.memoryOverride
+      agentCfg.excludedToolNames = [...new Set([...(agentCfg.excludedToolNames || []), 'read_memory', 'update_memory'])]
+    }
 
     return {
       agentId:      pid,
@@ -1098,7 +1115,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
       const loopKey = `${chatId}:${run.agentId}`
       const loopConfig = _normalizeLoopConfig({ ...(run.config || normalizedIncomingConfig), agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }, run.agentId)
       if (injectedPlan) loopConfig.injectedPlan = injectedPlan
-      loopConfig.sandboxConfig = groupCfg.sandboxConfig || DEFAULT_CONFIG.sandboxConfig
+      loopConfig.sandboxConfig = groupCfg.sandboxConfig || defaultSandbox()
       loopConfig.chatPermissionMode = chatPermissionMode || 'inherit'
       loopConfig.chatAllowList = chatAllowList || []
       // Global maxOutputTokens removed — output cap now flows from per-model
@@ -1136,7 +1153,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
 
           // Inject pending memory facts for conversational confirmation (one-shot per run)
           const runAgentPrompts = run.agentPrompts || agentPrompts
-          const pendingBlock = runAgentPrompts && _takePendingMemory(chatId)
+          const pendingBlock = runAgentPrompts && !Object.prototype.hasOwnProperty.call(runAgentPrompts, 'memoryOverride') && _takePendingMemory(chatId)
           if (pendingBlock) runAgentPrompts.systemAgentPrompt = `${runAgentPrompts.systemAgentPrompt || ''}\n\n${pendingBlock}`
           // Use per-agent messages if provided (includes speaker tags for other agents).
           // Falls back to global baseMessages for backward compatibility.
@@ -1232,7 +1249,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
   const fullCfg = ds.readJSON(ds.paths().CONFIG_FILE, {})
   const loopConfig = _normalizeLoopConfig({ ...normalizedIncomingConfig, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }, agentPrompts?.systemAgentId || null)
   if (injectedPlan) loopConfig.injectedPlan = injectedPlan
-  loopConfig.sandboxConfig = fullCfg.sandboxConfig || DEFAULT_CONFIG.sandboxConfig
+  loopConfig.sandboxConfig = fullCfg.sandboxConfig || defaultSandbox()
   loopConfig.chatPermissionMode = chatPermissionMode || 'inherit'
   loopConfig.chatAllowList = chatAllowList || []
   loopConfig.chatDangerOverrides = chatDangerOverrides || []
@@ -1260,7 +1277,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
 
   // Inject pending memory facts for conversational confirmation (one-shot per run)
   const singlePending = pendingMemoryFacts.get(chatId)
-  if (singlePending?.length > 0) {
+  if (singlePending?.length > 0 && !Object.prototype.hasOwnProperty.call(agentPrompts || {}, 'memoryOverride')) {
     pendingMemoryFacts.delete(chatId)
     const block = [
       '\n\n[MEMORY PENDING CONFIRMATION]',
@@ -1318,7 +1335,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
     }, _provider, _model).catch(() => {})
     // Fire-and-forget memory extraction -- N=10 trigger: only when 10+ new messages since last extraction
     const prevCount = lastExtractedMsgCount.get(chatId) || 0
-    if (messages.length - prevCount >= 10) {
+    if (messages.length - prevCount >= 10 && !Object.prototype.hasOwnProperty.call(agentPrompts || {}, 'memoryOverride')) {
       lastExtractedMsgCount.set(chatId, messages.length)
       const singleParticipants = agentPrompts?.systemAgentId
         ? [{ id: agentPrompts.systemAgentId, name: agentPrompts.groupChatContext?.agentName || 'Assistant', type: 'system' }]
@@ -1394,12 +1411,12 @@ ipcMain.handle('agent:run-additional', async (event, {
         emit: chunk => _sendExternalChunk(event, chatId, chunk, groupCfg),
         registry: _externalRegistry, retrieveKnowledge,
         summarize: groupCfg.utilityModel?.provider && groupCfg.utilityModel?.model ? _buildUtilityModelCaller(groupCfg, chatId) : null,
-        memoryConfirmation: run.externalMemory ? _takePendingMemory(chatId) : null,
+        memoryConfirmation: _usesMemory(run) ? _takePendingMemory(chatId) : null,
       })
     }
     const loopKey = `${chatId}:${run.agentId}`
     const loopConfig = { ...(run.config || groupCfg), agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }
-    loopConfig.sandboxConfig       = groupCfg.sandboxConfig || DEFAULT_CONFIG.sandboxConfig
+    loopConfig.sandboxConfig       = groupCfg.sandboxConfig || defaultSandbox()
     loopConfig.chatPermissionMode  = meta.permissionMode || 'inherit'
     loopConfig.chatAllowList       = meta.chatAllowList || []
     loopConfig.chatDangerOverrides = meta.chatDangerOverrides || []
@@ -2050,7 +2067,7 @@ ipcMain.handle('agent:doc-run', async (event, {
       return { success: false }
     }
 
-    loopConfig.sandboxConfig = fullCfg.sandboxConfig || DEFAULT_CONFIG.sandboxConfig
+    loopConfig.sandboxConfig = fullCfg.sandboxConfig || defaultSandbox()
     loopConfig.chatPermissionMode = permissionMode || 'allow_all'
     loopConfig.chatAllowList = []
     // Global maxOutputTokens removed — see comment in agent.js earlier call site
@@ -3123,12 +3140,12 @@ ipcMain.handle('agent:send-message', async (event, {
           emit: chunk => _sendExternalChunk(event, chatId, chunk, fullCfg),
           registry: _externalRegistry, retrieveKnowledge,
           summarize: fullCfg.utilityModel?.provider && fullCfg.utilityModel?.model ? _buildUtilityModelCaller(fullCfg, chatId) : null,
-          memoryConfirmation: run.externalMemory ? _takePendingMemory(chatId) : null,
+          memoryConfirmation: _usesMemory(run) ? _takePendingMemory(chatId) : null,
         })
       }
       const loopKey = `${chatId}:${run.agentId}`
       const loopConfig = _normalizeLoopConfig({ ...run.config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }, run.agentId)
-      loopConfig.sandboxConfig = fullCfg.sandboxConfig || { defaultMode: 'sandbox', sandboxAllowList: [] }
+      loopConfig.sandboxConfig = fullCfg.sandboxConfig || defaultSandbox()
       // Read from live state (updated by agent:update-permission-mode) so a
       // mid-turn permission flip propagates to NEW loops, not just the ones
       // already running.
@@ -3204,7 +3221,7 @@ ipcMain.handle('agent:send-message', async (event, {
           const runMessages = run.messages || baseMessages
 
           // Inject pending memory facts
-          const pendingBlock = _takePendingMemory(chatId)
+          const pendingBlock = !Object.prototype.hasOwnProperty.call(runAgentPrompts, 'memoryOverride') && _takePendingMemory(chatId)
           if (pendingBlock) runAgentPrompts.systemAgentPrompt = `${runAgentPrompts.systemAgentPrompt || ''}\n\n${pendingBlock}`
 
           const result = await withIsolatedAgentLoop({
@@ -3517,7 +3534,7 @@ ipcMain.handle('agent:send-message', async (event, {
         const singleId = respondingIds[0]
         const agent = agentsById[singleId]
         if (agent && !isExternalAgent(agent, fullCfg)) {
-          const resolvedProvider = agent.providerId || fullCfg.defaultProvider || 'anthropic'
+          const resolvedProvider = targetChatMeta.agentOverrides?.[singleId]?.providerId || targetChatMeta.agentModelOverrides?.[singleId]?.provider || agent.providerId || fullCfg.defaultProvider || 'anthropic'
           const isActive = _isProviderActive(fullCfg, resolvedProvider)
           if (!isActive) {
             if (!event.sender.isDestroyed()) {

@@ -141,14 +141,14 @@ function memoryBridgeTools(agentId, agentName, userAgentId) {
   ]
 }
 
-function buildAssignedTools({ httpTools = [], clanKitToolsEnabled = true, knowledgeEnabled = false, memory = false, memoryDir, analysisTargetId, config, agentId, agentName, userAgentId = null }) {
+function buildAssignedTools({ httpTools = [], clanKitToolsEnabled = true, knowledgeEnabled = false, memory = false, memoryEditing = true, memoryDir, analysisTargetId, config, agentId, agentName, userAgentId = null }) {
   const news = clanKitToolsEnabled ? deps.newsfeedTool() : null
   news?.setConfig(config || {})
   return [
     ...(clanKitToolsEnabled ? httpTools.filter(tool => tool?.id).map(tool => catalogTool(tool, config)) : []),
     ...(knowledgeEnabled ? [knowledgeBridgeTool()] : []),
     ...(news ? [directTool(news)] : []),
-    ...(memory ? memoryBridgeTools(agentId, agentName, userAgentId) : []),
+    ...(memory && memoryEditing ? memoryBridgeTools(agentId, agentName, userAgentId) : []),
     ...(memory ? [directTool(deps.searchHistoryTool(memoryDir, analysisTargetId || agentId))] : []),
   ]
 }
