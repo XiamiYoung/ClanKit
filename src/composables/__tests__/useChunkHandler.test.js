@@ -72,6 +72,70 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('useChunkHandler', () => {
+  it('renders external delivery uncertainty as a system message', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', { type: 'external_session_notice', kind: 'unconfirmed', agentId: 'a1', agentName: 'Alice' })
+    expect(mockChatsStore.chats[0].messages).toEqual([expect.objectContaining({ role: 'system', content: 'chats.externalDeliveryUnconfirmed', timestamp: expect.any(Number), createdAt: expect.any(Number) })])
+  })
+  it('keeps generated media on the correct group member after its stream ends', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'One' })
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a2', agentName: 'Two' })
+    const files = [{ path: 'C:/generated/dog.png', name: 'dog.png', mimeType: 'image/png' }]
+    handleChunk('chat1', { type: 'media', agentId: 'a1', files })
+    handleChunk('chat1', { type: 'agent_end', agentId: 'a1' })
+    const messages = mockChatsStore.chats[0].messages
+    expect(messages.find(m => m.agentId === 'a1').segments).toEqual([{ type: 'media', files }])
+    expect(messages.find(m => m.agentId === 'a2').segments).toEqual([])
+  })
+  it('keeps external group members usage separate and records each output on its message', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Codex' })
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a2', agentName: 'Claude' })
+    handleChunk('chat1', { type: 'context_update', agentId: 'a2', metrics: { inputTokens: 20, outputTokens: 7, effectiveInputTokens: 200 } })
+    handleChunk('chat1', { type: 'context_update', agentId: 'a1', metrics: { inputTokens: 10, outputTokens: 3, effectiveInputTokens: 100 } })
+    const chat = mockChatsStore.chats[0]
+    expect(chat.perAgentContextMetrics.a1.effectiveInputTokens).toBe(100)
+    expect(chat.perAgentContextMetrics.a2.effectiveInputTokens).toBe(200)
+    expect(chat.messages.find(message => message.agentId === 'a1').tokenUsage).toEqual({ input: 10, output: 3 })
+    expect(chat.messages.find(message => message.agentId === 'a2').tokenUsage).toEqual({ input: 20, output: 7 })
+  })
+  it('shows a sub-agent permission request and drops its other chunks', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+    const sub = { agentId: 'a1', subagentId: 'sub:a1:x' }
+    handleChunk('chat1', { ...sub, type: 'text', text: 'private sub-agent text' })
+    handleChunk('chat1', { ...sub, type: 'permission_request', blockId: 'b1', toolName: 'file_operation', command: 'file_operation:write' })
+    const message = mockChatsStore.chats[0].messages[0]
+    expect(message.segments).toEqual([expect.objectContaining({ type: 'permission', blockId: 'b1', status: 'pending' })])
+    expect(message.content || '').not.toContain('private')
+    expect(mockChatsStore.markPermissionPending).toHaveBeenCalledWith('chat1')
+  })
+
+  it('tracks which running members accept a message and keeps the tool\x27s permission answers', () => {
+    const { handleChunk, steerableKeys } = createHandler()
+    handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+    handleChunk('chat1', { type: 'steering_support', agentId: 'a1', supported: true })
+    expect([...steerableKeys]).toEqual(['chat1:a1'])
+    const options = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
+    handleChunk('chat1', { type: 'permission_request', agentId: 'a1', blockId: 'b1', toolName: 'Bash', options })
+    expect(mockChatsStore.chats[0].messages[0].segments[0].options).toEqual(options)
+    handleChunk('chat1', { type: 'agent_end', agentId: 'a1' })
+    expect(steerableKeys.size).toBe(0)
+  })
+
+  it('records a completed manual summary as a checkpoint for its agent only', () => {
+    const { handleChunk } = createHandler()
+    handleChunk('chat1', {
+      type: 'compaction_applied', kind: 'manual', agentId: 'a1',
+      summary: 'Keep the original decision.', tokensBefore: 500, tokensAfter: 10,
+    })
+    const messages = mockChatsStore.chats[0].messages
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'system'])
+    expect(messages.every(message => message.compaction && message._compactionAgentId === 'a1')).toBe(true)
+    expect(messages[1]).toMatchObject({ hidden: true, content: 'Keep the original decision.' })
+  })
+
   // ─── 1. agent_start creates a streaming placeholder ──────────────────────
   describe('agent_start chunk', () => {
     it('creates a streaming message placeholder with correct agentId and agentName', () => {
@@ -558,6 +622,45 @@ describe('useChunkHandler', () => {
       // isCallingTool lifecycle
       expect(chat.isCallingTool).toBe(false)
       expect(chat.currentToolCall).toBeNull()
+    })
+
+    it('routes parallel calls of the same tool by call ID', () => {
+      const { handleChunk } = createHandler()
+      const route = { agentId: 'a1', name: 'execute_shell' }
+      const chat = mockChatsStore.chats[0]
+      chat.isRunning = true
+      handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+      for (const id of ['a', 'b']) {
+        handleChunk('chat1', { ...route, type: 'tool_call', toolCallId: id, input: { command: id } })
+      }
+
+      handleChunk('chat1', { ...route, type: 'tool_output', toolCallId: 'a', text: 'progress A' })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'a', result: { text: 'Error: A failed', isError: true } })
+
+      expect(chat.isCallingTool).toBe(true)
+      expect(chat.currentToolCall).toBe('execute_shell')
+      handleChunk('chat1', { ...route, type: 'tool_output', toolCallId: 'b', text: 'progress B' })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'b', result: 'beta' })
+
+      expect(chat.messages[0].segments).toEqual([
+        { type: 'tool', name: 'execute_shell', input: { command: 'a' }, toolCallId: 'a', output: JSON.stringify({ text: 'Error: A failed', isError: true }, null, 2), streamingOutput: 'progress A', isError: true },
+        { type: 'tool', name: 'execute_shell', input: { command: 'b' }, toolCallId: 'b', output: 'beta', streamingOutput: 'progress B' },
+      ])
+      expect(chat.isCallingTool).toBe(false)
+    })
+
+    it('keeps unmatched results separate from pending calls', () => {
+      const { handleChunk } = createHandler()
+      const route = { agentId: 'a1', name: 'demo_read' }
+      handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Alice' })
+      handleChunk('chat1', { ...route, type: 'tool_call', toolCallId: 'a', input: { item: 'A' } })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'other', result: 'other value' })
+      handleChunk('chat1', { ...route, type: 'tool_result', toolCallId: 'a', result: 'alpha' })
+
+      expect(mockChatsStore.chats[0].messages[0].segments).toMatchObject([
+        { toolCallId: 'a', input: { item: 'A' }, output: 'alpha' },
+        { toolCallId: 'other', output: 'other value' },
+      ])
     })
 
     it('marks tool segment as isError when tool_result carries the isError flag', () => {

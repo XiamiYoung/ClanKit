@@ -48,7 +48,7 @@ function loadSkillTools(enabledSkills, context, toolRegistry) {
     return { loaded, skipped, errors, modelHints }
   }
 
-  const skillsRoot = path.join(context.dataPath, 'skills')
+  const skillsRoot = context.skillsPath || path.join(context.dataPath, 'skills')
 
   const ids = enabledSkills
     .map(s => (typeof s === 'string' ? s : s?.id))

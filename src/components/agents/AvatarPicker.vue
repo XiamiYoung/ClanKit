@@ -13,12 +13,12 @@
       <div class="avpicker-style-select-wrap">
         <button class="avpicker-combo-trigger" @click="styleDropdownOpen = !styleDropdownOpen">
           <img :src="getStylePreview(activeStyleKey)" class="avpicker-combo-preview" />
-          <span class="avpicker-combo-label">{{ t(STYLES.find(s => s.key === activeStyleKey)?.i18nKey || STYLES[0].i18nKey) }}</span>
+          <span class="avpicker-combo-label">{{ t(AVATAR_CATEGORIES.find(s => s.key === activeStyleKey)?.i18nKey || STYLES[0].i18nKey) }}</span>
           <svg style="width:0.75rem;height:0.75rem;flex-shrink:0;color:#6B7280;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
         <div v-if="styleDropdownOpen" class="avpicker-combo-dropdown">
           <button
-            v-for="style in STYLES"
+            v-for="style in AVATAR_CATEGORIES"
             :key="style.key"
             class="avpicker-combo-option"
             :class="{ active: activeStyleKey === style.key }"
@@ -38,9 +38,10 @@
             :key="av.id"
             class="avpicker-item"
             :class="{ selected: selectedId === av.id }"
+            :aria-label="t(av.labelKey || 'agents.avatar')"
             @click="select(av.id)"
           >
-            <img :src="getUri(av.id)" alt="" style="width:4.5rem;height:4.5rem;border-radius:50%;" />
+            <img :src="getUri(av.id)" alt="" class="avpicker-avatar" />
           </button>
         </div>
       </div>
@@ -62,12 +63,21 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { STYLES, getAvatarDataUri, generateRandomBatch } from './agentAvatars'
+import { STYLES, FEATURED_AVATARS, getAvatarDataUri, generateRandomBatch } from './agentAvatars'
 import { useI18n } from '../../i18n/useI18n'
 
 const { t } = useI18n()
 
 const BATCH_SIZE = 120  // avatars per style tab
+const FEATURED_LOGO_AVATARS = FEATURED_AVATARS.filter(avatar => avatar.kind === 'brand')
+const FEATURED_PEOPLE_AVATARS = FEATURED_AVATARS.filter(avatar => avatar.kind !== 'brand')
+const PEOPLE_STYLE = { key: 'featuredPeople', i18nKey: 'agents.avatarStyleFeaturedPeople' }
+const LOGO_STYLE = { key: 'featuredLogos', i18nKey: 'agents.avatarStyleFeaturedLogos' }
+const FEATURED_CATEGORY_AVATARS = {
+  [PEOPLE_STYLE.key]: FEATURED_PEOPLE_AVATARS,
+  [LOGO_STYLE.key]: FEATURED_LOGO_AVATARS,
+}
+const AVATAR_CATEGORIES = [PEOPLE_STYLE, LOGO_STYLE, ...STYLES]
 
 const props = defineProps({
   currentAvatarId: { type: String, default: '' },
@@ -75,7 +85,10 @@ const props = defineProps({
 const emit = defineEmits(['close', 'select'])
 
 function detectStyleKey(id) {
-  if (!id) return STYLES[0].key
+  if (!id || id.startsWith('data:')) return PEOPLE_STYLE.key
+  if (id.startsWith('featured:')) {
+    return FEATURED_LOGO_AVATARS.some(avatar => avatar.id === id) ? LOGO_STYLE.key : PEOPLE_STYLE.key
+  }
   if (id.includes(':')) return id.split(':')[0]
   return STYLES[0].key
 }
@@ -88,7 +101,8 @@ const styleDropdownOpen = ref(false)
 const stylePreviewCache = new Map()
 function getStylePreview(styleKey) {
   if (!stylePreviewCache.has(styleKey)) {
-    stylePreviewCache.set(styleKey, getAvatarDataUri(`${styleKey}:preview_sample`))
+    const previewId = FEATURED_CATEGORY_AVATARS[styleKey]?.[0]?.id || `${styleKey}:preview_sample`
+    stylePreviewCache.set(styleKey, getAvatarDataUri(previewId))
   }
   return stylePreviewCache.get(styleKey)
 }
@@ -98,7 +112,7 @@ const batchCache = new Map()
 
 function getBatch(styleKey) {
   if (!batchCache.has(styleKey)) {
-    batchCache.set(styleKey, generateRandomBatch(BATCH_SIZE, styleKey))
+    batchCache.set(styleKey, FEATURED_CATEGORY_AVATARS[styleKey] || generateRandomBatch(BATCH_SIZE, styleKey))
   }
   return batchCache.get(styleKey)
 }
@@ -264,10 +278,12 @@ function onFileUpload(event) {
 }
 .avpicker-item {
   display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 0.25rem;
   padding: 0.5rem; border-radius: 0.875rem; border: 2.5px solid transparent;
   background: transparent; cursor: pointer;
   transition: border-color 0.15s, background 0.15s, transform 0.15s;
 }
+.avpicker-avatar { width: 4.5rem; height: 4.5rem; border-radius: 50%; object-fit: cover; }
 .avpicker-item:hover {
   background: rgba(75, 85, 99, 0.15); border-color: rgba(75, 85, 99, 0.4);
   transform: scale(1.04);

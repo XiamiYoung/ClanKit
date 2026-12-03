@@ -765,7 +765,7 @@ app.whenReady().then(async () => {
             " font-src 'self' data: https://fonts.gstatic.com;" +
             " img-src 'self' data: blob: https: vault-asset:;" +
             " connect-src 'self' https: http://localhost:* ws://localhost:*;" +
-            " media-src 'self' data: blob:;" +
+            " media-src 'self' data: blob: vault-asset:;" +
             " worker-src 'self' blob:;"
           ]
         }
@@ -814,6 +814,7 @@ app.on('before-quit', (e) => {
   }
 
   Promise.all([
+    withTimeout(require('./agent/observability/tracing').shutdownTracing(), 4000, 'tracing'),
     withTimeout(require('./ipc/voice').stopLocalServer(), 2000, 'voice'),
     withTimeout(mcpManager.stopAll(), 3000, 'mcp'),
     withTimeout(Promise.resolve().then(() => imBridge.stop()), 1000, 'imBridge'),

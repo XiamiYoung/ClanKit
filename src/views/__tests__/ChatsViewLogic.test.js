@@ -89,6 +89,7 @@ vi.mock('../../utils/mentions', () => ({
 }))
 vi.mock('../../utils/parseToolLog', () => ({
   parseToolLogBlock: vi.fn(() => null),
+  cleanupEchoedToolLog: vi.fn(() => null),
   deduplicateToolSegments: vi.fn(() => []),
 }))
 

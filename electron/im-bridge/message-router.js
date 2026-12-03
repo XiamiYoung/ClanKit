@@ -5,6 +5,7 @@ const { AgentLoop } = require('../agent/agentLoop')
 const { withIsolatedAgentLoop } = require('../agent/runIsolatedAgentLoop')
 
 const ds = require('../lib/dataStore')
+const { isFileRejection } = require('../agent/historyAttachments')
 const { normalizeLoopConfig } = require('../ipc/agentRuntimeUtils')
 const ipcAgent = require('../ipc/agent')
 
@@ -20,9 +21,22 @@ function _chatStore() { return getChatStore(ds.paths().DATA_DIR) }
 
 function loadMessages(chatId) {
   const msgs = _chatStore().getMessages(chatId)
+  // Files the model refused are not sent again
+  const rejected = new Set()
+  let asked = null
+  for (const m of msgs) {
+    if (m.role === 'user') asked = m
+    else if (asked && isFileRejection(m)) rejected.add(asked)
+  }
   return msgs
     .filter(m => m.role === 'user' || (m.role === 'assistant' && !m.streaming && m.content))
-    .map(m => ({ role: m.role, content: m.content || '[Image]' }))
+    .map(m => ({
+      role: m.role, content: m.content || '[Image]',
+      // Needed to label other speakers and to start at the last compaction checkpoint
+      agentId: m.agentId || null, userAgentId: m.userAgentId || null,
+      ...(m.attachments && !rejected.has(m) ? { attachments: m.attachments } : {}),
+      ...(m.compaction ? { compaction: true, _compactionAgentId: m._compactionAgentId ?? null } : {}),
+    }))
 }
 
 function appendMessage(chatId, msg) {
@@ -166,26 +180,6 @@ async function routeMessage({ chatId, userText, displayName, imageAttachment, se
 
     const loopConfig = buildLoopConfig(baseConfig, agent)
 
-    const agentPrompts = {
-      systemAgentPrompt: agent.prompt || '',
-      systemAgentId:     pid,
-      userAgentId:       '__im_user__',
-    }
-
-    if (isGroupChat) {
-      const otherParticipants = groupAgentIds
-        .filter(id => id !== pid)
-        .map(id => {
-          const a = agentById[id]
-          return { id, name: a?.name || 'Unknown', description: a?.description || '', prompt: a?.prompt || '' }
-        })
-      agentPrompts.groupChatContext = {
-        agentName:        agent.name,
-        agentDescription: agent.description || '',
-        otherParticipants,
-      }
-    }
-
     // Create streaming placeholder on disk + notify UI to create bubble in memory
     const msgId = uuidv4()
     const streamingMsg = {
@@ -230,6 +224,7 @@ async function routeMessage({ chatId, userText, displayName, imageAttachment, se
 
     let activeLoop = null
     try {
+      require('../ipc/externalTurn').assertBuiltinRuntime(agent, config)
       await withIsolatedAgentLoop({
         loopConfig,
         registrationKey:  loopKey,
@@ -237,10 +232,13 @@ async function routeMessage({ chatId, userText, displayName, imageAttachment, se
         systemAgentId:    agent.id,
       }, async (loop) => {
         activeLoop = loop
+        const context = await ipcAgent.buildExternalContext({
+          agent, groupIds: isGroupChat ? groupAgentIds : [pid], messages, userId: '__im_user__', config,
+        })
         await loop.run(
-          messages,
+          context.messages,
           [],
-          [],
+          context.enabledSkills,
           (chunk) => {
             if (chunk.type === 'text') fullText += chunk.text || ''
             // Before a tool runs, send accumulated text to Teams so user sees it immediately
@@ -248,10 +246,10 @@ async function routeMessage({ chatId, userText, displayName, imageAttachment, se
             notifyRenderer('im:agent-chunk', { chatId, messageId: msgId, chunk })
           },
           imageAttachment ? [imageAttachment] : [],
-          agentPrompts,
-          [],
-          [],
-          null
+          context.agentPrompts,
+          context.mcpServers,
+          context.httpTools,
+          context.ragContext
         )
       })
     } catch (err) {
@@ -302,13 +300,6 @@ async function routeMessage({ chatId, userText, displayName, imageAttachment, se
       const remaining = fullText.slice(flushedLen).trim()
       if (remaining) await sendToIM(groupPrefix + remaining)
 
-      // Only accumulate history in single-agent mode; in group mode each
-      // agent responds independently to the same snapshot — appending an
-      // assistant message here would cause the next agent's call to end
-      // with an assistant turn, which some models reject (no prefill support).
-      if (respondingIds.length === 1) {
-        messages.push({ role: 'assistant', content: fullText })
-      }
     } else {
       removeMessage(chatId, msgId)
       notifyRenderer('im:agent-stream-end', { chatId, messageId: msgId, removed: true })
@@ -338,7 +329,7 @@ async function runWithBaseConfig(config, chatId, imageAttachment, sendToIM, noti
   const { applyProviderCredsToConfig } = require('../ipc/agentRuntimeUtils')
   applyProviderCredsToConfig(loopConfig, provider)
 
-  const messages = loadMessages(chatId)
+  const messages = loadMessages(chatId).map(({ role, content }) => ({ role, content }))
 
   // Create streaming placeholder on disk + notify UI to create bubble in memory
   const msgId = uuidv4()

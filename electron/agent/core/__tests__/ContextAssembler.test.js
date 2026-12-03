@@ -57,15 +57,56 @@ describe('assemble with eviction (non-anthropic)', () => {
   })
 })
 
-describe('assemble anthropic native', () => {
-  it('reports native strategy and injects no text summary', async () => {
+describe('assemble context before the provider request', () => {
+  it.each(['anthropic', 'openrouter'])('summarizes evicted history for %s before sending', async (providerType) => {
     const deps = baseDeps()
-    const messages = [U(1, 'a'.repeat(40)), A(2, 'b'.repeat(40)), U(3, 'c'.repeat(40)), A(4, 'd'.repeat(40))]
+    const messages = [U(1, 'Early decision'), A(2, 'Earlier answer'), U(3, 'Latest question')]
     const res = await assemble({
       messages, chatId: 'c1', agentKey: '__shared__',
-      modelId: 'claude-x', providerType: 'anthropic', modelContextWindow: 40, ...deps,
+      modelId: 'claude-x', providerType, modelContextWindow: 40, ...deps,
     })
-    expect(res.summaryStrategy).toBe('native')
-    expect(deps.utilityModelCaller).not.toHaveBeenCalled()
+    expect(res.summaryStrategy).toBe('text')
+    expect(res.messages.map(m => m.content)).toEqual(['[Summary of earlier conversation]\nSUM', 'Latest question'])
+    expect(deps.utilityModelCaller).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining('Early decision'),
+    }))
+  })
+
+  it('keeps all earlier turns when no summary is available and they fit in the spare budget', async () => {
+    const deps = baseDeps({ utilityModelCaller: vi.fn(async () => '') })
+    const messages = [U(1, 'a'.repeat(30)), A(2, 'b'.repeat(30)), U(3, 'c'.repeat(60))]
+    const res = await assemble({
+      messages, chatId: 'c1', agentKey: '__shared__',
+      modelId: 'm', providerType: 'openrouter', modelContextWindow: 180, ...deps,
+    })
+    expect(res.messages).toEqual(messages)
+    expect(deps.chatStore.saveRunningSummary).not.toHaveBeenCalled()
+  })
+
+  it('keeps the prior summary and complete recent turns and marks the remaining omission', async () => {
+    const searchFulltext = vi.fn(() => [{ role: 'assistant', content: 'd'.repeat(70) }])
+    const deps = baseDeps({
+      chatStore: {
+        getRunningSummary: () => ({ text: 'OLD', uptoCount: 2 }),
+        saveRunningSummary: vi.fn(),
+        searchFulltext,
+      },
+      utilityModelCaller: vi.fn(async () => { throw new Error('Summary unavailable') }),
+    })
+    const messages = [
+      U(1, 'a'.repeat(70)), A(2, 'a'.repeat(70)),
+      U(3, 'b'.repeat(70)), A(4, 'b'.repeat(70)),
+      U(5, 'c'.repeat(70)), A(6, 'd'.repeat(70)),
+      U(7, 'last question'.padEnd(140, '!')),
+    ]
+    const res = await assemble({
+      messages, chatId: 'c1', agentKey: '__shared__',
+      modelId: 'm', providerType: 'openai', modelContextWindow: 520, ...deps,
+    })
+    expect(res.messages[0].content).toBe('[Summary of earlier conversation]\nOLD')
+    expect(res.messages[1].content).toMatch(/history incomplete/i)
+    expect(res.messages.slice(2)).toEqual(messages.slice(4))
+    expect(deps.chatStore.saveRunningSummary).not.toHaveBeenCalled()
+    expect(searchFulltext).toHaveBeenCalledOnce()
   })
 })

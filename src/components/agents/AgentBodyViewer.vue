@@ -60,23 +60,32 @@
 
             <span v-if="aiError && !readOnly" class="bv-ai-error">{{ aiError }}</span>
 
+            <p v-if="isExternal" class="bv-external-note">{{ t('external.bridgeNote') }}</p>
+
+            <label v-if="isExternal" class="bv-definition-switch">
+              <span>{{ t('external.sendAgentDefinition') }}</span>
+              <input v-model="draftSendAgentDefinition" data-test="send-agent-definition" type="checkbox" role="switch" :disabled="readOnly" />
+              <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+            </label>
+
             <!-- Agent Definition -->
             <div class="bv-field bv-field-grow">
               <div class="bv-field-label-row">
                 <label class="bv-field-label">
                   {{ t('agents.agentDefinition') }}
-                  <span v-if="agentType === 'system' && !readOnly" class="bv-required">*</span>
+                  <span v-if="agentType === 'system' && !isExternal && !readOnly" class="bv-required">*</span>
                 </label>
-                <AppButton v-if="!readOnly" size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'generate'" :disabled="aiWorking || !draftDescription.trim()" @click="generateFromDescription">
+                <AppButton v-if="!readOnly" size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'generate'" :disabled="(isExternal && !draftSendAgentDefinition) || aiWorking || !draftDescription.trim()" @click="generateFromDescription">
                   <svg v-if="!(aiWorking && aiWorkingMode === 'generate')" style="width:11px;height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
                   {{ aiWorking && aiWorkingMode === 'generate' ? '...' : t('agents.rewriteFromDescription') }}
                 </AppButton>
               </div>
-              <div v-if="readOnly" class="bv-readonly-text bv-readonly-multiline bv-readonly-grow">{{ draftPrompt || '—' }}</div>
+              <div v-if="readOnly" class="bv-readonly-text bv-readonly-multiline bv-readonly-grow" :class="{ 'bv-unused': isExternal && !draftSendAgentDefinition }">{{ draftPrompt || '—' }}</div>
               <textarea
                 v-else
                 v-model="draftPrompt"
                 class="bv-textarea bv-textarea-grow"
+                :disabled="isExternal && !draftSendAgentDefinition"
                 :class="{ error: saveError && agentType === 'system' && !draftPrompt.trim() }"
                 :placeholder="agentType === 'system' ? t('agents.systemPromptPlaceholder') : t('agents.userPromptPlaceholder')"
                 spellcheck="false"
@@ -87,7 +96,7 @@
 
             <!-- AI Enhance definition button below definition (not in readonly) -->
             <div v-if="!readOnly" class="bv-ai-btn-row bv-ai-btn-row-end">
-              <AppButton size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'enhance'" :disabled="aiWorking || !draftPrompt.trim()" @click="enhancePrompt">
+              <AppButton size="compact" class="bv-ai-micro" :loading="aiWorking && aiWorkingMode === 'enhance'" :disabled="(isExternal && !draftSendAgentDefinition) || aiWorking || !draftPrompt.trim()" @click="enhancePrompt">
                 <svg v-if="!(aiWorking && aiWorkingMode === 'enhance')" style="width:11px;height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                 {{ aiWorking && aiWorkingMode === 'enhance' ? t('agents.enhancing') : t('agents.aiEnhance') }}
               </AppButton>
@@ -264,6 +273,14 @@
 
                 <!-- Memory (structured cards backed by MemoryStore) -->
                 <div v-if="activePanel === 'memory'" class="bv-detail-body">
+                  <template v-if="isExternal">
+                    <label class="bv-definition-switch">
+                      <span>{{ t('external.sendMemory') }}</span>
+                      <input v-model="draftSendMemory" data-test="send-memory" type="checkbox" role="switch" :disabled="readOnly" />
+                      <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                    </label>
+                    <p class="bv-external-note">{{ t('external.memoryNote') }}</p>
+                  </template>
                   <div v-if="memoryLoading" class="bv-detail-empty">{{ t('common.loading') }}...</div>
                   <template v-else-if="memoryGroups.length > 0">
                     <div v-for="grp in memoryGroups" :key="grp.title" class="bv-mem-section">
@@ -327,7 +344,7 @@
                     </div>
                     <div class="bv-ro-section">
                       <div class="bv-ro-label">{{ t('agents.model') }}</div>
-                      <div class="bv-ro-value">{{ currentModelLabel !== '—' ? currentModelLabel : (locale.value === 'zh' ? '未设置' : 'Not set') }}</div>
+                      <div class="bv-ro-value">{{ isExternal && !draftModelId ? t('external.toolDefault') : currentModelLabel !== '—' ? currentModelLabel : (locale.value === 'zh' ? '未设置' : 'Not set') }}</div>
                     </div>
                   </template>
                   <!-- Editable -->
@@ -347,17 +364,26 @@
                       <label class="bv-field-label">
                         {{ t('agents.model') }}
                         <span v-if="currentModelLabel && currentModelLabel !== '—'" class="bv-model-badge">{{ currentModelLabel }}</span>
-                        <span v-if="!draftModelId || ((draftProvider !== agentProviderId || draftModelId !== agentModelId) && !testModelResult?.ok)" class="bv-model-hint">
+                        <span v-if="!isExternal && (!draftModelId || ((draftProvider !== agentProviderId || draftModelId !== agentModelId) && !testModelResult?.ok))" class="bv-model-hint">
                           <svg style="width:11px;height:11px;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                           {{ !draftModelId ? t('agents.selectModelAndTest') : t('agents.testBeforeSave') }}
                         </span>
                       </label>
+                      <p v-if="isExternal" class="bv-external-model-note">{{ t('external.driverNote', { tool: externalTool(draftProviderType)?.name }) }}</p>
+                      <div v-if="isExternal" class="bv-test-row">
+                        <AppButton size="compact" :loading="modelsLoading" :disabled="modelsLoading" @click="modelsStore.fetchModelsForProvider(draftProviderKey)">{{ t('external.refreshModels') }}</AppButton>
+                        <span v-if="modelsStore.modelFetchErrors?.[draftProviderKey]" class="bv-test-result error" role="status">{{ modelsStore.modelFetchErrors[draftProviderKey] }}</span>
+                      </div>
                       <input v-if="draftProviderType !== 'anthropic'" v-model="modelFilter" type="text" :placeholder="t('agents.searchModels')" class="bv-input bv-input-sm" />
                       <div class="bv-model-list" ref="bvModelListRef">
                         <div v-if="modelsLoading" class="bv-detail-empty">{{ t('common.loading') }}...</div>
+                        <button v-if="isExternal" class="bv-model-item" :class="{ active: !draftModelId }" data-test="tool-default" @click="draftModelId = null; saveError = ''">
+                          <span class="bv-model-item-name">{{ t('external.toolDefault') }}</span>
+                        </button>
                         <button v-for="m in filteredModels" :key="m.id" class="bv-model-item" :class="{ active: draftModelId === m.id, 'bv-model-small-ctx': m.context_length && m.context_length < SMALL_CONTEXT_THRESHOLD }" @click="draftModelId = m.id; saveError = ''; testModelResult = null">
                           <span class="bv-model-item-name">{{ m.name || m.label || m.id }}</span>
                           <span
+                            v-if="!isExternal"
                             class="bv-model-ctx"
                             :class="m.context_length ? 'has-value' : 'is-missing'"
                             v-tooltip="m.context_length ? (m.contextSource === 'catalog' ? t('config.contextFromCatalog') : t('config.contextFromApi')) : t('config.contextUnknown')"
@@ -384,7 +410,7 @@
                         <span>{{ t('agents.smallContextWarning', { size: formatContextWindow(selectedModelContextWindow) }) }}</span>
                       </div>
 
-                      <div class="bv-test-row">
+                      <div v-if="!isExternal" class="bv-test-row">
                         <span v-if="testModelResult?.ok" class="bv-test-result" :class="testModelResult.smallCtx ? 'warn' : 'success'">
                           <svg v-if="!testModelResult.smallCtx" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
                           <svg v-else style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -406,6 +432,13 @@
 
                 <!-- Tools -->
                 <div v-else-if="activePanel === 'tools'" class="bv-detail-body">
+                  <label v-if="isExternal" class="bv-definition-switch">
+                    <span>{{ t('external.sendClanKitTools') }}</span>
+                    <input v-model="draftSendClanKitTools" data-test="send-clankit-tools" type="checkbox" role="switch" :aria-label="t('external.sendClanKitTools')" :disabled="readOnly" />
+                    <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                  </label>
+                  <p v-if="isExternal" class="bv-external-note">{{ t('external.toolsNote') }}</p>
+                  <template v-if="!isExternal || draftSendClanKitTools">
                   <!-- Readonly: only selected items -->
                   <template v-if="readOnly">
                     <div v-if="draftRequiredToolIds.length === 0" class="bv-detail-empty">{{ t('agents.notAssigned') }}</div>
@@ -441,47 +474,77 @@
                       </div>
                     </template>
                   </template>
+                  </template>
                 </div>
 
                 <!-- Skills -->
                 <div v-else-if="activePanel === 'skills'" class="bv-detail-body">
-                  <template v-if="readOnly">
-                    <div v-if="draftRequiredSkillIds.length === 0" class="bv-detail-empty">{{ t('agents.notAssigned') }}</div>
-                    <div v-else class="bv-ro-item-list">
-                      <div v-for="id in draftRequiredSkillIds" :key="id" class="bv-ro-item">
-                        <span class="bv-ro-item-name">{{ availableSkills.find(s => s.id === id)?.name || id }}</span>
-                        <span class="bv-ro-item-desc">{{ availableSkills.find(s => s.id === id)?.summary || '' }}</span>
-                      </div>
-                    </div>
-                  </template>
-                  <template v-else>
-                    <div v-if="availableSkills.length === 0" class="bv-detail-empty">{{ t('agents.noSkillsAvailable') }}</div>
-                    <template v-else>
-                      <div class="bv-cap-toolbar">
-                        <input v-model="capFilter.skills" type="text" :placeholder="t('common.search')" class="bv-input bv-input-sm bv-cap-filter" />
-                        <button class="bv-cap-toggle-btn" @click="toggleSelectAll('skills')">
-                          {{ draftRequiredSkillIds.length === availableSkills.length ? t('common.deselectAll') : t('common.selectAll') }}
-                        </button>
-                      </div>
-                      <div v-if="draftRequiredSkillIds.length > CAP_LIMITS.skills" class="bv-cap-warning">
-                        <svg style="width:13px;height:13px;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                        {{ locale.value === 'zh' ? `已选 ${draftRequiredSkillIds.length} 个技能，超过建议上限 ${CAP_LIMITS.skills}，可能影响准确度并增加 cost` : `${draftRequiredSkillIds.length} skills selected — over the recommended limit of ${CAP_LIMITS.skills}. This may reduce accuracy and increase cost.` }}
-                      </div>
-                      <div class="bv-cap-list">
-                        <label v-for="skill in filteredSkills" :key="skill.id" class="bv-cap-item">
-                          <input type="checkbox" :value="skill.id" v-model="draftRequiredSkillIds" />
-                          <div class="bv-cap-text">
-                            <span class="bv-cap-name">{{ skill.name }}</span>
-                            <span v-if="skill.summary" class="bv-cap-desc">{{ skill.summary }}</span>
-                          </div>
-                        </label>
-                      </div>
+                  <!-- An external member has two skill sources, each with its own switch and list. -->
+                  <component :is="isExternal ? 'section' : 'div'" :class="isExternal ? 'bv-source' : 'bv-source-plain'" :data-test="isExternal ? 'clankit-skills' : null">
+                    <template v-if="isExternal">
+                      <label class="bv-definition-switch bv-source-head">
+                        <span class="bv-source-title">{{ t('external.clankitSkillsTitle') }}<span class="bv-source-count">{{ t('external.assignedCount', { count: draftRequiredSkillIds.length }) }}</span></span>
+                        <input v-model="draftSendClanKitSkills" data-test="send-clankit-skills" type="checkbox" role="switch" :aria-label="t('external.sendClanKitSkills')" :disabled="readOnly" />
+                        <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                      </label>
+                      <p class="bv-external-note">{{ t(draftSendClanKitSkills ? 'external.clankitSkillsHint' : 'external.skillsDisabled') }}</p>
+                      <p v-if="draftSendClanKitSkills && availableSkills.some(skill => skill.id === 'clankit-config-admin')" class="bv-external-note">{{ t('external.adminSkillIncluded') }}</p>
                     </template>
-                  </template>
+                    <template v-if="!isExternal || draftSendClanKitSkills">
+                      <template v-if="readOnly">
+                        <div v-if="draftRequiredSkillIds.length === 0" class="bv-detail-empty">{{ t('agents.notAssigned') }}</div>
+                        <div v-else class="bv-ro-item-list">
+                          <div v-for="id in draftRequiredSkillIds" :key="id" class="bv-ro-item">
+                            <span class="bv-ro-item-name">{{ availableSkills.find(s => s.id === id)?.name || id }}</span>
+                            <span class="bv-ro-item-desc">{{ availableSkills.find(s => s.id === id)?.summary || '' }}</span>
+                          </div>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div v-if="availableSkills.length === 0" class="bv-detail-empty">{{ t('agents.noSkillsAvailable') }}</div>
+                        <template v-else>
+                          <div class="bv-cap-toolbar">
+                            <input v-model="capFilter.skills" type="text" :placeholder="t('common.search')" class="bv-input bv-input-sm bv-cap-filter" />
+                            <button class="bv-cap-toggle-btn" @click="toggleSelectAll('skills')">
+                              {{ draftRequiredSkillIds.length === availableSkills.length ? t('common.deselectAll') : t('common.selectAll') }}
+                            </button>
+                          </div>
+                          <div v-if="draftRequiredSkillIds.length > CAP_LIMITS.skills" class="bv-cap-warning">
+                            <svg style="width:13px;height:13px;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            {{ locale.value === 'zh' ? `已选 ${draftRequiredSkillIds.length} 个技能，超过建议上限 ${CAP_LIMITS.skills}，可能影响准确度并增加 cost` : `${draftRequiredSkillIds.length} skills selected — over the recommended limit of ${CAP_LIMITS.skills}. This may reduce accuracy and increase cost.` }}
+                          </div>
+                          <div class="bv-cap-list">
+                            <label v-for="skill in filteredSkills" :key="skill.id" class="bv-cap-item">
+                              <input type="checkbox" :value="skill.id" v-model="draftRequiredSkillIds" />
+                              <div class="bv-cap-text">
+                                <span class="bv-cap-name">{{ skill.name }}</span>
+                                <span v-if="skill.summary" class="bv-cap-desc">{{ skill.summary }}</span>
+                              </div>
+                            </label>
+                          </div>
+                        </template>
+                      </template>
+                    </template>
+                  </component>
+                  <section v-if="isExternal" class="bv-source" data-test="native-skills">
+                    <label class="bv-definition-switch bv-source-head">
+                      <span class="bv-source-title">{{ t('external.nativeSkillsTitle', { tool: externalTool(draftProviderType)?.name }) }}</span>
+                      <input v-model="draftUseNativeSkills" data-test="use-native-skills" type="checkbox" role="switch" :aria-label="t('external.useNativeSkills')" :disabled="readOnly" />
+                      <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                    </label>
+                    <p v-if="draftUseNativeSkills" class="bv-external-note">{{ t('external.nativeSkillsHint', { tool: externalTool(draftProviderType)?.name }) }}</p>
+                    <NativeSourceList :provider-id="draftProviderKey" kind="skills" :enabled="draftUseNativeSkills" />
+                  </section>
                 </div>
 
                 <!-- Knowledge -->
                 <div v-else-if="activePanel === 'knowledge'" class="bv-detail-body">
+                  <label v-if="isExternal" class="bv-definition-switch">
+                    <span>{{ t('external.sendKnowledge') }}</span>
+                    <input v-model="draftSendKnowledge" data-test="send-knowledge" type="checkbox" role="switch" :disabled="readOnly" />
+                    <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                  </label>
+                  <p v-if="isExternal" class="bv-external-note">{{ t('external.knowledgeNote') }}</p>
                   <template v-if="readOnly">
                     <div v-if="draftRequiredKnowledgeBaseIds.length === 0" class="bv-detail-empty">{{ t('agents.notAssigned') }}</div>
                     <div v-else class="bv-ro-item-list">
@@ -523,6 +586,20 @@
 
                 <!-- MCP -->
                 <div v-else-if="activePanel === 'mcp'" class="bv-detail-body">
+                  <template v-if="isExternal">
+                    <label class="bv-definition-switch">
+                      <span>{{ t('external.sendClanKitMcp') }}</span>
+                      <input v-model="draftSendClanKitMcp" data-test="send-clankit-mcp" type="checkbox" role="switch" :disabled="readOnly" />
+                      <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                    </label>
+                    <label class="bv-definition-switch">
+                      <span>{{ t('external.useNativeMcp') }}</span>
+                      <input v-model="draftUseNativeMcp" data-test="use-native-mcp" type="checkbox" role="switch" :disabled="readOnly" />
+                      <span class="bv-switch-track" aria-hidden="true"><span class="bv-switch-thumb"></span></span>
+                    </label>
+                    <NativeSourceList :provider-id="draftProviderKey" kind="mcp" :enabled="draftUseNativeMcp" />
+                    <p class="bv-external-note">{{ t(draftSendClanKitMcp ? 'external.mcpConnectionUnknown' : 'external.mcpDisabled') }}</p>
+                  </template>
                   <template v-if="readOnly">
                     <div v-if="draftRequiredMcpServerIds.length === 0" class="bv-detail-empty">{{ t('agents.notAssigned') }}</div>
                     <div v-else class="bv-ro-item-list">
@@ -626,7 +703,7 @@
                           class="bv-av-combo-option"
                           :class="{ active: avatarStyleKey === style.key }"
                           @mousedown.prevent="switchAvatarStyle(style.key); avatarComboOpen = false; avatarComboFilter = ''"
-                        ><img :src="getAvatarDataUri(`${style.key}:preview_sample`)" style="width:1.25rem;height:1.25rem;border-radius:50%;flex-shrink:0;" /> {{ t(style.i18nKey) }}</button>
+                        ><img :src="getAvatarStylePreview(style.key)" style="width:1.25rem;height:1.25rem;border-radius:50%;flex-shrink:0;" /> {{ t(style.i18nKey) }}</button>
                         <div v-if="filteredAvatarStyles.length === 0" class="bv-av-combo-empty">No matches</div>
                       </div>
                     </div>
@@ -792,6 +869,7 @@
 </template>
 
 <script setup>
+import NativeSourceList from './NativeSourceList.vue'
 import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue'
 import { useAgentsStore, BUILTIN_SYSTEM_AGENT_ID } from '../../stores/agents'
 import { useModelsStore } from '../../stores/models'
@@ -801,10 +879,11 @@ import { useSkillsStore } from '../../stores/skills'
 import { useMcpStore } from '../../stores/mcp'
 import { useKnowledgeStore } from '../../stores/knowledge'
 import { useI18n } from '../../i18n/useI18n'
-import { getAvatarDataUri, STYLES, generateRandomBatch } from './agentAvatars'
+import { getAvatarDataUri, STYLES, FEATURED_AVATARS, generateRandomBatch } from './agentAvatars'
 import { buildAgentEnhancementPrompt, buildAgentGenerationPrompt, detectAgentLanguage, extractJsonPayload } from '../../utils/agentDefinitionPrompts'
 import AppButton from '../common/AppButton.vue'
 import ComboBox from '../common/ComboBox.vue'
+import { externalTool, isExternalProviderType } from '../../utils/externalAgents'
 
 const props = defineProps({
   agentId:          { type: String, required: true },
@@ -812,6 +891,7 @@ const props = defineProps({
   agentName:        { type: String, default: 'Agent' },
   agentDescription: { type: String, default: '' },
   agentPrompt:      { type: String, default: '' },
+  agentExternalOptions: { type: Object, default: () => ({}) },
   agentProviderId:  { type: String, default: null },
   agentModelId:     { type: String, default: null },
   agentVoiceId:     { type: String, default: null },
@@ -875,10 +955,21 @@ function panelIcon(panel) {
   return map[panel] || '•'
 }
 
+// ── Driver ─────────────────────────────────────────────────────────────────
+const stored = agentsStore.getAgentById?.(props.agentId)
+
 // ── Draft state ────────────────────────────────────────────────────────────
 const draftName        = ref(props.agentName || '')
 const draftDescription = ref(props.agentDescription || '')
 const draftPrompt      = ref(props.agentPrompt || '')
+const draftSendAgentDefinition = ref(props.agentExternalOptions.sendAgentDefinition ?? !props.isNew)
+const draftSendKnowledge = ref(props.agentExternalOptions.sendKnowledge ?? !props.isNew)
+const draftSendMemory = ref(props.agentExternalOptions.sendMemory !== false)
+const draftSendClanKitSkills = ref(props.agentExternalOptions.sendClanKitSkills ?? !props.isNew)
+const draftSendClanKitMcp = ref(props.agentExternalOptions.sendClanKitMcp ?? !props.isNew)
+const draftSendClanKitTools = ref(props.agentExternalOptions.sendClanKitTools ?? !props.isNew)
+const draftUseNativeSkills = ref(props.agentExternalOptions.useNativeSkills !== false)
+const draftUseNativeMcp = ref(props.agentExternalOptions.useNativeMcp !== false)
 const draftAvatar      = ref(props.agentAvatar || null)
 const draftVoiceId     = ref(props.agentVoiceId || getDefaultVoiceForLocale(configStore.config.language))
 
@@ -930,12 +1021,22 @@ const avatarDataUri   = computed(() => getAvatarDataUri(draftAvatar.value))
 const fallbackInitial  = computed(() => (draftName.value || '?').charAt(0).toUpperCase())
 
 // ── Inline avatar picker state ──────────────────────────────────────────────
-const avatarStyles     = STYLES
+const FEATURED_LOGO_AVATARS = FEATURED_AVATARS.filter(avatar => avatar.kind === 'brand')
+const FEATURED_PEOPLE_AVATARS = FEATURED_AVATARS.filter(avatar => avatar.kind !== 'brand')
+const FEATURED_CATEGORY_AVATARS = {
+  featuredPeople: FEATURED_PEOPLE_AVATARS,
+  featuredLogos: FEATURED_LOGO_AVATARS,
+}
+const avatarStyles     = [
+  { key: 'featuredPeople', i18nKey: 'agents.avatarStyleFeaturedPeople' },
+  { key: 'featuredLogos', i18nKey: 'agents.avatarStyleFeaturedLogos' },
+  ...STYLES,
+]
 const avatarComboOpen  = ref(false)
 const avatarComboFilter = ref('')
 const currentAvatarStyleLabel = computed(() => {
-  const s = STYLES.find(s => s.key === avatarStyleKey.value)
-  return s ? t(s.i18nKey) : t(STYLES[0].i18nKey)
+  const s = avatarStyles.find(s => s.key === avatarStyleKey.value)
+  return s ? t(s.i18nKey) : t(avatarStyles[0].i18nKey)
 })
 const avatarComboInputRef = ref(null)
 function delayCloseAvatarCombo() { setTimeout(() => { avatarComboOpen.value = false }, 150) }
@@ -946,17 +1047,25 @@ function toggleAvatarCombo() {
 
 const filteredAvatarStyles = computed(() => {
   const q = avatarComboFilter.value.toLowerCase()
-  if (!q) return STYLES
-  return STYLES.filter(s => t(s.i18nKey).toLowerCase().includes(q) || s.key.toLowerCase().includes(q))
+  if (!q) return avatarStyles
+  return avatarStyles.filter(s => t(s.i18nKey).toLowerCase().includes(q) || s.key.toLowerCase().includes(q))
 })
+function getAvatarStylePreview(styleKey) {
+  const avatar = FEATURED_CATEGORY_AVATARS[styleKey]?.[0]
+  return getAvatarDataUri(avatar?.id || `${styleKey}:preview_sample`)
+}
 const avatarBatchCache = new Map()
-const avatarStyleKey   = ref(STYLES[0].key)
+const currentAvatarId = draftAvatar.value || ''
+const initialAvatarStyleKey = currentAvatarId.startsWith('featured:')
+  ? (FEATURED_LOGO_AVATARS.some(avatar => avatar.id === currentAvatarId) ? 'featuredLogos' : 'featuredPeople')
+  : (currentAvatarId.startsWith('data:') ? 'featuredPeople' : (currentAvatarId.includes(':') ? currentAvatarId.split(':')[0] : 'featuredPeople'))
+const avatarStyleKey   = ref(initialAvatarStyleKey)
 const avatarPage       = ref(0)
 const AVATAR_PAGE_SIZE = 24
 
 function getAvatarBatch(styleKey) {
   if (!avatarBatchCache.has(styleKey)) {
-    avatarBatchCache.set(styleKey, generateRandomBatch(120, styleKey))
+    avatarBatchCache.set(styleKey, FEATURED_CATEGORY_AVATARS[styleKey] || generateRandomBatch(120, styleKey))
   }
   return avatarBatchCache.get(styleKey)
 }
@@ -1203,7 +1312,10 @@ const activeProviderOptions = computed(() => {
   })
 })
 
-const initProvider  = props.agentProviderId || configStore.activeProviders[0] || ''
+// A new agent starts on a provider ClanKit calls itself; an external tool is something to choose.
+const initProvider  = props.agentProviderId ||
+  configStore.activeProviders.find(id => !isExternalProviderType(resolveProvider(id)?.type)) ||
+  configStore.activeProviders[0] || ''
 const draftProvider = ref(initProvider)
 const draftModelId  = ref(props.agentModelId || null)
 const modelFilter   = ref('')
@@ -1225,11 +1337,16 @@ const draftProviderType = computed(() => {
   return provider?.type || draftProvider.value || ''
 })
 
+const isExternal = computed(() => props.agentType === 'system' && isExternalProviderType(draftProviderType.value))
 // Use provider instance ID for cache lookup, fall back to type
 const draftProviderKey = computed(() => {
   const provider = resolvedDraftProvider.value
   return provider?.id || draftProviderType.value
 })
+
+watch(draftProviderKey, key => {
+  if (isExternal.value && key && !props.readOnly) modelsStore.fetchModelsForProvider?.(key)
+}, { immediate: true })
 
 const availableProviderModels = computed(() => modelsStore.getModelsForProvider(draftProviderKey.value))
 
@@ -1260,6 +1377,7 @@ async function testModelConnection() {
   testModelResult.value = null
   try {
     const res = await window.electronAPI.testProvider({
+      providerId: provider.id,
       provider: provider.type,
       apiKey: provider.apiKey,
       baseURL: provider.baseURL,
@@ -1337,7 +1455,7 @@ function formatContextWindow(n) {
 }
 
 const currentModelLabel = computed(() => {
-  if (!draftModelId.value) return '—'
+  if (!draftModelId.value) return isExternal.value ? t('external.toolDefault') : '—'
   const models = availableProviderModels.value
   const m = models.find(x => x.id === draftModelId.value)
   return m?.name || m?.label || draftModelId.value
@@ -1455,6 +1573,7 @@ async function surpriseMe() {
     const res = await window.electronAPI.enhancePrompt({
       prompt,
       config,
+      agentId: props.agentId,
       agentName: draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1500,6 +1619,7 @@ async function generateFromDescription() {
     const res = await window.electronAPI.enhancePrompt({
       prompt,
       config,
+      agentId: props.agentId,
       agentName: existingName || draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1621,6 +1741,7 @@ async function enhanceDescription() {
     const res = await window.electronAPI.enhancePrompt({
       prompt,
       config,
+      agentId: props.agentId,
       agentName: draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1652,6 +1773,7 @@ async function enhancePrompt() {
         prompt: draftPrompt.value,
       }),
       config,
+      agentId: props.agentId,
       agentName: draftName.value || '',
       language: lang === 'Chinese' ? 'zh' : 'en',
     })
@@ -1683,7 +1805,7 @@ function saveAll() {
     saveError.value = t('agents.nameTooLong')
     return
   }
-  if (!draftPrompt.value) {
+  if (!draftPrompt.value && !isExternal.value) {
     saveError.value = t('agents.promptRequired')
     return
   }
@@ -1696,7 +1818,7 @@ function saveAll() {
     saveError.value = t('agents.avatarRequired', 'Please select an avatar')
     return
   }
-  if (props.agentType === 'system') {
+  if (props.agentType === 'system' && !isExternal.value) {
     if (!draftProvider.value) {
       activePanel.value = 'model'
       saveError.value = t('agents.providerRequired')
@@ -1755,9 +1877,12 @@ function saveAll() {
     avatar:      draftAvatar.value,
     description: draftDescription.value,
     prompt:      draftPrompt.value,
+    ...(isSystemAgent && !(props.isNew && !isExternal.value) ? { externalOptions: { ...props.agentExternalOptions, sendAgentDefinition: draftSendAgentDefinition.value, sendKnowledge: draftSendKnowledge.value, sendMemory: draftSendMemory.value, sendClanKitSkills: draftSendClanKitSkills.value, sendClanKitMcp: draftSendClanKitMcp.value, sendClanKitTools: draftSendClanKitTools.value, useNativeMcp: draftUseNativeMcp.value, useNativeSkills: draftUseNativeSkills.value } } : {}),
     providerId:  isSystemAgent ? draftProvider.value : null,
     modelId:     isSystemAgent ? (draftModelId.value || null) : null,
     voiceId:     draftVoiceId.value,
+    ...(isSystemAgent ? {
+    } : {}),
     requiredToolIds:          draftRequiredToolIds.value || [],
     requiredSkillIds:         draftRequiredSkillIds.value || [],
     requiredMcpServerIds:     draftRequiredMcpServerIds.value || [],
@@ -1780,6 +1905,23 @@ function saveAll() {
 </script>
 
 <style scoped>
+.bv-unused { opacity: 0.5; }
+.bv-definition-switch { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; font-family: 'Inter', sans-serif; font-size: var(--fs-secondary); font-weight: 600; color: #FFFFFF; cursor: pointer; }
+.bv-definition-switch input { position: absolute; opacity: 0; width: 0.0625rem; height: 0.0625rem; margin: 0; pointer-events: none; }
+.bv-switch-track { position: relative; flex-shrink: 0; width: 2.375rem; height: 1.375rem; border-radius: var(--radius-full); background: #2A2A2A; border: 1px solid #4B5563; transition: background 0.2s; }
+.bv-switch-thumb { position: absolute; top: 0.0625rem; left: 0.0625rem; width: 1.125rem; height: 1.125rem; border-radius: var(--radius-full); background: #9CA3AF; box-shadow: 0 1px 3px rgba(0,0,0,0.3); transition: transform 0.2s, background 0.2s; }
+.bv-definition-switch input:checked + .bv-switch-track { background: #FFFFFF; border-color: #FFFFFF; }
+.bv-definition-switch input:checked + .bv-switch-track .bv-switch-thumb { transform: translateX(1rem); background: #0F0F0F; }
+.bv-definition-switch input:focus-visible + .bv-switch-track { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+.bv-definition-switch input:disabled + .bv-switch-track { opacity: 0.4; }
+.bv-source-plain { display: contents; }
+.bv-source { display: flex; flex-direction: column; gap: 0.5rem; flex-shrink: 0; padding: 0.75rem; border: 1px solid #2A2A2A; border-radius: var(--radius-md); background: #141414; }
+.bv-source .bv-cap-list { flex: none; max-height: 16rem; margin-bottom: 0; }
+.bv-source-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; min-width: 0; }
+.bv-source-count { font-size: var(--fs-caption); font-weight: 500; color: #9CA3AF; }
+.bv-external-model-note { margin: 0; font-size: var(--fs-small); color: #9CA3AF; line-height: 1.5; }
+.bv-external-note { margin: 0; font-size: var(--fs-small); color: #9CA3AF; line-height: 1.5; }
+.bv-textarea:disabled { opacity: 0.5; cursor: not-allowed; }
 /* ── Backdrop & modal ─────────────────────────────────────────────────────── */
 .bv-backdrop {
   position: fixed;
@@ -1882,7 +2024,7 @@ function saveAll() {
 
 /* Fields */
 .bv-field { display: flex; flex-direction: column; gap: 0.3125rem; }
-.bv-field-grow { flex: 1; min-height: 0; }
+.bv-field-grow { flex: 1 0 auto; min-height: 10rem; }
 
 .bv-field-label-row {
   display: flex;

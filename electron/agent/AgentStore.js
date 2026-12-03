@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS agents (
   -- speaking agents only see facts about the user (name, role, location,
   -- key relations, recent context) — never the user's internal language
   -- DNA / decision instincts. Generated at save / import / regen time.
-  identity_card               TEXT
+  identity_card               TEXT,
+  external_options            TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_agents_kind ON agents(kind);
 
@@ -92,6 +93,13 @@ function deserializeIds(json) {
   }
 }
 
+function deserializeOptions(json) {
+  try {
+    const value = JSON.parse(json || '{}')
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch { return {} }
+}
+
 function rowToAgent(row) {
   if (!row) return null
   return {
@@ -117,6 +125,7 @@ function rowToAgent(row) {
     marketplaceVersion: row.marketplace_version || null,
     marketplaceSignature: row.marketplace_signature || null,
     identityCard: row.identity_card || null,
+    externalOptions: deserializeOptions(row.external_options),
   }
 }
 
@@ -144,6 +153,7 @@ function agentToRow(a) {
     marketplace_version: a.marketplaceVersion ?? null,
     marketplace_signature: a.marketplaceSignature || null,
     identity_card: a.identityCard || null,
+    external_options: JSON.stringify(a.externalOptions && typeof a.externalOptions === 'object' && !Array.isArray(a.externalOptions) ? a.externalOptions : {}),
   }
 }
 
@@ -182,6 +192,9 @@ class AgentStore {
       if (!cols.includes('identity_card')) {
         db.exec('ALTER TABLE agents ADD COLUMN identity_card TEXT')
         logger.info('[AgentStore] migrated: added identity_card column to agents')
+      }
+      if (!cols.includes('external_options')) {
+        db.exec("ALTER TABLE agents ADD COLUMN external_options TEXT NOT NULL DEFAULT '{}'")
       }
     } catch (err) {
       logger.warn('[AgentStore] schema migration check failed:', err.message)
@@ -233,7 +246,7 @@ class AgentStore {
         category_ids, required_tool_ids, required_skill_ids,
         required_mcp_server_ids, required_knowledge_base_ids,
         marketplace_id, marketplace_version, marketplace_signature,
-        identity_card
+        identity_card, external_options
       ) VALUES (
         @id, @kind, @name, @avatar, @description, @prompt,
         @provider_id, @model_id, @voice_id, @is_default, @is_builtin,
@@ -241,7 +254,7 @@ class AgentStore {
         @category_ids, @required_tool_ids, @required_skill_ids,
         @required_mcp_server_ids, @required_knowledge_base_ids,
         @marketplace_id, @marketplace_version, @marketplace_signature,
-        @identity_card
+        @identity_card, @external_options
       )
       ON CONFLICT(id) DO UPDATE SET
         kind=excluded.kind, name=excluded.name, avatar=excluded.avatar,
@@ -257,7 +270,8 @@ class AgentStore {
         marketplace_id=excluded.marketplace_id,
         marketplace_version=excluded.marketplace_version,
         marketplace_signature=excluded.marketplace_signature,
-        identity_card=excluded.identity_card
+        identity_card=excluded.identity_card,
+        external_options=excluded.external_options
     `).run(r)
   }
 

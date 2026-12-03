@@ -2,6 +2,11 @@ import { describe, it, expect } from 'vitest'
 import { mergeContextMetrics } from '../contextMetricsMerge'
 
 describe('mergeContextMetrics', () => {
+  it('updates external context occupancy without replacing known token counts', () => {
+    const existing = { inputTokens: 100, outputTokens: 20, effectiveInputTokens: 200 }
+    expect(mergeContextMetrics(existing, { effectiveInputTokens: 300, maxTokens: 1000, percentage: 30 }))
+      .toEqual({ ...existing, effectiveInputTokens: 300, maxTokens: 1000, percentage: 30 })
+  })
   it('returns incoming when there is no existing', () => {
     const incoming = { inputTokens: 100, outputTokens: 50, maxTokens: 1000, percentage: 10 }
     expect(mergeContextMetrics(null, incoming)).toEqual(incoming)

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ClanKit · Evaluation Observatory</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21v-7h4v7zM10 21V9h4v12zM17 21V3h4v18z"/></svg>
+      <div>ClanKit<small>Evaluation Observatory</small></div>
+    </div>
+    <nav>
+      <a href="#overview" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20h16M8 16v-5M12 16V7M16 16v-7"/></svg>Dashboard</a>
+      <a id="langfuseLink" target="_blank" rel="noopener" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>Traces (Langfuse)</a>
+    </nav>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+
+  <main>
+    <header class="head" id="overview">
+      <div>
+        <h1>ClanKit Evaluation Observatory</h1>
+        <p id="subtitle"></p>
+      </div>
+      <span class="badge" id="snapshotBadge"></span>
+    </header>
+
+    <label class="suite-control">Suite <select id="suiteSet" aria-label="Suite"></select></label>
+
+    <div id="empty" class="card empty" hidden></div>
+
+    <div id="content">
+      <div class="meta">
+        <div class="picker-control"><span>Experiment</span>
+          <details id="picker"><summary id="pickerLabel"></summary><div id="pickerList" class="card"></div></details>
+        </div>
+        <dl id="metaFields"></dl>
+      </div>
+
+      <section class="card kpis" id="kpis"></section>
+
+      <section class="card scorecard" id="scorecardCard">
+        <h2>Scorecard</h2>
+        <p class="sub">Cases passed. Tick more experiments in the list below to compare them.</p>
+        <div id="scorecard" class="table-wrap"></div>
+      </section>
+
+      <section class="charts" id="charts">
+        <article class="card trend">
+          <div class="trend-head">
+            <h2>Pass rate trend</h2>
+            <div class="legend" id="trendLegend"></div>
+          </div>
+          <div class="trend-tools">
+            <p class="sub" id="trendSub"></p>
+            <div class="range">
+              <div class="segments" id="rangeButtons" role="group" aria-label="Time range">
+                <button type="button" data-range="1">24 hours</button>
+                <button type="button" data-range="7">7 days</button>
+                <button type="button" data-range="30">30 days</button>
+                <button type="button" data-range="90">90 days</button>
+                <button type="button" data-range="0">All</button>
+                <button type="button" data-range="custom">Custom</button>
+              </div>
+              <div class="custom" id="customRange" hidden>
+                <label>From <input type="date" id="from"></label>
+                <label>To <input type="date" id="to"></label>
+              </div>
+            </div>
+          </div>
+          <div id="trend" class="plot"></div>
+          <div class="seams" id="trendSeams"></div>
+        </article>
+        <div class="rail">
+          <article class="card dims"><h2>Dimension pass rate</h2><div id="dimensions"></div></article>
+          <div class="pair">
+            <article class="card"><h2>Pass / fail</h2><div id="donut"></div></article>
+            <article class="card"><h2>Execution summary</h2><ul id="summary"></ul></article>
+          </div>
+        </div>
+      </section>
+
+      <section class="compare" id="compare" hidden>
+        <article class="card summary"><h2>Experiment comparison</h2><p class="sub">Changes are measured against the oldest selected experiment.</p><div id="compareSetup"></div><div id="compareSummary" class="table-wrap"></div></article>
+        <article class="card"><h2>Pass rate by category</h2><div id="compareSuites"></div></article>
+        <article class="card"><h2>Pass rate by dimension</h2><div id="compareDimensions"></div></article>
+      </section>
+
+      <section class="columns" id="columns">
+        <div class="card experiments">
+          <h2 id="experimentsTitle">Experiments</h2>
+          <input id="experimentSearch" type="search" placeholder="Search experiments…" aria-label="Search experiments">
+          <div class="scroll"><table>
+            <thead><tr><th></th><th>Experiment</th><th class="num">Pass rate</th><th class="num">Created ↓</th></tr></thead>
+            <tbody id="experimentList"></tbody>
+          </table></div>
+          <p class="sub">Tick up to three experiments to compare them.</p>
+        </div>
+        <div class="card cases" id="cases">
+          <div class="cases-head">
+            <h2 id="casesTitle"></h2>
+            <input id="query" type="search" placeholder="Search case ID or content…" aria-label="Search cases">
+          </div>
+          <div class="filters">
+            <select id="diff" aria-label="Difference" hidden>
+              <option value="">All cases</option>
+              <option value="changed">Changed results only</option>
+              <option value="failing">Failing in all selected</option>
+            </select>
+            <select id="status" aria-label="Status">
+              <option value="">All results</option>
+              <option value="pass">Passed</option>
+              <option value="fail">Failed (incl. critical)</option>
+              <option value="critical">Critical failures</option>
+            </select>
+            <select id="suite" aria-label="Category"></select>
+            <select id="dimension" aria-label="Failed dimension"></select>
+            <span class="sub" id="casesSub"></span>
+          </div>
+          <div class="table-wrap"><table><thead id="caseHead"></thead><tbody id="caseRows"></tbody></table></div>
+          <div class="pager">
+            <span id="caseCount"></span>
+            <div id="pages"></div>
+            <select id="pageSize" aria-label="Cases per page">
+              <option value="10" selected>10 per page</option>
+              <option value="20">20 per page</option>
+              <option value="50">50 per page</option>
+            </select>
+          </div>
+        </div>
+        <aside class="card drawer" id="drawer" hidden aria-label="Case details"></aside>
+      </section>
+
+      <section class="diagnostics" id="diagnostics">
+        <article class="card wide"><h2>Changes since the previous experiment</h2><p class="sub" id="changesSub"></p><div id="changes"></div></article>
+        <article class="card wide gaps"><h2>Known gaps</h2><p class="sub" id="gapsSub"></p><div id="gapsTable" class="table-wrap"></div></article>
+      </section>
+    </div>
+  </main>
+  <div id="tooltip" role="status" hidden></div>
+
+  <script src="../suites/index.js"></script>
+  <!-- Suites kept only on this machine; the file is absent elsewhere. -->
+  <script src="../suites/index.local.js"></script>
+  <script src="metrics.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -22,11 +22,16 @@ const winRef = require('../lib/windowRef')
 const memHelpers = require('../lib/memoryHelpers')
 const { AgentLoop } = require('../agent/agentLoop')
 const { sliceFromLastCompaction } = require('../agent/messageConverter')
+const { recentUserTexts } = require('../agent/replyLanguage')
 const { mcpManager } = require('../agent/mcp/McpManager')
 const { MemoryExtractor } = require('../agent/core/MemoryExtractor')
 
 const { HistoryIndex } = require('../memory/HistoryIndex')
 const { accumulateUsage } = require('./store')
+const { externalSettings, isExternalAgent, assertBuiltinRuntime, runExternalMember, runExternalCompact, steerMember, externalRefusal } = require('./externalTurn')
+const { isTaskProvider } = require('../agent/modelTasks/textTask')
+const { utilityUsage } = require('../agent/core/utilityUsage')
+const { buildExtractionInput } = require('../agent/core/memoryWindow')
 const { getInstance: getChatStore } = require('../chat/ChatStore')
 const { queryRAG } = require('./knowledge')
 const { createChunkAccumulator } = require('../agent/chunkAccumulator')
@@ -80,7 +85,25 @@ const activeLoops = new Map()          // chatId -> AgentLoop
 const activeLoopMeta = new Map()       // same key as activeLoops → { chatId, agentId, agentName, isGroup }
 const pendingStops = new Set()         // chatIds where stop was requested before loop existed
 const lastContextSnapshots = new Map() // chatId -> snapshot
-const chatLoadedSkills = new Map()     // chatId -> Map(skillId -> content) — persists load_skill results across turns
+const chatLoadedSkills = new Map()     // chatId -> Map(agentId -> Map(skillId -> content))
+// External members take part in ClanKit memory unless their access is off.
+const _usesMemory = run => !run.external || !!run.externalMemory
+
+/** Facts waiting for the user's confirmation, as an instruction for one reply; they are asked once. */
+function _takePendingMemory(chatId) {
+  const pending = pendingMemoryFacts.get(chatId)
+  if (!pending?.length) return null
+  pendingMemoryFacts.delete(chatId)
+  return [
+    '[MEMORY PENDING CONFIRMATION]',
+    'The following facts were observed but need user confirmation.',
+    'At an appropriate moment, naturally ask the user if they want you to remember them.',
+    'If confirmed, call update_memory. Do not be abrupt — integrate naturally.',
+    ...pending.map(p => `- [${p.section}] ${p.entry} (for ${p.target})`),
+    '[/MEMORY PENDING CONFIRMATION]',
+  ].join('\n')
+}
+
 const lastExtractedMsgCount = new Map() // chatId -> message count at last extraction
 const pendingMemoryFacts = new Map()    // chatId -> Array of pending fact objects (medium-confidence)
 // Live chat permission state — Map(chatId → { chatMode, chatAllowList }). Refreshed
@@ -157,9 +180,12 @@ function _buildSkillInjectionMessages(loadedSkills) {
  * Mutates the runs in-place.
  */
 function _injectSkillsIntoRuns(agentRuns, loadedSkills) {
-  const skillMessages = _buildSkillInjectionMessages(loadedSkills)
-  if (skillMessages.length === 0) return
   for (const run of agentRuns) {
+    const agentSkills = loadedSkills?.get(run.agentId)
+    const allowedIds = new Set((run.enabledSkills || []).map(skill => skill.id))
+    const allowedSkills = new Map([...((agentSkills instanceof Map) ? agentSkills : [])]
+      .filter(([id]) => allowedIds.has(id)))
+    const skillMessages = _buildSkillInjectionMessages(allowedSkills)
     if (run.messages) {
       run.messages = [...skillMessages, ...run.messages]
     }
@@ -188,7 +214,7 @@ function readMemoryFileSync(agentId, agentType) {
  * Medium-confidence (0.5–0.8): stored as pending facts for conversational confirmation.
  * Low-confidence (<0.5): discarded (filtered out in MemoryExtractor).
  */
-async function runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants) {
+async function runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants, sinceCount = 0) {
   try {
     // Use the globally configured utility model — supports all providers.
     const um = config.utilityModel
@@ -196,46 +222,34 @@ async function runMemoryExtraction(event, chatId, messages, config, agentPrompts
       logger.debug('[Memory] skip: utility model not configured', { chatId })
       return
     }
-    const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey) {
+    const providerCfg = (config.providers || []).find(p => p.id === um.provider) || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+    const providerType = providerCfg?.type || um.provider
+    const externalTask = isTaskProvider({ type: providerType })
+    if (!externalTask && !providerCfg?.apiKey) {
       logger.debug('[Memory] skip: provider missing apiKey', { chatId, provider: um.provider })
       return
     }
-    if (!providerCfg?.baseURL && um.provider !== 'google') {
+    if (!externalTask && !providerCfg?.baseURL && providerType !== 'google') {
       logger.debug('[Memory] skip: provider missing baseURL', { chatId, provider: um.provider })
       return
     }
 
     logger.debug('[Memory] start', { chatId, provider: um.provider, model: um.model, msgCount: messages?.length })
 
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
     const extractor = new MemoryExtractor({
       model:        um.model,
       apiKey:       providerCfg.apiKey,
       baseURL:      providerCfg.baseURL,
       isOpenAI,
-      directAuth:   isOpenAI && um.provider !== 'openai',
-      providerType: um.provider,
+      directAuth:   isOpenAI && providerType !== 'openai',
+      providerType,
+      textCaller:   externalTask ? _organizingCaller(config, chatId) : null,
     })
 
-    // Extract last user message + last assistant response
-    const reversed = [...messages].reverse()
-    const lastUser = reversed.find(m => m.role === 'user')
-    const lastAssistant = reversed.find(m => m.role === 'assistant')
-    if (!lastUser || !lastAssistant) {
-      logger.debug('[Memory] skip: no user+assistant pair', { chatId })
-      return
-    }
-
-    const lastUserText = typeof lastUser.content === 'string'
-      ? lastUser.content
-      : (Array.isArray(lastUser.content) ? lastUser.content.filter(b => b.type === 'text').map(b => b.text).join(' ') : '')
-    const lastAssistantText = typeof lastAssistant.content === 'string'
-      ? lastAssistant.content
-      : (Array.isArray(lastAssistant.content) ? lastAssistant.content.filter(b => b.type === 'text').map(b => b.text).join(' ') : '')
-
-    if (!lastUserText.trim() || !lastAssistantText.trim()) {
-      logger.debug('[Memory] skip: empty text', { chatId })
+    const { user: userText, assistant: assistantText } = buildExtractionInput(messages, sinceCount)
+    if (!userText || !assistantText) {
+      logger.debug('[Memory] skip: no user+assistant text', { chatId })
       return
     }
 
@@ -256,8 +270,8 @@ async function runMemoryExtraction(event, chatId, messages, config, agentPrompts
     const systemMemoryContent = readMemoryFileSync(systemAgentId, 'system')
 
     const suggestions = await extractor.extract({
-      lastUserMessage: lastUserText,
-      lastAssistantMessage: lastAssistantText,
+      lastUserMessage: userText,
+      lastAssistantMessage: assistantText,
       userMemoryContent,
       systemMemoryContent,
       userAgentId,
@@ -326,12 +340,10 @@ async function _runStartupIndexRecovery() {
     logger.debug('[Startup] checking for unindexed chats', { total: chatsIndex.length })
 
     for (const meta of chatsIndex) {
-      const agentId = meta.systemAgentId
-      if (!agentId) continue
-
+      const agentIds = require('../memory/historyAgentIds').historyAgentIds(meta)
       const chatIndexer = new HistoryIndex(ds.paths().AGENT_MEMORY_DIR)
-      const indexed     = chatIndexer.getIndexedChatIds(agentId)
-      if (indexed.has(meta.id)) continue
+      const missing = agentIds.filter(id => !chatIndexer.getIndexedChatIds(id).has(meta.id))
+      if (!missing.length) continue
 
       // Yield to event loop between each chat to stay non-blocking
       await new Promise(resolve => setImmediate(resolve))
@@ -339,7 +351,7 @@ async function _runStartupIndexRecovery() {
       try {
         const messages = chatStore.getMessages(meta.id)
         if (messages && messages.length > 0) {
-          chatIndexer.indexChat(meta.id, messages, agentId)
+          for (const agentId of missing) chatIndexer.indexChat(meta.id, messages, agentId)
         }
       } catch (err) {
         logger.error('[Startup] failed to index chat', { chatId: meta.id, error: err.message })
@@ -372,7 +384,7 @@ function _classifyError(err) {
 // ── Provider credential helpers (mirrors useAgentCollaboration.js) ─────────────
 
 function _filterByRequired(items, requiredIds) {
-  if (!requiredIds || requiredIds.length === 0) return items
+  if (!requiredIds || requiredIds.length === 0) return []
   return (items || []).filter(item => requiredIds.includes(item.id))
 }
 
@@ -488,45 +500,66 @@ function _fallbackContextWindow(modelId, providerType) {
 
 // One-shot utility-model text caller for self-built summarization. Mirrors the
 // agent:enhance-prompt resolution. Returns async ({ system, prompt }) => string.
-function _buildUtilityModelCaller(config) {
-  return async ({ system, prompt }) => {
+function _buildUtilityModelCaller(config, chatId) {
+  // Summaries cost tokens too, so they count toward the chat that asked for them.
+  const record = response => { accumulateUsage(chatId, utilityUsage(response)).catch(() => {}) }
+  return async ({ system, prompt, timeoutMs, requireComplete = false }) => {
     let um = (config.utilityModel?.provider && config.utilityModel?.model) ? config.utilityModel : null
     if (!um) {
       const active = (config.providers || []).filter(p => p.apiKey)
       const fb = active.find(p => p.type === 'google' || p.baseURL) || active[0]
       if (!fb) throw new Error('no utility model available')
       const map = { anthropic: 'claude-haiku-4-5-20251001', openrouter: 'openai/gpt-4o-mini', openai_official: 'gpt-4o-mini', deepseek: 'deepseek-chat', google: 'gemini-2.0-flash' }
-      um = { provider: fb.type, model: fb.selectedModel || map[fb.type] || fb.type, _fallbackProviderCfg: fb }
+      um = { provider: fb.type, model: fb.type === 'openai_chatgpt' ? fb.model : (fb.selectedModel || map[fb.type] || fb.type), _fallbackProviderCfg: fb }
     }
-    const pc = um._fallbackProviderCfg || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+    const providers = config.providers || []
+    const pc = um._fallbackProviderCfg || providers.find(p => p.id === um.provider) || providers.find(p => p.type === um.provider && p.apiKey)
+    if (isTaskProvider(pc)) {
+      const ordered = [pc, ...providers.filter(p => p !== pc)]
+      return require('../agent/modelTasks/textTask').runExternalTextTask({ system, prompt, model: um.model, timeoutMs, config: { ...config, providers: ordered } })
+    }
     if (!pc?.apiKey) throw new Error(`utility provider ${um.provider} missing apiKey`)
+    const providerType = pc.type || um.provider
     const maxTokens = Math.min(config.maxOutputTokens || 2048, 2048)
 
-    if (um.provider === 'google') {
+    if (providerType === 'google') {
       const { GoogleGenAI } = require('@google/genai')
       const gc = new GoogleGenAI({ apiKey: pc.apiKey })
       const resp = await gc.models.generateContent({ model: um.model, contents: `${system}\n\n${prompt}` })
+      record(resp)
+      if (requireComplete && resp.candidates?.[0]?.finishReason !== 'STOP') throw new Error('The utility model did not finish the summary')
       return resp.candidates?.[0]?.content?.parts?.[0]?.text || ''
     }
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter'
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter'
     if (isOpenAI) {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const oai = new OpenAIClient({
         openaiApiKey: pc.apiKey, openaiBaseURL: pc.baseURL.replace(/\/+$/, ''), customModel: um.model,
         _resolvedProvider: 'openai', defaultProvider: 'openai', _scenario: 'context-summary',
-        ...(um.provider !== 'openai' ? { _directAuth: true } : {}), provider: { type: um.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}), provider: { type: providerType },
       })
       const r = await oai.getClient().chat.completions.create({
         model: um.model, ...oai.tokenLimit(maxTokens),
         messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       })
+      record(r)
+      if (requireComplete && r.choices?.[0]?.finish_reason !== 'stop') throw new Error('The utility model did not finish the summary')
       return r.choices?.[0]?.message?.content || ''
     }
     const { AnthropicClient } = require('../agent/core/AnthropicClient')
     const client = new AnthropicClient({ apiKey: pc.apiKey, baseURL: pc.baseURL.replace(/\/+$/, ''), customModel: um.model, _scenario: 'context-summary' }).getClient()
     const r = await client.messages.create({ model: um.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: prompt }] })
+    record(r)
+    if (requireComplete && r.stop_reason !== 'end_turn') throw new Error('The utility model did not finish the summary')
     return r.content.filter(b => b.type === 'text').map(b => b.text).join('')
   }
+}
+
+// Memory work reads a lot and nobody waits on it, so an external tool gets plenty of time.
+const ORGANIZE_TIMEOUT_MS = 10 * 60 * 1000
+function _organizingCaller(config, chatId) {
+  const call = _buildUtilityModelCaller(config, chatId)
+  return request => call({ ...request, timeoutMs: ORGANIZE_TIMEOUT_MS })
 }
 
 // Persist a learned context window into config.providers[].modelSettings[modelId].
@@ -552,7 +585,7 @@ function _buildPersistLearnedWindow(providerType) {
 function _attachContextDeps(loopConfig, fullConfig) {
   try {
     loopConfig.chatStore = getChatStore(ds.paths().DATA_DIR)
-    loopConfig.utilityModelCaller = _buildUtilityModelCaller(fullConfig)
+    loopConfig.utilityModelCaller = _buildUtilityModelCaller(fullConfig, loopConfig.chatId)
     const pType = loopConfig.provider?.type || loopConfig._resolvedProvider
       || loopConfig.defaultProvider || fullConfig.defaultProvider
     loopConfig.persistLearnedWindow = _buildPersistLearnedWindow(pType)
@@ -569,22 +602,218 @@ function _buildUserAgentPrompt(usrAgent) {
   return parts.length > 0 ? parts.join('\n\n') : null
 }
 
+/** The owner's persona in this chat. */
+function _userPersona(agents = [], chatMeta = {}) {
+  return chatMeta.userAgentId
+    ? agents.find(agent => agent.id === chatMeta.userAgentId) || null
+    : agents.find(agent => agent.type === 'user' && agent.isDefault) || null
+}
+
+/** Whose memory an external member uses, and the profile of the person it talks with. */
+function _externalPrompts(agentId, agents, chatMeta) {
+  const user = chatMeta.externalUserId ? null : _userPersona(agents, chatMeta)
+  return {
+    systemAgentId: agentId,
+    userAgentId: chatMeta.externalUserId || user?.id || '__default_user__',
+    userAgentName: user?.name || null,
+    userAgentDescription: user?.description || null,
+    userIdentityCard: user?.identityCard || null,
+  }
+}
+
+/** Everything one agent is given for a turn: prompts, capabilities and its view of the history. */
+function _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allData) {
+  const { agents, mcpServers, tools, knowledgeCfg, enabledSkills } = allData
+  const agentsById = Object.fromEntries((agents || []).map(a => [a.id, a]))
+  const pid = agent.id
+
+  // A sender from outside the app is not the owner: none of the owner's profile goes along.
+  const externalUserId = targetChatMeta.externalUserId || null
+  const usrAgent = externalUserId ? null : _userPersona(agents, targetChatMeta)
+  const userAgentPrompt = externalUserId ? '' : _buildUserAgentPrompt(usrAgent)
+
+  const otherParticipants = (groupIds || [])
+    .filter(id => id !== pid)
+    .map(id => {
+      const p = agentsById[id]
+      return { id, name: p?.name || 'Unknown', description: p?.description || '', prompt: p?.prompt || '' }
+    })
+
+  // Handover note for user-agent switches
+  const prevUsrIds = new Set()
+  const curUsrId = usrAgent?.id || null
+  for (const m of (externalUserId ? [] : rawMessages)) {
+    const mid = m.userAgentId || m._userAgentId || null
+    if (m.role === 'user' && mid && mid !== curUsrId) prevUsrIds.add(mid)
+  }
+  let handoverNote = null
+  if (prevUsrIds.size > 0) {
+    const notes = []
+    for (const id of prevUsrIds) {
+      const a = agentsById[id]
+      if (a) notes.push(`Previous user "${a.name}" (messages prefixed with [${a.name}]:) is no longer in this conversation.`)
+    }
+    if (notes.length > 0) handoverNote = notes.join(' ')
+  }
+
+  // Analysis chat: resolve target agent for search_chat_history override
+  const analysisTargetId = targetChatMeta.chatType === 'analysis' ? (targetChatMeta.analysisTargetAgentId || null) : null
+  const analysisTargetAgent = analysisTargetId ? agentsById[analysisTargetId] : null
+
+  const agentPrompts = {
+    systemAgentPrompt: agent.prompt || '',
+    userAgentPrompt:   userAgentPrompt || '',
+    systemAgentId:     pid,
+    userAgentId:       externalUserId || usrAgent?.id || '__default_user__',
+    userAgentName:        usrAgent?.name || null,
+    userAgentDescription: usrAgent?.description || null,
+    // Identity card replaces verbatim user-prompt injection — see
+    // systemPromptBuilder ABOUT THE USER block. May be null when the
+    // user persona predates the card system or generation failed; the
+    // builder falls back to name + description in that case.
+    userIdentityCard:     usrAgent?.identityCard || null,
+    groupChatContext: { agentName: agent.name, agentDescription: agent.description || '', otherParticipants },
+    ...(handoverNote ? { chatHandoverNote: handoverNote } : {}),
+    // Analysis chat context
+    ...(analysisTargetId ? {
+      analysisTargetAgentId:     analysisTargetId,
+      analysisTargetAgentName:   analysisTargetAgent?.name || 'Unknown',
+      analysisTargetAgentPrompt: analysisTargetAgent?.prompt || '',
+      analysisTargetAgentType:   analysisTargetAgent?.type || 'system',
+    } : {}),
+  }
+
+  const agentSkills    = _injectAlwaysOnSkills(
+    _filterByRequired(enabledSkills,  agent.requiredSkillIds      ?? []),
+    enabledSkills,
+    ds.paths().DATA_DIR
+  )
+  const agentMcp       = _filterByRequired(mcpServers,     agent.requiredMcpServerIds  ?? [])
+  const agentTools     = _filterByRequired(tools,          agent.requiredToolIds        ?? [])
+  const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {})
+  if (agentKnowledge) agentPrompts.hasKnowledge = true
+
+  // Per-agent conversation view: other agents' messages prefixed with [Name]:
+  const otherNamesList = otherParticipants.map(p => p.name).join(', ')
+  const currentUsrId   = usrAgent?.id || null
+  // Manual-compaction checkpoint: if this agent compacted, drop pre-checkpoint
+  // history and keep only [summary + recent turns] (Claude Code / Codex style).
+  const agentMessages  = sliceFromLastCompaction(rawMessages, pid)
+    .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && (m.content || m.toolCalls)))
+    // Per-agent standalone compaction inserts hidden summary pairs tagged with
+    // `_compactionAgentId`. Each agent must only see its own summary — drop pairs
+    // belonging to other group agents so they don't pollute this agent's context.
+    .filter(m => !(m.compaction && m._compactionAgentId && m._compactionAgentId !== pid))
+    .map(m => {
+      const msgAgentId = m.agentId || m._agentId || null
+      const msgUsrId   = m.userAgentId || m._userAgentId || null
+      if (m.role === 'assistant' && msgAgentId && msgAgentId !== pid) {
+        const other = agentsById[msgAgentId]
+        return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${_peerView(m)}` }
+      }
+      if (m.role === 'user' && msgUsrId && msgUsrId !== currentUsrId) {
+        const prev = agentsById[msgUsrId]
+        return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
+      }
+      return { role: m.role, content: m.content, ..._own(m) }
+    })
+
+  // Structural safeguard: append one-turn constraint to last user message (group only)
+  if ((groupIds || []).length > 1 && agentMessages.length > 0) {
+    const lastIdx = agentMessages.length - 1
+    if (agentMessages[lastIdx].role === 'user') {
+      agentMessages[lastIdx] = {
+        ...agentMessages[lastIdx],
+        content: agentMessages[lastIdx].content + `\n\n[SYSTEM: ${agent.name}, write ONLY your own single response. Do NOT write lines, dialogue, quoted transcript, or speaker labels for ${otherNamesList}. Do NOT output text like [Name]: ... for anyone else. Do NOT continue, summarize, or repeat another participant's answer. The other participants will reply in their own separate turns.]`,
+      }
+    }
+  }
+
+  return {
+    agentPrompts,
+    messages: agentMessages,
+    enabledSkills: agentSkills,
+    mcpServers: agentMcp,
+    httpTools: agentTools,
+    knowledgeConfig: agentKnowledge,
+  }
+}
+
+/** Search an agent's knowledge bases with what the user typed. Returns null when there is nothing to add. */
+async function retrieveKnowledge(knowledgeConfig, query) {
+  const enabledKbIds = Object.entries(knowledgeConfig?.knowledgeBases || {})
+    .filter(([, cfg]) => cfg.enabled !== false)
+    .map(([kbId]) => kbId)
+  if (!query?.trim() || enabledKbIds.length === 0) return null
+  const matches = []
+  for (const kbId of enabledKbIds) {
+    try {
+      const result = await queryRAG({ query, knowledgeBaseId: kbId, topK: 5 })
+      if (result.success) matches.push(...result.matches)
+    } catch (err) {
+      logger.error('RAG kb query error (non-fatal)', { kbId, error: err.message })
+    }
+  }
+  matches.sort((a, b) => (b.score || 0) - (a.score || 0))
+  return matches.length ? matches.slice(0, 5) : null
+}
+
+/**
+ * Context for a run that does not come from the chat window (messaging, scheduled tasks): the same
+ * assembly, loaded from disk. `userId` stands for the sender, who is not the app's owner.
+ */
+async function buildExternalContext({ agent, groupIds = [], messages, userId, config }) {
+  assertBuiltinRuntime(agent, config)
+  const { loadSkillPrompts } = require('./skills')
+  const allData = {
+    agents: normalizeAgents(ds.readAgentsCompat()),
+    mcpServers: normalizeMcpServers(ds.readJSON(ds.paths().MCP_SERVERS_FILE, [])),
+    tools: normalizeTools(ds.readJSON(ds.paths().TOOLS_FILE, {})),
+    knowledgeCfg: ds.readJSON(ds.paths().KNOWLEDGE_FILE, {}),
+    enabledSkills: await loadSkillPrompts(config.skillsPath || ''),
+  }
+  const context = _buildAgentContext(agent, groupIds, messages, { externalUserId: userId }, allData)
+  const ragContext = await retrieveKnowledge(context.knowledgeConfig, recentUserTexts(messages)[0])
+  return { ...context, ragContext }
+}
+
 /**
  * Build per-agent isolated agentRuns[] from disk-read data.
  * allData = { agents[], mcpServers[], tools[], knowledgeCfg{}, enabledSkills[] }
  */
 function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetChatMeta, allData) {
-  const { agents, mcpServers, tools, knowledgeCfg, enabledSkills } = allData
-  const agentsById = Object.fromEntries((agents || []).map(a => [a.id, a]))
-
-  const usrAgentId = targetChatMeta.userAgentId || null
-  const usrAgent   = usrAgentId ? agentsById[usrAgentId]
-    : (agents || []).find(a => a.type === 'user' && a.isDefault) || null
-  const userAgentPrompt = _buildUserAgentPrompt(usrAgent)
+  const agentsById = Object.fromEntries((allData.agents || []).map(a => [a.id, a]))
 
   return respondingIds.map(pid => {
     const agent = agentsById[pid]
     if (!agent) return null
+
+    const external = externalSettings(agent, baseCfg)
+    if (external) {
+      return {
+        agentId:   pid,
+        agentName: agent.name,
+        external,
+        systemPrompt: agent.externalOptions?.sendAgentDefinition === false ? null : (agent.prompt || null),
+        externalSkills: agent.externalOptions?.sendClanKitSkills === false ? [] : _injectAlwaysOnSkills(
+          _filterByRequired(allData.enabledSkills || [], agent.requiredSkillIds ?? []), allData.enabledSkills || [], ds.paths().DATA_DIR),
+        externalMcp: agent.externalOptions?.sendClanKitMcp === false ? [] : _filterByRequired(allData.mcpServers || [], agent.requiredMcpServerIds ?? []).filter(server => server.enabled !== false),
+        nativeMcp: agent.externalOptions?.useNativeMcp !== false,
+        nativeSkills: agent.externalOptions?.useNativeSkills !== false,
+        knowledgeConfig: agent.externalOptions?.sendKnowledge === false ? null : _buildAgentKnowledgeConfig(agent, allData.knowledgeCfg || {}),
+        externalKnowledge: agent.externalOptions?.sendKnowledge !== false,
+        sendAgentDefinition: agent.externalOptions?.sendAgentDefinition !== false,
+        // Missing options preserve the behavior of existing external members.
+        externalClanKitTools: agent.externalOptions?.sendClanKitTools !== false,
+        externalTools: agent.externalOptions?.sendClanKitTools === false ? [] : _filterByRequired(allData.tools || [], agent.requiredToolIds ?? []),
+        externalMemory: agent.externalOptions?.sendMemory !== false,
+        roster:    groupIds.map(id => agentsById[id]).filter(Boolean).map(a => ({ id: a.id, name: a.name, description: a.description || '' })),
+        isGroup:   groupIds.length > 1,
+        enabledSkills: [],
+        agentPrompts: _externalPrompts(pid, allData.agents, targetChatMeta),
+        messages:  rawMessages,
+      }
+    }
 
     const agentCfg = { ...baseCfg }
 
@@ -616,122 +845,69 @@ function _buildAgentRuns(respondingIds, groupIds, baseCfg, rawMessages, targetCh
     // or Anthropic's activeModel fallback) rather than agent.modelId alone.
     const finalModel = agentCfg.customModel || resolvedModel || _inferAnthropicModel(agentCfg)
     const ctxWindows = targetChatMeta.modelContextWindows
-    if (finalModel && ctxWindows?.[finalModel]) {
+    const providerEntry = (baseCfg.providers || []).find(p => p.type === effectiveProvider || p.id === effectiveProvider)
+    if (providerEntry?.type === 'openai_chatgpt') {
+      agentCfg.modelContextWindow = targetChatMeta.chatgptContextWindows?.[providerEntry.id]?.[finalModel] || null
+    } else if (finalModel && ctxWindows?.[finalModel]) {
       agentCfg.modelContextWindow = ctxWindows[finalModel]
     } else if (finalModel && !agentCfg.modelContextWindow) {
       agentCfg.modelContextWindow = _fallbackContextWindow(finalModel, effectiveProvider)
     }
 
-    const otherParticipants = (groupIds || [])
-      .filter(id => id !== pid)
-      .map(id => {
-        const p = agentsById[id]
-        return { id, name: p?.name || 'Unknown', description: p?.description || '', prompt: p?.prompt || '' }
-      })
-
-    // Handover note for user-agent switches
-    const prevUsrIds = new Set()
-    const curUsrId = usrAgent?.id || null
-    for (const m of rawMessages) {
-      const mid = m.userAgentId || m._userAgentId || null
-      if (m.role === 'user' && mid && mid !== curUsrId) prevUsrIds.add(mid)
-    }
-    let handoverNote = null
-    if (prevUsrIds.size > 0) {
-      const notes = []
-      for (const id of prevUsrIds) {
-        const a = agentsById[id]
-        if (a) notes.push(`Previous user "${a.name}" (messages prefixed with [${a.name}]:) is no longer in this conversation.`)
-      }
-      if (notes.length > 0) handoverNote = notes.join(' ')
-    }
-
-    // Analysis chat: resolve target agent for search_chat_history override
-    const analysisTargetId = targetChatMeta.chatType === 'analysis' ? (targetChatMeta.analysisTargetAgentId || null) : null
-    const analysisTargetAgent = analysisTargetId ? agentsById[analysisTargetId] : null
-
-    const agentPrompts = {
-      systemAgentPrompt: agent.prompt || '',
-      userAgentPrompt:   userAgentPrompt || '',
-      systemAgentId:     pid,
-      userAgentId:       usrAgent?.id || '__default_user__',
-      userAgentName:        usrAgent?.name || null,
-      userAgentDescription: usrAgent?.description || null,
-      // Identity card replaces verbatim user-prompt injection — see
-      // systemPromptBuilder ABOUT THE USER block. May be null when the
-      // user persona predates the card system or generation failed; the
-      // builder falls back to name + description in that case.
-      userIdentityCard:     usrAgent?.identityCard || null,
-      groupChatContext: { agentName: agent.name, agentDescription: agent.description || '', otherParticipants },
-      ...(handoverNote ? { chatHandoverNote: handoverNote } : {}),
-      // Analysis chat context
-      ...(analysisTargetId ? {
-        analysisTargetAgentId:     analysisTargetId,
-        analysisTargetAgentName:   analysisTargetAgent?.name || 'Unknown',
-        analysisTargetAgentPrompt: analysisTargetAgent?.prompt || '',
-        analysisTargetAgentType:   analysisTargetAgent?.type || 'system',
-      } : {}),
-    }
-
-    const agentSkills    = _injectAlwaysOnSkills(
-      _filterByRequired(enabledSkills,  agent.requiredSkillIds      ?? []),
-      enabledSkills,
-      ds.paths().DATA_DIR
-    )
-    const agentMcp       = _filterByRequired(mcpServers,     agent.requiredMcpServerIds  ?? [])
-    const agentTools     = _filterByRequired(tools,          agent.requiredToolIds        ?? [])
-    const agentKnowledge = _buildAgentKnowledgeConfig(agent, knowledgeCfg || {})
-
-    // Per-agent conversation view: other agents' messages prefixed with [Name]:
-    const otherNamesList = otherParticipants.map(p => p.name).join(', ')
-    const currentUsrId   = usrAgent?.id || null
-    // Manual-compaction checkpoint: if this agent compacted, drop pre-checkpoint
-    // history and keep only [summary + recent turns] (Claude Code / Codex style).
-    const agentMessages  = sliceFromLastCompaction(rawMessages, pid)
-      .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
-      // Per-agent standalone compaction inserts hidden summary pairs tagged with
-      // `_compactionAgentId`. Each agent must only see its own summary — drop pairs
-      // belonging to other group agents so they don't pollute this agent's context.
-      .filter(m => !(m.compaction && m._compactionAgentId && m._compactionAgentId !== pid))
-      .map(m => {
-        const msgAgentId = m.agentId || m._agentId || null
-        const msgUsrId   = m.userAgentId || m._userAgentId || null
-        if (m.role === 'assistant' && msgAgentId && msgAgentId !== pid) {
-          const other = agentsById[msgAgentId]
-          return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${m.content}` }
-        }
-        if (m.role === 'user' && msgUsrId && msgUsrId !== currentUsrId) {
-          const prev = agentsById[msgUsrId]
-          return { role: 'user', content: `[${prev?.name || 'Previous User'}]: ${m.content}` }
-        }
-        return { role: m.role, content: m.content }
-      })
-
-    // Structural safeguard: append one-turn constraint to last user message (group only)
-    if ((groupIds || []).length > 1 && agentMessages.length > 0) {
-      const lastIdx = agentMessages.length - 1
-      if (agentMessages[lastIdx].role === 'user') {
-        agentMessages[lastIdx] = {
-          ...agentMessages[lastIdx],
-          content: agentMessages[lastIdx].content + `\n\n[SYSTEM: ${agent.name}, write ONLY your own single response. Do NOT write lines, dialogue, quoted transcript, or speaker labels for ${otherNamesList}. Do NOT output text like [Name]: ... for anyone else. Do NOT continue, summarize, or repeat another participant's answer. The other participants will reply in their own separate turns.]`,
-        }
-      }
-    }
+    const context = _buildAgentContext(agent, groupIds, rawMessages, targetChatMeta, allData)
 
     return {
       agentId:      pid,
       agentName:    agent.name,
       config:       JSON.parse(JSON.stringify(agentCfg)),
       enabledAgents: [],
-      enabledSkills: JSON.parse(JSON.stringify(agentSkills)),
-      agentPrompts:  JSON.parse(JSON.stringify(agentPrompts)),
-      mcpServers:    JSON.parse(JSON.stringify(agentMcp)),
-      httpTools:     JSON.parse(JSON.stringify(agentTools)),
-      knowledgeConfig: agentKnowledge ? JSON.parse(JSON.stringify(agentKnowledge)) : null,
-      messages:     agentMessages,
+      enabledSkills: JSON.parse(JSON.stringify(context.enabledSkills)),
+      agentPrompts:  JSON.parse(JSON.stringify(context.agentPrompts)),
+      mcpServers:    JSON.parse(JSON.stringify(context.mcpServers)),
+      httpTools:     JSON.parse(JSON.stringify(context.httpTools)),
+      knowledgeConfig: context.knowledgeConfig ? JSON.parse(JSON.stringify(context.knowledgeConfig)) : null,
+      messages:     context.messages,
     }
   }).filter(Boolean)
 }
+
+/** The files a user message was sent with travel with it, so later turns still see them. */
+const _files = m => (m.role === 'user' && m.attachments?.length ? { attachments: m.attachments } : {})
+
+/** The member whose message the user quoted: a quote starts with the sender's name. */
+function _quotedMember(text, members) {
+  const name = /^> \*\*(.+?):\*\*/.exec(text || '')?.[1]
+  return members.find(member => member.name === name)?.id || null
+}
+
+const _lastSpeaker = (messages, memberIds) => {
+  const message = [...messages].reverse().find(item => item.role === 'assistant' && memberIds.includes(item._agentId || item.agentId))
+  return message?._agentId || message?.agentId || null
+}
+
+/**
+ * Show a participant's last reply to the next speaker as the message it has to answer. The reply is
+ * moved into a user message, not repeated, followed by the turn-passing rule and any round guidance.
+ * Returns that message's text, or null when the history already ends with a user message.
+ */
+function _handOver(messages, agentName, otherNames, guidance = '') {
+  const last = messages[messages.length - 1]
+  if (!last) return null
+  const note = guidance ? `\n\n${guidance}` : ''
+  if (last.role !== 'assistant') {
+    messages[messages.length - 1] = { ...last, content: `${last.content}${note}` }
+    return null
+  }
+  const content = `${last.content}\n\n[${agentName}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, returning work you revised on request so it can be checked again, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the message above asks you to fix or revise your work, make the change and end your reply with ${otherNames} (whoever asked), so it can be checked again: that revision is not a final answer. If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]${note}`
+  messages[messages.length - 1] = { role: 'user', content }
+  return content
+}
+
+/** What an author gets back of its own earlier message: its files, or the tools it ran. */
+const _own = m => ({ ..._files(m), ...(m.role === 'assistant' && m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}) })
+
+/** What an agent is shown of another agent's reply: without that agent's private tool results. */
+const _peerView = m => m._peerContent ?? m.content
 
 /**
  * Build identity-aware API messages for single-agent path.
@@ -753,9 +929,9 @@ function _buildIdentityAwareMessages(rawMessages, currentSysId, currentUsrId, ag
     if (m.role === 'assistant') {
       if (msgAgentId && msgAgentId !== currentSysId) {
         const prev = agentsById[msgAgentId]
-        content = `[${prev?.name || 'Previous Assistant'}]: ${content}`
+        content = `[${prev?.name || 'Previous Assistant'}]: ${_peerView(m)}`
       } else if (!msgAgentId && hasSysSwitch) {
-        content = `[Previous Assistant]: ${content}`
+        content = `[Previous Assistant]: ${_peerView(m)}`
       }
     } else if (m.role === 'user') {
       if (msgUsrId && msgUsrId !== currentUsrId) {
@@ -765,15 +941,73 @@ function _buildIdentityAwareMessages(rawMessages, currentSysId, currentUsrId, ag
         content = `[Previous User]: ${content}`
       }
     }
-    const result = { role: m.role, content }
+    const result = { role: m.role, content, ..._files(m) }
     return result
   })
 }
 
+/**
+ * Record a reply as the chat window shows it: split where the user's added messages were read, so
+ * other members are not sent the same text again.
+ */
+function _recordReply(trackMessages, { agentId, text = '', steers = [] }) {
+  const reply = content => { if (content.trim()) trackMessages.push({ role: 'assistant', agentId, content }) }
+  let from = 0
+  for (const { at, message } of steers) {
+    reply(text.slice(from, at))
+    from = Math.max(from, at)
+    // A message sent to several members appears once.
+    if (!trackMessages.some(existing => existing._messageId === message._messageId)) trackMessages.push(message)
+  }
+  reply(from ? text.slice(from) : text)
+}
+
+/** Add a message to the reply a member is working on, whichever runtime drives it. */
+async function _steerReply({ chatId, agentId, messageId, text, attachments = [] }) {
+  const loop = activeLoops.get(`${chatId}:${agentId}`)
+  if (loop instanceof AgentLoop) {
+    if (!text?.trim() && !attachments.length) return { success: false, error: 'The message is empty.' }
+    const { outcome } = loop.steer(text || '', attachments, messageId)
+    return outcome === 'injected' ? { success: true, outcome } : { success: false, outcome, error: 'The reply had already finished.' }
+  }
+  return steerMember({ chatId, agentId, messageId, text, attachments })
+}
+
+const _externalRegistry = { registerLoop, unregisterLoop, consumePendingStop, isChatCancelled }
+
+/** Send an external member's chunk to the chat window, with the same notification as builtin agents. */
+function _sendExternalChunk(event, chatId, chunk, config) {
+  if (!event.sender.isDestroyed()) event.sender.send('agent:chunk', { chatId, chunk })
+  if (chunk.type === 'permission_request') {
+    notifier.notifyPermissionRequest({ chatId, agentName: chunk.agentName, toolName: chunk.toolName, config })
+  }
+}
+
 // Register memory:* IPC handlers now that runMemoryExtraction is defined
 function register() {
+ipcMain.handle('external:compact', async (event, { chatId, agentId }) => {
+  const config = ds.readJSON(ds.paths().CONFIG_FILE, {})
+  const agent = normalizeAgents(ds.readAgentsCompat()).find(item => item.id === agentId)
+  const external = externalSettings(agent, config)
+  if (!chatId || !external) return { success: false, reason: 'failed' }
+  const chat = getChatStore(ds.paths().DATA_DIR).getChatMeta(chatId) || {}
+  const meta = { ...chat, aiDocEnabled: chat.mode === 'productivity' && chat.useAiDoc !== false }
+  const agents = normalizeAgents(ds.readAgentsCompat())
+  const skills = await require('./skills').loadSkillPrompts(config.skillsPath || '')
+  const runs = _buildAgentRuns([agentId], chat.groupAgentIds?.length ? chat.groupAgentIds : [agentId], config, [], meta, {
+    agents, enabledSkills: skills, mcpServers: normalizeMcpServers(ds.readJSON(ds.paths().MCP_SERVERS_FILE, [])),
+    tools: normalizeTools(ds.readJSON(ds.paths().TOOLS_FILE, {})), knowledgeCfg: ds.readJSON(ds.paths().KNOWLEDGE_FILE, {}),
+  })
+  return runExternalCompact({ chatId, agentId, agentName: agent.name, ...external, run: runs[0], chatMeta: meta, config, dataDir: ds.paths().DATA_DIR, registry: _externalRegistry, emit: chunk => _sendExternalChunk(event, chatId, chunk, config) })
+})
 
 ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAgents, enabledSkills, currentAttachments, agentPrompts, mcpServers, httpTools, agentRuns, knowledgeConfig, injectedPlan, chatPermissionMode, chatAllowList, chatDangerOverrides }) => {
+  const refusal = externalRefusal(
+    [agentPrompts?.systemAgentId, ...(agentRuns || []).map(run => run.agentId)].filter(Boolean),
+    normalizeAgents(ds.readAgentsCompat()),
+    ds.readJSON(ds.paths().CONFIG_FILE, {}),
+  )
+  if (refusal) return { success: false, error: refusal }
   const normalizedIncomingConfig = _normalizeLoopConfig(config, agentPrompts?.systemAgentId || null)
   logger.agent('IPC agent:run received', { chatId, model: normalizedIncomingConfig?.customModel || normalizedIncomingConfig?.anthropic?.activeModel || normalizedIncomingConfig?.activeModel, msgCount: messages?.length, agentRuns: agentRuns?.length || 0 })
   logger.agent('config', {
@@ -902,21 +1136,8 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
 
           // Inject pending memory facts for conversational confirmation (one-shot per run)
           const runAgentPrompts = run.agentPrompts || agentPrompts
-          const groupPending = pendingMemoryFacts.get(chatId)
-          if (groupPending?.length > 0) {
-            pendingMemoryFacts.delete(chatId)
-            const block = [
-              '\n\n[MEMORY PENDING CONFIRMATION]',
-              'The following facts were observed but need user confirmation.',
-              'At an appropriate moment, naturally ask the user if they want you to remember them.',
-              'If confirmed, call update_memory. Do not be abrupt — integrate naturally.',
-              ...groupPending.map(p => `- [${p.section}] ${p.entry} (for ${p.target})`),
-              '[/MEMORY PENDING CONFIRMATION]',
-            ].join('\n')
-            if (runAgentPrompts) {
-              runAgentPrompts.systemAgentPrompt = (runAgentPrompts.systemAgentPrompt || '') + block
-            }
-          }
+          const pendingBlock = runAgentPrompts && _takePendingMemory(chatId)
+          if (pendingBlock) runAgentPrompts.systemAgentPrompt = `${runAgentPrompts.systemAgentPrompt || ''}\n\n${pendingBlock}`
           // Use per-agent messages if provided (includes speaker tags for other agents).
           // Falls back to global baseMessages for backward compatibility.
           const runMessages = run.messages || baseMessages
@@ -994,12 +1215,13 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
 
     // Fire-and-forget memory extraction for group chat -- pass all participants for routing
     // N=10 trigger: only extract when at least 10 new messages since last extraction
-    if (agentRuns.length > 0) {
+    const memoryRuns = agentRuns.filter(_usesMemory)
+    if (memoryRuns.length > 0) {
       const prevCount = lastExtractedMsgCount.get(chatId) || 0
       if (messages.length - prevCount >= 10) {
         lastExtractedMsgCount.set(chatId, messages.length)
-        const groupParticipants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-        runMemoryExtraction(event, chatId, messages, config, agentRuns[0].agentPrompts || agentPrompts, groupParticipants)
+        const groupParticipants = memoryRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
+        runMemoryExtraction(event, chatId, messages, config, memoryRuns[0].agentPrompts || agentPrompts, groupParticipants, prevCount)
       }
     }
 
@@ -1101,7 +1323,7 @@ ipcMain.handle('agent:run', async (event, { chatId, messages, config, enabledAge
       const singleParticipants = agentPrompts?.systemAgentId
         ? [{ id: agentPrompts.systemAgentId, name: agentPrompts.groupChatContext?.agentName || 'Assistant', type: 'system' }]
         : null
-      runMemoryExtraction(event, chatId, messages, config, agentPrompts, singleParticipants)
+      runMemoryExtraction(event, chatId, messages, config, agentPrompts, singleParticipants, prevCount)
     }
     return { success: true, result }
   } catch (err) {
@@ -1165,6 +1387,16 @@ ipcMain.handle('agent:run-additional', async (event, {
   }
 
   const promises = filteredRuns.map(run => {
+    if (run.external) {
+      return runExternalMember({
+        run: { ...run, messages: baseMessages, attachments: currentAttachments || [] },
+        chatId, chatMeta: meta, config: groupCfg, dataDir: ds.paths().DATA_DIR,
+        emit: chunk => _sendExternalChunk(event, chatId, chunk, groupCfg),
+        registry: _externalRegistry, retrieveKnowledge,
+        summarize: groupCfg.utilityModel?.provider && groupCfg.utilityModel?.model ? _buildUtilityModelCaller(groupCfg, chatId) : null,
+        memoryConfirmation: run.externalMemory ? _takePendingMemory(chatId) : null,
+      })
+    }
     const loopKey = `${chatId}:${run.agentId}`
     const loopConfig = { ...(run.config || groupCfg), agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }
     loopConfig.sandboxConfig       = groupCfg.sandboxConfig || DEFAULT_CONFIG.sandboxConfig
@@ -1184,6 +1416,7 @@ ipcMain.handle('agent:run-additional', async (event, {
     loopConfig.chatId              = chatId
     _attachContextDeps(loopConfig, groupCfg)
     loopConfig.mode                = meta.mode || 'chat'
+    loopConfig.chatTitle = meta.chatTitle || null
     loopConfig.chatWorkingPath     = meta.chatWorkingPath || null
     loopConfig.aiDocEnabled          = meta.aiDocEnabled !== false
     loopConfig.modeTransitionPending = meta.modeTransitionPending || null
@@ -1311,21 +1544,18 @@ ipcMain.handle('agent:stop', (event, chatId) => {
   return false
 })
 
+ipcMain.handle('agent:steer', (_, payload) => _steerReply(payload || {}))
+
 ipcMain.handle('agent:get-running', () => {
   return [...activeLoopMeta.values()]
 })
 
 ipcMain.handle('agent:permission-response', (event, chatId, { blockId, decision, pattern }) => {
-  // Try exact chatId match first, then chatId:agentId prefix
-  let loop = activeLoops.get(chatId)
+  // Several agents of a group chat can run at once: the answer belongs to the one waiting on this request
+  const loop = [...activeLoops]
+    .find(([key, l]) => (key === chatId || key.startsWith(chatId + ':')) && l.isAwaitingPermission(blockId))?.[1]
   if (!loop) {
-    // Check group agent loops
-    for (const [key, l] of activeLoops) {
-      if (key.startsWith(chatId + ':')) { loop = l; break }
-    }
-  }
-  if (!loop) {
-    logger.warn('agent:permission-response: no active loop for chatId', chatId)
+    logger.warn('agent:permission-response: no loop is waiting on this request', chatId, blockId)
     return { success: false, error: 'No active loop' }
   }
   loop.resolvePermission(blockId, decision, pattern)
@@ -1422,7 +1652,7 @@ ipcMain.handle('agent:compact', (event, chatId) => {
 
 ipcMain.handle('agent:compact-standalone', async (event, { chatId, messages, config, enabledAgents, enabledSkills }) => {
   logger.agent('Standalone compaction requested', { chatId, msgCount: messages?.length })
-  const loopConfig = { ...config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR, dataPath: ds.paths().DATA_DIR }
+  const loopConfig = { ...config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR, dataPath: ds.paths().DATA_DIR, chatId }
   // Non-Anthropic compaction summarizes via the utility model — attach it.
   _attachContextDeps(loopConfig, config)
   // Registration key: synthetic prefix so this standalone-compaction loop
@@ -1469,8 +1699,9 @@ ipcMain.handle('agent:edit-text', async (event, { requestId, selectedText, fullF
       event.sender.send('agent:edit-chunk', { requestId, type: 'error', text: 'Utility model not configured. Set it in Config → AI → Models → Global Model Settings.' })
       return { success: false }
     }
-    const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
+    const providers = config.providers || []
+    const providerCfg = providers.find(p => p.id === um.provider) || providers.find(p => p.type === um.provider && p.apiKey)
+    if (!isTaskProvider(providerCfg) && (!providerCfg?.apiKey || !providerCfg?.baseURL)) {
       event.sender.send('agent:edit-chunk', { requestId, type: 'error', text: `Utility model provider "${um.provider}" is missing apiKey or baseURL.` })
       return { success: false }
     }
@@ -1520,9 +1751,15 @@ Examples:
     abort = new AbortController()
     _activeEditRequests.set(requestId, abort)
 
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
-
-    if (isOpenAI) {
+    const providerType = providerCfg.type || um.provider
+    if (isTaskProvider({ type: providerType })) {
+      const ordered = [providerCfg, ...providers.filter(p => p !== providerCfg)]
+      const transcript = chatMessages.map(message => `${message.role === 'assistant' ? 'Assistant' : 'User'}: ${message.content}`).join('\n\n')
+      await require('../agent/modelTasks/textTask').runExternalTextTask({
+        system: systemPrompt, prompt: transcript, model: um.model, config: { ...config, providers: ordered }, signal: abort.signal,
+        onText: text => { if (!event.sender.isDestroyed()) event.sender.send('agent:edit-chunk', { requestId, type: 'delta', text }) },
+      })
+    } else if (providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google') {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const cfg = {
         openaiApiKey: providerCfg.apiKey,
@@ -1531,8 +1768,8 @@ Examples:
         _resolvedProvider: 'openai',
         defaultProvider: 'openai',
         _scenario: 'edit-text',
-        ...(um.provider !== 'openai' ? { _directAuth: true } : {}),
-        provider: { type: um.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}),
+        provider: { type: providerType },
       }
       const oaiClient = new OpenAIClient(cfg)
       const client = oaiClient.getClient()
@@ -1627,17 +1864,26 @@ ipcMain.handle('agent:generate-greeting', async (event, { chatId, agentId, langu
     if (!agent) { send({ type: 'error', text: 'Agent not found' }); return { success: false } }
     if (agent.type === 'user') { send({ type: 'done' }); return { success: false, skipped: true } }
 
-    const loopCfg = _normalizeLoopConfig({ ...cfg }, agentId)
-    if (!loopCfg.customModel) { send({ type: 'error', text: 'No model configured' }); return { success: false } }
-    const validationError = _validateLoopConfig(loopCfg)
-    if (validationError) { send({ type: 'error', text: validationError }); return { success: false } }
+    const externalMember = isExternalAgent(agent, cfg)
+    const utility = cfg.utilityModel
+    const utilityProvider = (cfg.providers || []).find(p => p.id === utility?.provider)
+      || (cfg.providers || []).find(p => p.type === utility?.provider)
+    if (externalMember && (!isTaskProvider(utilityProvider) || !utility?.model)) {
+      send({ type: 'done' }); return { success: false, skipped: true }
+    }
+    const loopCfg = externalMember ? null : _normalizeLoopConfig({ ...cfg }, agentId)
+    if (!externalMember) {
+      if (!loopCfg.customModel) { send({ type: 'error', text: 'No model configured' }); return { success: false } }
+      const validationError = _validateLoopConfig(loopCfg)
+      if (validationError) { send({ type: 'error', text: validationError }); return { success: false } }
+    }
 
     const langLabel = language === 'zh'
       ? 'Simplified Chinese (简体中文)'
       : (language === 'en' ? 'English' : (language || 'English'))
     const agentName = agent.name || 'an AI assistant'
     const agentDesc = (agent.description || '').trim()
-    const personaPrompt = (agent.prompt || '').trim()
+    const personaPrompt = externalMember && agent.externalOptions?.sendAgentDefinition === false ? '' : (agent.prompt || '').trim()
 
     // ── ABOUT THE USER block (built first, prepended before system identity) ──
     // Same architectural pattern as systemPromptBuilder: user persona is written
@@ -1668,7 +1914,7 @@ ipcMain.handle('agent:generate-greeting', async (event, { chatId, agentId, langu
 
     // Final identity re-anchor right before the task instruction. Works WITH
     // "later instruction wins" to lock in the system agent's identity.
-    const reanchor = (userName || userDesc || userPrompt)
+    const reanchor = (userName || userDesc || userCard)
       ? `\n\n---\n## YOU REMAIN ${agentName}\nYou are ${agentName}${agentDesc ? ` — ${agentDesc}` : ''}. The "ABOUT THE USER" section at the top describes the person you are greeting — it is NOT about you. Stay fully in your own character (${agentName}). Do NOT adopt the user's identity, mannerisms, species, or speaking style.\n`
       : ''
 
@@ -1683,7 +1929,7 @@ Keep the tone natural, never robotic, never generic. Do NOT use markdown heading
     abort = new AbortController()
     _activeGreetings.set(chatId, abort)
 
-    const providerType = loopCfg.provider?.type || loopCfg._resolvedProvider || _detectModelProviderType(loopCfg.customModel) || 'anthropic'
+    const providerType = externalMember ? utilityProvider.type : loopCfg.provider?.type || loopCfg._resolvedProvider || _detectModelProviderType(loopCfg.customModel) || 'anthropic'
     const useAnthropic = providerType === 'anthropic'
 
     if (providerType === 'google') {
@@ -1693,7 +1939,14 @@ Keep the tone natural, never robotic, never generic. Do NOT use markdown heading
       return { success: false, skipped: true }
     }
 
-    if (useAnthropic) {
+    if (externalMember) {
+      const providers = cfg.providers || []
+      await require('../agent/modelTasks/textTask').runExternalTextTask({
+        system: systemPrompt, prompt: 'Greet me now.', model: utility.model, signal: abort.signal,
+        config: { ...cfg, providers: [utilityProvider, ...providers.filter(p => p !== utilityProvider)] },
+        onText: text => { if (!abort.signal.aborted) send({ type: 'delta', text }) },
+      })
+    } else if (useAnthropic) {
       const { AnthropicClient } = require('../agent/core/AnthropicClient')
       const client = new AnthropicClient({
         apiKey: loopCfg.apiKey,
@@ -1855,7 +2108,7 @@ ipcMain.handle('agent:doc-run', async (event, {
     // For edits to the CURRENT file, we strongly prefer the inline <replacement>
     // tag over the file_operation tool so the user gets the Apply/Revert UI
     // and undo stack. file_operation may still be used to READ other files.
-    const toolingDirective = `TOOLING — To modify the CURRENT file, ALWAYS use <replacement>...</replacement> tags. Do NOT call file_operation with operation=write/edit/append on the current file path (${fPath}) — the editor cannot show an Apply/Revert UI for tool-based writes, and the user loses the ability to undo. Only use file_operation for reading other files or writing to paths that are not the current file.`
+    const toolingDirective = `TOOLING — To modify the CURRENT file, ALWAYS use <replacement>...</replacement> tags. Do NOT call file_operation with operation=write/edit/append/move on the current file path (${fPath}) — the editor cannot show an Apply/Revert UI for tool-based writes, and the user loses the ability to undo. Only use file_operation for reading other files or writing to paths that are not the current file.`
 
     const docSystemPrompt = `${agentPrompt || ''}
 
@@ -1937,8 +2190,8 @@ If you use tools to read other files, use absolute paths. The current file's pat
     }
     if (knowledgeConfig?.knowledgeBases && Object.keys(knowledgeConfig.knowledgeBases).length > 0) {
       try {
-        const lastUserMsg = [...chatMessages].reverse().find(m => m.role === 'user')
-        const queryText = typeof lastUserMsg?.content === 'string' ? lastUserMsg.content : ''
+        // Search with the question itself; the latest chat message also carries the file text.
+        const queryText = typeof messages[lastUserIdx]?.content === 'string' ? messages[lastUserIdx].content : ''
         if (queryText.trim()) {
           const enabledKbIds = Object.entries(knowledgeConfig.knowledgeBases || {})
             .filter(([, cfg]) => cfg.enabled !== false)
@@ -1988,9 +2241,9 @@ If you use tools to read other files, use absolute paths. The current file's pat
             if (chunk.type === 'text' || chunk.type === 'text_delta') {
               event.sender.send('agent:edit-chunk', { requestId, type: 'delta', text: chunk.text || chunk.content || '' })
             } else if (chunk.type === 'tool_call') {
-              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_call', name: chunk.name, input: chunk.input, id: chunk.id })
+              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_call', name: chunk.name, input: chunk.input, id: chunk.toolCallId ?? chunk.id })
             } else if (chunk.type === 'tool_result') {
-              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_result', name: chunk.name, id: chunk.id, result: chunk.result })
+              event.sender.send('agent:edit-chunk', { requestId, type: 'tool_result', name: chunk.name, id: chunk.toolCallId ?? chunk.id, result: chunk.result })
             } else if (chunk.type === 'permission_request') {
               event.sender.send('agent:edit-chunk', { requestId, type: 'permission_request', blockId: chunk.blockId, toolName: chunk.toolName, command: chunk.command, toolInput: chunk.toolInput })
             }
@@ -2044,7 +2297,7 @@ ipcMain.handle('agent:doc-permission-response', (_event, requestId, { blockId, d
 
 // -- Lightweight one-shot LLM call (for AI Enhance features) -----------------
 // Uses global config.utilityModel — falls back to first active configured provider.
-ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName, language }) => {
+ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentId, agentName, language }) => {
   // Defensive post-process: strip any [tracking_id]/[number]/[contact_id]/wxid_xxx
   // hallucinations from the LLM output. Mirrors the chat-import path so AI
   // Generate / AI Enhance flows in AgentBodyViewer + SetupWizard get the same
@@ -2072,23 +2325,30 @@ ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName
       }
       um = {
         provider: fallback.type,
-        model: fallback.selectedModel || fallbackModelMap[fallback.type] || fallback.type,
+        model: fallback.type === 'openai_chatgpt' ? fallback.model : (fallback.selectedModel || fallbackModelMap[fallback.type] || fallback.type),
         _fallbackProviderCfg: fallback,
       }
     }
 
-    const providerCfg = um._fallbackProviderCfg || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+    const providers = config.providers || []
+    const providerCfg = um._fallbackProviderCfg || providers.find(p => p.id === um.provider) || providers.find(p => p.type === um.provider && p.apiKey)
+    if (isTaskProvider(providerCfg)) {
+      const ordered = [providerCfg, ...providers.filter(p => p !== providerCfg)]
+      const text = await require('../agent/modelTasks/textTask').runExternalTextTask({ prompt, model: um.model, config: { ...config, providers: ordered } })
+      return { success: true, text: _finalize(text) }
+    }
     if (!providerCfg?.apiKey) {
       return { success: false, error: `Provider "${um.provider}" is missing apiKey. Check provider configuration.` }
     }
-    if (um.provider !== 'google' && !providerCfg?.baseURL) {
+    const providerType = providerCfg.type || um.provider
+    if (providerType !== 'google' && !providerCfg?.baseURL) {
       return { success: false, error: `Provider "${um.provider}" is missing baseURL. Check provider configuration.` }
     }
     // Use the global maxOutputTokens from config, capped at 4096 for utility calls.
     // The global setting reflects what models the user's providers actually support.
     const maxTokens = Math.min(config.maxOutputTokens || 4096, 4096)
 
-    if (um.provider === 'google') {
+    if (providerType === 'google') {
       const { GoogleGenAI } = require('@google/genai')
       const gc = new GoogleGenAI({ apiKey: providerCfg.apiKey })
       const resp = await gc.models.generateContent({
@@ -2099,7 +2359,7 @@ ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName
       return { success: true, text: _finalize(text) }
     }
 
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
     if (isOpenAI) {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const cfg = {
@@ -2109,8 +2369,8 @@ ipcMain.handle('agent:enhance-prompt', async (event, { prompt, config, agentName
         _resolvedProvider: 'openai',
         defaultProvider: 'openai',
         _scenario: 'enhance-prompt',
-        ...(um.provider !== 'openai' ? { _directAuth: true } : {}),
-        provider: { type: um.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}),
+        provider: { type: providerType },
       }
       const oaiClient = new OpenAIClient(cfg)
       const response = await oaiClient.getClient().chat.completions.create({
@@ -2164,6 +2424,7 @@ A participant is directly addressed if:
 - The message asks them a question
 - The message gives them an instruction or task
 - The message is directly directed at them (e.g. starts with their @name)
+- They are to act after another participant ("B publishes after A has reviewed it"): they are also addressed, because waiting for a turn is not being told to stay silent
 
 A participant is NOT directly addressed if:
 - They are merely mentioned as a subject or object ("say hello to X", "do you know X", "tell X about Y")
@@ -2174,6 +2435,7 @@ A participant is NOT directly addressed if:
 Participants in this chat: ${names.map(n => `"${n}"`).join(', ')}
 
 Reply with ONLY a JSON array of the names that should respond. Example: ["Alice"] or ["Alice", "Bob"]
+List the names in the order they should speak: follow what the message says about order ("A, then B", "B after A is done"), otherwise the order in which they are addressed.
 If none should respond, reply with [].`
 
     const userContent = `Message: "${message}"`
@@ -2183,15 +2445,18 @@ If none should respond, reply with [].`
       logger.warn('agent:resolve-addressees: no global utilityModel configured, treating all mentions as addressees')
       return { addresseeIds: agents.map(p => p.id) }
     }
-    const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
+    const providerCfg = (config.providers || []).find(p => p.id === um.provider) || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+    if (!isTaskProvider(providerCfg) && (!providerCfg?.apiKey || !providerCfg?.baseURL)) {
       logger.warn(`agent:resolve-addressees: utilityModel provider "${um.provider}" missing apiKey/baseURL, treating all mentions as addressees`)
       return { addresseeIds: agents.map(p => p.id) }
     }
 
     let raw
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
-    if (isOpenAI) {
+    const providerType = providerCfg.type || um.provider
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
+    if (isTaskProvider({ type: providerType })) {
+      raw = await _buildUtilityModelCaller(config)({ system: systemPrompt, prompt: userContent })
+    } else if (isOpenAI) {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const cfg = {
         openaiApiKey: providerCfg.apiKey,
@@ -2200,8 +2465,8 @@ If none should respond, reply with [].`
         _resolvedProvider: 'openai',
         defaultProvider: 'openai',
         _scenario: 'resolve-addressees',
-        ...(um.provider !== 'openai' ? { _directAuth: true } : {}),
-        provider: { type: um.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}),
+        provider: { type: providerType },
       }
       const oaiClient = new OpenAIClient(cfg)
       const resp = await oaiClient.getClient().chat.completions.create({
@@ -2235,12 +2500,11 @@ If none should respond, reply with [].`
     const match = raw.match(/\[.*?\]/s)
     const addresseeNames = match ? JSON.parse(match[0]) : []
 
-    // Map names back to IDs (case-insensitive)
-    const addresseeIds = agents
-      .filter(p => addresseeNames.some(n => n.toLowerCase() === p.name.toLowerCase()))
-      .map(p => p.id)
+    // Map names back to IDs (case-insensitive), keeping the router's speaking order
+    const idByName = new Map(agents.map(p => [p.name.toLowerCase(), p.id]))
+    const addresseeIds = [...new Set(addresseeNames.map(n => idByName.get(String(n).toLowerCase())).filter(Boolean))]
 
-    logger.agent('resolve-addressees', { message: message.slice(0, 80), addresseeNames, addresseeIds })
+    logger.agent('resolve-addressees', { addresseeNames, addresseeIds })
     return { addresseeIds }
   } catch (err) {
     logger.error('agent:resolve-addressees error', err.message)
@@ -2274,7 +2538,7 @@ async function _routeGroupAudienceInternal(message, agents, config, messages = [
       .map(msg => {
         const speaker = msg.role === 'user'
           ? 'User'
-          : (msg.agentName || participants.find(agent => agent.id === msg.agentId)?.name || 'Assistant')
+          : (msg.agentName || participants.find(agent => agent.id === (msg._agentId || msg.agentId))?.name || 'Assistant')
         return `${speaker}: ${msg.content}`
       })
       .join('\n')
@@ -2286,7 +2550,7 @@ async function _routeGroupAudienceInternal(message, agents, config, messages = [
     const heuristicSequential = _buildHeuristicSequentialDispatch(message, agents)
     if (heuristicSequential) {
       const audienceIds = heuristicSequential.dispatched.map(item => item.agentId)
-      logger.agent('route-group-audience heuristic sequential', { message: String(message || '').slice(0, 80), audienceIds })
+      logger.agent('route-group-audience heuristic sequential', { audienceIds })
       return { audienceIds }
     }
 
@@ -2297,9 +2561,10 @@ Participants:
 ${participantBlock}
 
 Rules:
-- Prefer the smallest useful audience.
-- Default to 1 participant when one person is clearly the best fit.
-- Choose 2 or more participants only when the user clearly asks for comparison, debate, collaboration, or multiple perspectives.
+- Select one participant by default, including for questions that compare or ask about several things.
+- Select multiple participants only when the latest user message asks multiple participants to contribute, debate, collaborate, or provide their own perspectives.
+- Comparing things or asking for several examples does not itself request multiple participants.
+- For an ambiguous follow-up, prefer the last participant who spoke. If unsure who should reply, return [].
 - Choose ALL participants only when the user explicitly asks everyone to respond.
 - Use the recent conversation context to infer who the user is currently talking to.
 - If someone was explicitly told to stay quiet, not answer, listen only, or step aside, do NOT select them unless the latest user message clearly re-invites them.
@@ -2317,18 +2582,21 @@ Examples:
 
     const um = config.utilityModel
     if (!um?.provider || !um?.model) {
-      logger.warn('agent:route-group-audience: no utilityModel configured, falling back to all participants')
-      return { audienceIds: agents.map(agent => agent.id) }
+      logger.warn('agent:route-group-audience: no utilityModel configured')
+      return { audienceIds: [] }
     }
-    const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
-      logger.warn(`agent:route-group-audience: utilityModel provider "${um.provider}" missing apiKey/baseURL, falling back to all participants`)
-      return { audienceIds: agents.map(agent => agent.id) }
+    const providerCfg = (config.providers || []).find(p => p.id === um.provider) || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+    if (!isTaskProvider(providerCfg) && (!providerCfg?.apiKey || !providerCfg?.baseURL)) {
+      logger.warn(`agent:route-group-audience: utilityModel provider "${um.provider}" missing apiKey/baseURL`)
+      return { audienceIds: [] }
     }
 
     let raw
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
-    if (isOpenAI) {
+    const providerType = providerCfg.type || um.provider
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
+    if (isTaskProvider({ type: providerType })) {
+      raw = await _buildUtilityModelCaller(config)({ system: systemPrompt, prompt: userContent })
+    } else if (isOpenAI) {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const cfg = {
         openaiApiKey: providerCfg.apiKey,
@@ -2337,8 +2605,8 @@ Examples:
         _resolvedProvider: 'openai',
         defaultProvider: 'openai',
         _scenario: 'route-group-audience',
-        ...(um.provider !== 'openai' ? { _directAuth: true } : {}),
-        provider: { type: um.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}),
+        provider: { type: providerType },
       }
       const oaiClient = new OpenAIClient(cfg)
       const resp = await oaiClient.getClient().chat.completions.create({
@@ -2368,16 +2636,22 @@ Examples:
     }
 
     const match = raw.match(/\[.*?\]/s)
-    const audienceNames = match ? JSON.parse(match[0]) : []
+    let audienceNames
+    try {
+      audienceNames = match ? JSON.parse(match[0]) : []
+    } catch (error) {
+      logger.warn('route-group-audience: invalid model output')
+      return { audienceIds: [] }
+    }
     const audienceIds = agents
       .filter(agent => audienceNames.some(name => name.toLowerCase() === agent.name.toLowerCase()))
       .map(agent => agent.id)
 
-    logger.agent('route-group-audience', { message: message.slice(0, 80), audienceNames, audienceIds })
+    logger.agent('route-group-audience', { audienceNames, audienceIds })
     return { audienceIds }
   } catch (err) {
     logger.error('agent:route-group-audience error', err.message)
-    return { audienceIds: agents.map(agent => agent.id) }
+    return { audienceIds: [] }
   }
 }
 
@@ -2439,15 +2713,18 @@ Reply with ONLY a JSON object:
       logger.warn('agent:dispatch-group-tasks: no utilityModel configured, skipping dispatch')
       return heuristicSequential || { dispatched: null }
     }
-    const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
+    const providerCfg = (config.providers || []).find(p => p.id === um.provider) || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+    if (!isTaskProvider(providerCfg) && (!providerCfg?.apiKey || !providerCfg?.baseURL)) {
       logger.warn('agent:dispatch-group-tasks: utilityModel missing credentials, skipping dispatch')
       return heuristicSequential || { dispatched: null }
     }
 
     let raw
-    const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
-    if (isOpenAI) {
+    const providerType = providerCfg.type || um.provider
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
+    if (isTaskProvider({ type: providerType })) {
+      raw = await _buildUtilityModelCaller(config)({ system: systemPrompt, prompt: userContent })
+    } else if (isOpenAI) {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const cfg = {
         openaiApiKey: providerCfg.apiKey,
@@ -2456,8 +2733,8 @@ Reply with ONLY a JSON object:
         _resolvedProvider: 'openai',
         defaultProvider: 'openai',
         _scenario: 'dispatch-group-tasks',
-        ...(um.provider !== 'openai' ? { _directAuth: true } : {}),
-        provider: { type: um.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}),
+        provider: { type: providerType },
       }
       const oaiClient = new OpenAIClient(cfg)
       const resp = await oaiClient.getClient().chat.completions.create({
@@ -2537,11 +2814,15 @@ ipcMain.handle('agent:suggest-chat-title', async (_event, { chatId, messages, at
     // get auto-titled chats. Last resort: any provider with an apiKey.
     let resolvedProvider = um.provider || null
     let resolvedModel    = um.model    || null
+    const providers = cfg.providers || []
     let providerCfg = resolvedProvider
-      ? (cfg.providers || []).find(p => (p.type === resolvedProvider || p.id === resolvedProvider) && p.apiKey)
+      ? providers.find(p => p.id === resolvedProvider) || providers.find(p => p.type === resolvedProvider && p.apiKey)
       : null
 
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
+    if (providerCfg?.type === 'codex') {
+      return { success: false, clear: false, error: 'Configured utility model is unavailable' }
+    }
+    if (!isTaskProvider(providerCfg) && (!providerCfg?.apiKey || !providerCfg?.baseURL)) {
       // Fallback 1: chat's primary agent's provider/model.
       if (fallbackAgentId) {
         const agentsData = normalizeAgents(ds.readAgentsCompat())
@@ -2567,7 +2848,7 @@ ipcMain.handle('agent:suggest-chat-title', async (_event, { chatId, messages, at
       }
     }
 
-    if (!resolvedProvider || !resolvedModel || !providerCfg?.apiKey || !providerCfg?.baseURL) {
+    if (!resolvedProvider || !resolvedModel || (!isTaskProvider(providerCfg) && (!providerCfg?.apiKey || !providerCfg?.baseURL))) {
       logger.warn('agent:suggest-chat-title: no usable provider for title generation', { chatId })
       return { success: false, clear: false, error: 'no usable provider' }
     }
@@ -2609,8 +2890,11 @@ Rules:
     const userContent = `Conversation:\n${convo}`
 
     let raw = ''
-    const isOpenAI = resolvedUm.provider !== 'anthropic' && resolvedUm.provider !== 'openrouter' && resolvedUm.provider !== 'google'
-    if (isOpenAI) {
+    const providerType = providerCfg.type || resolvedUm.provider
+    const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
+    if (isTaskProvider({ type: providerType })) {
+      raw = await _buildUtilityModelCaller(cfg)({ system: systemPrompt, prompt: userContent })
+    } else if (isOpenAI) {
       const { OpenAIClient } = require('../agent/core/OpenAIClient')
       const clientCfg = {
         openaiApiKey: providerCfg.apiKey,
@@ -2619,8 +2903,8 @@ Rules:
         _resolvedProvider: 'openai',
         defaultProvider: 'openai',
         _scenario: 'suggest-title',
-        ...(resolvedUm.provider !== 'openai' ? { _directAuth: true } : {}),
-        provider: { type: resolvedUm.provider },
+        ...(providerType !== 'openai' ? { _directAuth: true } : {}),
+        provider: { type: providerType },
       }
       const oaiClient = new OpenAIClient(clientCfg)
       const resp = await oaiClient.getClient().chat.completions.create({
@@ -2677,7 +2961,7 @@ Rules:
   }
 })
 
-ipcMain.handle('agent:test-provider', async (_, { provider, apiKey, baseURL, utilityModel }) => {
+ipcMain.handle('agent:test-provider', async (_, { provider, providerId, apiKey, baseURL, utilityModel }) => {
   try {
     if (!utilityModel) {
       return { success: false, error: 'Missing required field: utilityModel' }
@@ -2795,6 +3079,8 @@ ipcMain.handle('agent:send-message', async (event, {
   enabledSkills, stickyTargetIds, targetChatMeta,
 }) => {
   logger.agent('IPC agent:send-message received', { chatId, isGroup, groupIds })
+  // What the user typed. Later rounds send synthetic handoff text, which must not set the reply language.
+  const userTexts = recentUserTexts(messages)
 
   // ── parseMentions (same logic as src/utils/mentions.js) ──────────────────
   function parseMentions(text, agents) {
@@ -2829,6 +3115,17 @@ ipcMain.handle('agent:send-message', async (event, {
     }
 
     const promises = runList.map(run => {
+      if (run.external) {
+        return runExternalMember({
+          // The conversation as recorded, not the per-agent view built for model requests.
+          run: { ...run, messages: [...trackMessages], attachments, assignedTask: run.agentPrompts?.assignedTask || null },
+          chatId, chatMeta: targetChatMeta, config: fullCfg, dataDir: ds.paths().DATA_DIR,
+          emit: chunk => _sendExternalChunk(event, chatId, chunk, fullCfg),
+          registry: _externalRegistry, retrieveKnowledge,
+          summarize: fullCfg.utilityModel?.provider && fullCfg.utilityModel?.model ? _buildUtilityModelCaller(fullCfg, chatId) : null,
+          memoryConfirmation: run.externalMemory ? _takePendingMemory(chatId) : null,
+        })
+      }
       const loopKey = `${chatId}:${run.agentId}`
       const loopConfig = _normalizeLoopConfig({ ...run.config, agentArtifactsDir: ds.paths().AGENT_ARTIFACTS_DIR }, run.agentId)
       loopConfig.sandboxConfig = fullCfg.sandboxConfig || { defaultMode: 'sandbox', sandboxAllowList: [] }
@@ -2845,6 +3142,7 @@ ipcMain.handle('agent:send-message', async (event, {
       if (targetChatMeta.effort) loopConfig.effort = targetChatMeta.effort
       loopConfig.smtpConfig = fullCfg.smtp || null
       loopConfig.mode = targetChatMeta.mode || 'chat'
+      loopConfig.chatTitle = targetChatMeta.chatTitle || null
       loopConfig.chatWorkingPath = targetChatMeta.chatWorkingPath || null
       loopConfig.aiDocEnabled = targetChatMeta.aiDocEnabled !== false
       loopConfig.modeTransitionPending = targetChatMeta.modeTransitionPending || null
@@ -2873,6 +3171,9 @@ ipcMain.handle('agent:send-message', async (event, {
       }
 
       const accumulator = createChunkAccumulator()
+      // Messages added to this reply, with the place each was read at.
+      const steers = []
+      loopConfig.steerable = true
 
       return (async () => {
         let activeLoop = null
@@ -2883,9 +3184,7 @@ ipcMain.handle('agent:send-message', async (event, {
               const kCfg = { ...run.knowledgeConfig }
               const fileCfg = ds.readJSON(ds.paths().KNOWLEDGE_FILE, {})
               if (!kCfg.knowledgeBases || Object.keys(kCfg.knowledgeBases).length === 0) kCfg.knowledgeBases = fileCfg.knowledgeBases || {}
-              const lastUserMsg = [...baseMessages].reverse().find(m => m.role === 'user')
-              const queryText = typeof lastUserMsg?.content === 'string' ? lastUserMsg.content
-                : (Array.isArray(lastUserMsg?.content) ? lastUserMsg.content.filter(b => b.type === 'text').map(b => b.text).join(' ') : '')
+              const queryText = userTexts[0] || ''
               if (!queryText.trim()) return null
               const enabledKbIds = Object.entries(kCfg.knowledgeBases || {}).filter(([, c]) => c.enabled !== false).map(([kbId]) => kbId)
               if (enabledKbIds.length === 0) return null
@@ -2901,16 +3200,12 @@ ipcMain.handle('agent:send-message', async (event, {
             } catch { return null }
           })()
 
-          const runAgentPrompts = run.agentPrompts || {}
+          const runAgentPrompts = { ...(run.agentPrompts || {}), userTexts }
           const runMessages = run.messages || baseMessages
 
           // Inject pending memory facts
-          const groupPending = pendingMemoryFacts.get(chatId)
-          if (groupPending?.length > 0) {
-            pendingMemoryFacts.delete(chatId)
-            const block = ['\n\n[MEMORY PENDING CONFIRMATION]', 'The following facts were observed but need user confirmation.', 'At an appropriate moment, naturally ask the user if they want you to remember them.', 'If confirmed, call update_memory. Do not be abrupt — integrate naturally.', ...groupPending.map(p => `- [${p.section}] ${p.entry} (for ${p.target})`), '[/MEMORY PENDING CONFIRMATION]'].join('\n')
-            runAgentPrompts.systemAgentPrompt = (runAgentPrompts.systemAgentPrompt || '') + block
-          }
+          const pendingBlock = _takePendingMemory(chatId)
+          if (pendingBlock) runAgentPrompts.systemAgentPrompt = `${runAgentPrompts.systemAgentPrompt || ''}\n\n${pendingBlock}`
 
           const result = await withIsolatedAgentLoop({
             loopConfig,
@@ -2924,8 +3219,13 @@ ipcMain.handle('agent:send-message', async (event, {
               run.enabledAgents ?? [],
               run.enabledSkills ?? [],
               (chunk) => {
+                // The window already has the added message; only its id travels back.
+                const { messages: read, ...forward } = chunk?.type === 'steer_applied' ? chunk : {}
+                for (const message of read || []) {
+                  steers.push({ at: accumulator.getText().length, message: { role: 'user', content: message.text, _messageId: message.id, ...(message.attachments?.length ? { attachments: message.attachments } : {}) } })
+                }
                 if (!event.sender.isDestroyed()) {
-                  event.sender.send('agent:chunk', { chatId, chunk: { ...chunk, agentId: run.agentId, agentName: run.agentName } })
+                  event.sender.send('agent:chunk', { chatId, chunk: { ...(read ? forward : chunk), agentId: run.agentId, agentName: run.agentName } })
                 }
                 if (chunk?.type === 'permission_request') {
                   notifier.notifyPermissionRequest({
@@ -2944,7 +3244,7 @@ ipcMain.handle('agent:send-message', async (event, {
               runRagContext
             )
           })
-          return { agentId: run.agentId, agentName: run.agentName, success: true, result, text: accumulator.getText(), loadedSkills: activeLoop?.getLoadedSkills() }
+          return { agentId: run.agentId, agentName: run.agentName, success: true, result, text: accumulator.getText(), steers, loadedSkills: activeLoop?.getLoadedSkills() }
         } catch (err) {
           // Include last user message and any accumulated LLM response in error log
           const lastUserMsg = [...(run.messages || baseMessages)].reverse().find(m => m.role === 'user')
@@ -2957,9 +3257,9 @@ ipcMain.handle('agent:send-message', async (event, {
           })
           // Send error chunk so UI can display it with detail tooltip
           if (!event.sender.isDestroyed()) {
-            event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_error', agentId: run.agentId, agentName: run.agentName, errorCode: _classifyError(err), error: err.message } })
+            event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_error', agentId: run.agentId, agentName: run.agentName, errorCode: _classifyError(err), error: err.message, resetsAt: err.resetsAt ?? null } })
           }
-          return { agentId: run.agentId, agentName: run.agentName, success: false, error: err.message, text: accumulator.getText() }
+          return { agentId: run.agentId, agentName: run.agentName, success: false, error: err.message, text: accumulator.getText(), steers }
         } finally {
           if (!event.sender.isDestroyed()) {
             event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_end', agentId: run.agentId, agentName: run.agentName } })
@@ -2984,21 +3284,18 @@ ipcMain.handle('agent:send-message', async (event, {
     const results = await Promise.all(promises)
 
     for (const r of results) {
+      _recordReply(trackMessages, r)
       if (r.text) {
-        trackMessages.push({ role: 'assistant', agentId: r.agentId, content: r.text })
         logger.agent(`[collab-debug] trackMessages.push agentId=${r.agentId} textLen=${r.text.length}`, { chatId })
       } else {
         logger.agent(`[collab-debug] runGroupRound result has NO text for agentId=${r.agentId}`, { chatId })
       }
       // Accumulate skills that were actually loaded by the LLM via load_skill tool
       if (r.loadedSkills && r.loadedSkills.size > 0) {
-        if (allLoadedSkills) {
-          for (const [id, content] of r.loadedSkills) allLoadedSkills.set(id, content)
-        }
-        // Persist to per-chat cache so subsequent user messages reuse loaded skills
-        if (!chatLoadedSkills.has(chatId)) chatLoadedSkills.set(chatId, new Map())
-        const chatCache = chatLoadedSkills.get(chatId)
-        for (const [id, content] of r.loadedSkills) chatCache.set(id, content)
+        if (!allLoadedSkills.has(r.agentId)) allLoadedSkills.set(r.agentId, new Map())
+        const agentCache = allLoadedSkills.get(r.agentId)
+        for (const [id, content] of r.loadedSkills) agentCache.set(id, content)
+        chatLoadedSkills.set(chatId, allLoadedSkills)
       }
     }
 
@@ -3010,24 +3307,20 @@ ipcMain.handle('agent:send-message', async (event, {
     const agentsById = Object.fromEntries((allAgents || []).map(a => [a.id, a]))
 
     const messages = sourceMessages
-      .filter(m => (m.role === 'user' && !!m.content) || (m.role === 'assistant' && !!m.content))
+      .filter(m => (m.role === 'user' && !!m.content) || (m.role === 'assistant' && !!(m.content || m.toolCalls)))
       .map(m => {
-        if (m.role === 'assistant' && m.agentId && m.agentId !== responderId) {
-          const other = groupAgentsList.find(a => a.id === m.agentId)
-          return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${m.content}` }
+        // History from the window carries _agentId; replies added during this turn carry agentId.
+        const authorId = m.agentId || m._agentId
+        if (m.role === 'assistant' && authorId && authorId !== responderId) {
+          const other = groupAgentsList.find(a => a.id === authorId)
+          return { role: 'assistant', content: `[${other?.name || 'Agent'}]: ${_peerView(m)}` }
         }
         if (m.role === 'user' && m.userAgentId && m.userAgentId !== currentUserAgentId) {
           const previousUser = agentsById[m.userAgentId]
-          return { role: 'user', content: `[${previousUser?.name || 'Previous User'}]: ${m.content}` }
+          return { role: 'user', content: `[${previousUser?.name || 'Previous User'}]: ${m.content}`, ..._files(m) }
         }
-        return { role: m.role, content: m.content }
+        return { role: m.role, content: m.content, ..._own(m) }
       })
-
-    // Inject previously loaded skill content so subsequent rounds don't re-call load_skill
-    const skillMessages = _buildSkillInjectionMessages(loadedSkills)
-    if (skillMessages.length > 0) {
-      messages.unshift(...skillMessages)
-    }
 
     return messages
   }
@@ -3086,27 +3379,22 @@ ipcMain.handle('agent:send-message', async (event, {
 
       const seqApiMessages = buildGroupApiMessages(pid, trackMessages, groupAgents, allData.agents, allLoadedSkills)
 
-      if (iterationCount >= 2 && seqApiMessages.length > 0) {
-        const originalPrompt = trackMessages.find(m => m.role === 'user')?.content?.slice(0, 500) || ''
-        let guidance
+      let guidance = ''
+      if (iterationCount >= 2) {
+        const originalPrompt = (userTexts[0] || '').slice(0, 500)
         if (iterationCount >= MAX_ITERATIONS - 2) {
           guidance = [`[WRAP-UP — Round ${iterationCount + 1}/${MAX_ITERATIONS}]`, `Original request: "${originalPrompt}"`, `You are approaching the collaboration limit.`, `Provide your FINAL answer or summary now.`, `Only @mention another agent if there is a critical unresolved blocker — otherwise END without @mention.`, `If you are reviewing work and there are no concrete remaining issues, explicitly say it is approved / complete and STOP without any @mention.`, `Do NOT introduce new topics or expand scope.`].join('\n')
         } else {
           guidance = [`[CHECKPOINT — Round ${iterationCount + 1}/${MAX_ITERATIONS}]`, `Original request: "${originalPrompt}"`, `Evaluate: is the original task complete?`, `If YES — provide final summary, end WITHOUT @mention.`, `If you are reviewing work and there are no concrete remaining issues, explicitly say it is approved / complete and STOP without any @mention.`, `If something specific remains, OR you are sending the work back to the previous speaker for rework / a follow-up — state what and @mention the relevant agent for ONLY that item. Phrases like "go fix it", "tell me when done", "let me know" without an explicit @mention silently end the conversation even though you expect a reply.`, `Do NOT expand scope beyond the original request.`, `Do NOT keep the loop alive with polite follow-ups, generic questions, or "anything else" style prompts.`].join('\n')
         }
-        seqApiMessages[seqApiMessages.length - 1].content += `\n\n${guidance}`
       }
 
       const otherNames = groupAgents.filter(a => a.id !== pid).map(a => `@${a.name}`).join(' or ')
-      if (seqApiMessages.length > 0 && seqApiMessages[seqApiMessages.length - 1].role === 'assistant') {
-        const lastMsg = seqApiMessages[seqApiMessages.length - 1]
-        seqApiMessages.push({
-          role: 'user',
-          content: `${lastMsg.content}\n\n[${agent.name}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]`
-        })
-      }
+      _handOver(seqApiMessages, agent.name, otherNames, guidance)
 
       const roundRuns = _buildAgentRuns([pid], groupIdsArr, fullCfg, seqApiMessages, targetChatMeta, allData)
+        .map(run => (run.external ? { ...run, guidance } : run))
+      _injectSkillsIntoRuns(roundRuns, allLoadedSkills)
       await runGroupRound(roundRuns, seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
 
       if (!event.sender.isDestroyed()) {
@@ -3200,9 +3488,13 @@ ipcMain.handle('agent:send-message', async (event, {
           initialIds = effectiveGroupIds
         } else if (audienceMode === 'manual' && selectedAudienceIds.length > 0) {
           initialIds = selectedAudienceIds.filter(id => effectiveGroupIds.includes(id))
+        } else if (_quotedMember(text, groupAgents)) {
+          initialIds = [_quotedMember(text, groupAgents)]
         } else {
           const routed = await _routeGroupAudienceInternal(text || '', groupAgents, fullCfg, messages || []).catch(() => null)
-          initialIds = routed?.audienceIds?.length > 0 ? routed.audienceIds : effectiveGroupIds
+          // With nobody chosen, the user is still talking to whoever spoke last.
+          const last = _lastSpeaker(messages || [], effectiveGroupIds)
+          initialIds = routed?.audienceIds?.length > 0 ? routed.audienceIds : (last ? [last] : effectiveGroupIds)
         }
 
         respondingIds = initialIds.filter(id => effectiveGroupIds.includes(id))
@@ -3224,7 +3516,7 @@ ipcMain.handle('agent:send-message', async (event, {
       if (!isGroup) {
         const singleId = respondingIds[0]
         const agent = agentsById[singleId]
-        if (agent) {
+        if (agent && !isExternalAgent(agent, fullCfg)) {
           const resolvedProvider = agent.providerId || fullCfg.defaultProvider || 'anthropic'
           const isActive = _isProviderActive(fullCfg, resolvedProvider)
           if (!isActive) {
@@ -3285,10 +3577,10 @@ ipcMain.handle('agent:send-message', async (event, {
 
         // Memory extraction
         const prevCount = lastExtractedMsgCount.get(chatId) || 0
-        if ((messages || []).length - prevCount >= 10) {
+        if ((messages || []).length - prevCount >= 10 && _usesMemory(agentRuns[0])) {
           lastExtractedMsgCount.set(chatId, (messages || []).length)
           const participants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-          runMemoryExtraction(event, chatId, messages || [], fullCfg, agentRuns[0].agentPrompts || {}, participants)
+          runMemoryExtraction(event, chatId, trackMessages, fullCfg, agentRuns[0].agentPrompts || {}, participants, prevCount)
         }
 
         if (!event.sender.isDestroyed()) {
@@ -3334,21 +3626,41 @@ ipcMain.handle('agent:send-message', async (event, {
           const task = assignedTasks[r.agentId]
           return !task?.dependsOn || task.dependsOn.length === 0
         })
-        if (firstRoundRuns.length === 0) firstRoundRuns = agentRuns
+        if (firstRoundRuns.length === 0) {
+          throw new Error('Group task dependencies contain a cycle')
+        }
       } else {
         firstRoundRuns = agentRuns
       }
 
       const msgCountBeforeRun = trackMessages.length
 
-      await runGroupRound(firstRoundRuns, effectiveMessages, pendingAttachments || [], trackMessages, fullCfg, allLoadedSkills)
+      const firstResults = await runGroupRound(firstRoundRuns, effectiveMessages, pendingAttachments || [], trackMessages, fullCfg, allLoadedSkills)
 
       // Run sequential dependents if executionMode is sequential
       if (executionMode === 'sequential') {
         const firstRoundIds = new Set(firstRoundRuns.map(r => r.agentId))
         const remainingRuns = agentRuns.filter(r => !firstRoundIds.has(r.agentId))
-        for (const run of remainingRuns) {
+        const successful = new Set(firstResults.filter(result => result.success).map(result => result.agentId))
+        const failed = new Set(firstResults.filter(result => !result.success).map(result => result.agentId))
+        while (remainingRuns.length > 0) {
           if (isChatCancelled(chatId)) break
+          const index = remainingRuns.findIndex(run =>
+            (assignedTasks[run.agentId]?.dependsOn || []).every(id => successful.has(id))
+          )
+          if (index < 0) {
+            logger.warn('[send-message] unresolved group dependencies', {
+              agents: remainingRuns.map(run => run.agentId),
+              failed: [...failed],
+            })
+            for (const pending of remainingRuns) {
+              if (!event.sender.isDestroyed()) {
+                event.sender.send('agent:chunk', { chatId, chunk: { type: 'agent_error', agentId: pending.agentId, agentName: pending.agentName, error: 'A required agent failed or the group task dependencies contain a cycle.' } })
+              }
+            }
+            break
+          }
+          const [run] = remainingRuns.splice(index, 1)
           const seqApiMessages = buildGroupApiMessages(run.agentId, trackMessages, groupAgents, allData.agents, allLoadedSkills)
           // Inject the same handoff nudge used by the collaboration loop. Without
           // this, the second sequential agent (e.g. the reviewer) sees the prior
@@ -3356,15 +3668,13 @@ ipcMain.handle('agent:send-message', async (event, {
           // explicit @mention" — they self-impose a "wait quietly" rule and the
           // chain dies silently.
           const seqAgent = groupAgents.find(a => a.id === run.agentId)
-          if (seqAgent && seqApiMessages.length > 0 && seqApiMessages[seqApiMessages.length - 1].role === 'assistant') {
-            const otherNames = groupAgents.filter(a => a.id !== run.agentId).map(a => `@${a.name}`).join(' or ')
-            const lastMsg = seqApiMessages[seqApiMessages.length - 1]
-            seqApiMessages.push({
-              role: 'user',
-              content: `${lastMsg.content}\n\n[${seqAgent.name}, you have been addressed above. Write ONLY your own single reply — do NOT write dialogue or lines for any other participant. If you genuinely need another participant's reply — asking a question, sending work back for rework, or any "let me know when done" / "fix this and tell me" intent — you MUST end your turn with ${otherNames} to pass the turn explicitly. Without an @mention the conversation closes silently, even if your text implies someone should respond ("叫我" / "tell me" / "let me know" alone is NOT enough — the system only routes on explicit @). If the topic is genuinely concluded, you are giving a final answer, or there is nothing more to discuss, simply end your reply without any @mention — the conversation will close naturally. If you are reviewing work and there are no concrete remaining issues, say it is approved / complete and end without any @mention. Do NOT keep the loop going with generic follow-ups.]`
-            })
-          }
-          await runGroupRound([run], seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
+          if (seqAgent) _handOver(seqApiMessages, seqAgent.name, groupAgents.filter(a => a.id !== run.agentId).map(a => `@${a.name}`).join(' or '))
+
+          const nextRun = { ...run, messages: seqApiMessages }
+          _injectSkillsIntoRuns([nextRun], allLoadedSkills)
+          const [result] = await runGroupRound([nextRun], seqApiMessages, [], trackMessages, fullCfg, allLoadedSkills)
+          if (result.success) successful.add(run.agentId)
+          else failed.add(run.agentId)
         }
       }
 
@@ -3388,10 +3698,11 @@ ipcMain.handle('agent:send-message', async (event, {
 
       // Memory extraction
       const prevCount = lastExtractedMsgCount.get(chatId) || 0
-      if ((messages || []).length - prevCount >= 10 && agentRuns.length > 0) {
+      const memoryRuns = agentRuns.filter(_usesMemory)
+      if ((messages || []).length - prevCount >= 10 && memoryRuns.length > 0) {
         lastExtractedMsgCount.set(chatId, (messages || []).length)
-        const groupParticipants = agentRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
-        runMemoryExtraction(event, chatId, messages || [], fullCfg, agentRuns[0].agentPrompts || {}, groupParticipants)
+        const groupParticipants = memoryRuns.map(r => ({ id: r.agentId, name: r.agentName, type: 'system' }))
+        runMemoryExtraction(event, chatId, trackMessages, fullCfg, memoryRuns[0].agentPrompts || {}, groupParticipants, prevCount)
       }
 
       if (!event.sender.isDestroyed()) {
@@ -3417,4 +3728,4 @@ ipcMain.handle('agent:send-message', async (event, {
 
 }
 
-module.exports = { register, activeLoops, activeLoopMeta, lastContextSnapshots, lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtraction, _runStartupIndexRecovery, readMemoryFileSync, chatLoadedSkills, _buildSkillInjectionMessages, _injectSkillsIntoRuns, registerLoop, unregisterLoop, consumePendingStop, markChatCancelled, isChatCancelled, clearChatCancelled, classifyError: _classifyError }
+module.exports = { register, activeLoops, activeLoopMeta, lastContextSnapshots, lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtraction, _runStartupIndexRecovery, readMemoryFileSync, chatLoadedSkills, _buildSkillInjectionMessages, _injectSkillsIntoRuns, _buildUtilityModelCaller, registerLoop, unregisterLoop, consumePendingStop, markChatCancelled, isChatCancelled, clearChatCancelled, classifyError: _classifyError, buildExternalContext, retrieveKnowledge, handOver: _handOver, _organizingCaller }

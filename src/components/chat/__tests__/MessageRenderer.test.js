@@ -7,7 +7,7 @@
  * to stub child components (BabylonViewer, PermissionPrompt, PlanCard).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { shallowMount } from '@vue/test-utils'
+import { shallowMount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -20,9 +20,17 @@ vi.mock('marked', () => ({
     use: vi.fn(),
   },
 }))
-vi.mock('dompurify', () => ({
-  default: { sanitize: (html) => html },
-}))
+const sanitizerState = vi.hoisted(() => ({ useRealSanitizer: false }))
+vi.mock('dompurify', async (importOriginal) => {
+  const { default: createDOMPurify } = await importOriginal()
+  return {
+    default: {
+      sanitize: (html) => sanitizerState.useRealSanitizer
+        ? createDOMPurify(document.defaultView).sanitize(html)
+        : html,
+    },
+  }
+})
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
@@ -31,12 +39,13 @@ vi.mock('vue-router', () => ({
 const mockState = vi.hoisted(() => ({
   docPath: '',
   probeCache: {},
+  chats: [],
 }))
 
 vi.mock('../../../stores/chats', () => ({
   useChatsStore: () => ({
     activeChatId: 'c1',
-    chats: [],
+    get chats() { return mockState.chats },
     clearPermissionPending: vi.fn(),
     persist: vi.fn(),
   }),
@@ -81,6 +90,7 @@ vi.stubGlobal('window', {
     openImageDataUri: vi.fn(),
     openFile: vi.fn(),
     showInFolder: vi.fn(),
+    openExternal: vi.fn(),
     saveChat: vi.fn().mockResolvedValue(true),
     permissionResponse: vi.fn().mockResolvedValue({}),
   },
@@ -100,14 +110,113 @@ function mountMsg(message, extraProps = {}) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  sanitizerState.useRealSanitizer = false
   mockState.docPath = ''
   mockState.probeCache = {}
+  mockState.chats = []
   focusEnterWithSpy.mockClear()
+})
+
+it('opens relative document links using the message chat working folder and external links in a browser', async () => {
+  mockState.chats = [{ id: 'other', workingPath: 'D:/project' }]
+  const content = '<a href="docs/plan.md">Plan</a> <a href="https://example.com">Website</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] }, { chatId: 'other' })
+  wrapper.find('[data-action="open-file"]').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith('D:\\project\\docs\\plan.md')
+  wrapper.find('[data-action="open-folder"]').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.showInFolder).toHaveBeenCalledWith('D:\\project\\docs\\plan.md')
+  wrapper.find('a').element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+  expect(window.electronAPI.openExternal).toHaveBeenCalledWith('https://example.com')
+})
+
+it('opens Codex Windows links with a native absolute path', () => {
+  const content = '<a href="/D:/workspace/ClankAI/docs/plans/external-agent-passthrough.md">Plan</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] }, { chatId: 'other' })
+  const path = 'D:\\workspace\\ClankAI\\docs\\plans\\external-agent-passthrough.md'
+  wrapper.get('.file-path-open').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith(path)
+  wrapper.get('.file-path-folder').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.showInFolder).toHaveBeenCalledWith(path)
 })
 
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('MessageRenderer', () => {
+  it('renders a saved local audio link as a media player', () => {
+    const text = 'Done: [Download WAV](D:\\agent_dir_test\\two_second_melody.wav)'
+    const wrapper = mountMsg({ role: 'assistant', content: text, segments: [{ type: 'text', content: text }] })
+    const media = wrapper.getComponent({ name: 'GeneratedMedia' })
+    expect(media.props('files')).toMatchObject([{ path: 'D:\\agent_dir_test\\two_second_melody.wav', mimeType: 'audio/wav' }])
+    expect(wrapper.text()).toContain('Download WAV')
+  })
+  it('says that a tool record written as text did not run', () => {
+    const wrapper = mountMsg({ role: 'assistant', content: 'done', segments: [{ type: 'text', content: 'done' }, { type: 'notice', kind: 'unexecuted_tools' }] })
+    expect(wrapper.get('.msg-unexecuted-notice').text()).toContain('chats.unexecutedToolRecord')
+  })
+
+  it('previews a saved SVG and opens the resolved path even with the diff collapsed', async () => {
+    sanitizerState.useRealSanitizer = true
+    const path = 'D:\\chat\\golden-puppy.svg'
+    const content = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>'
+    const wrapper = mountMsg({
+      role: 'assistant',
+      segments: [
+        { type: 'tool', name: 'file_operation', input: { operation: 'write', path: 'golden-puppy.svg', content },
+          output: JSON.stringify({ path, text: 'Written: ' + path }) },
+        { type: 'text', content: '<img src="D:/chat/golden-puppy.svg" alt="Golden puppy">' },
+      ],
+    })
+    const preview = wrapper.get('.svg-artifact-preview')
+    expect(decodeURIComponent(preview.attributes('src'))).toBe('data:image/svg+xml;charset=utf-8,' + content)
+    expect(wrapper.findAll('img')).toHaveLength(1)
+    expect(wrapper.find('.tool-file-header-done').exists()).toBe(false)
+    window.electronAPI.openFile.mockResolvedValueOnce({ success: true })
+    wrapper.get('.svg-artifact app-button-stub').element.dispatchEvent(new Event('click'))
+    await flushPromises()
+    expect(window.electronAPI.openFile).toHaveBeenCalledWith(path)
+  })
+
+  it('does not present an SVG artifact when saving failed', () => {
+    const wrapper = mountMsg({
+      role: 'assistant',
+      segments: [{ type: 'tool', name: 'file_operation', input: { operation: 'write', path: 'drawing.svg' },
+        output: JSON.stringify({ path: '/chat/drawing.svg', text: 'Error: Access denied', isError: true }) }],
+    })
+    expect(wrapper.find('.svg-artifact').exists()).toBe(false)
+  })
+
+  it('keeps thoughts folded until opened', async () => {
+    const wrapper = mountMsg({ role: 'assistant', content: 'done', segments: [{ type: 'thinking', content: 'weighing options' }, { type: 'text', content: 'done' }] })
+    const block = wrapper.get('.msg-thinking')
+    expect(block.text()).toContain('chats.showThinking')
+    expect(block.text()).not.toContain('weighing options')
+    block.get('button').element.dispatchEvent(new Event('click'))
+    await flushPromises()
+    expect(block.text()).toContain('weighing options')
+    expect(block.text()).toContain('chats.hideThinking')
+  })
+
+  it('groups separated thoughts and intermediate narration under one toggle', async () => {
+    const wrapper = mountMsg({ role: 'assistant', segments: [
+      { type: 'thinking', content: 'First thought' },
+      { type: 'text', content: 'Checking' },
+      { type: 'tool_call', name: 'tool' },
+      { type: 'thinking', content: 'Second thought' },
+      { type: 'text', content: 'Final reply' },
+    ] })
+    expect(wrapper.findAll('.msg-thinking')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Final reply')
+    wrapper.get('.msg-thinking button').element.dispatchEvent(new Event('click'))
+    await flushPromises()
+    expect(wrapper.get('.msg-thinking').text()).toContain('First thought')
+    expect(wrapper.get('.msg-thinking').text()).toContain('Checking')
+    expect(wrapper.get('.msg-thinking').text()).toContain('Second thought')
+  })
+
+  it('says it is thinking while the latest part is a thought', () => {
+    const wrapper = mountMsg({ role: 'assistant', streaming: true, content: '', segments: [{ type: 'thinking', content: 'hm' }] })
+    expect(wrapper.get('.msg-thinking button').text()).toContain('chats.thinking')
+  })
 
   // 1. Streaming with empty content — wavebar should show
   it('shows wavebar when streaming with empty content', () => {

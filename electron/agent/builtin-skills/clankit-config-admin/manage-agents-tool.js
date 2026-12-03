@@ -188,6 +188,9 @@ function autoFillProviderModel(agentInput, config) {
   if (effectiveType !== 'system') return agentInput
   if (agentInput?.providerId && agentInput?.modelId) return agentInput
   const um = config?.utilityModel || {}
+  const providers = Array.isArray(config?.providers) ? config.providers : []
+  const provider = providers.find(item => item.id === um.provider) || providers.find(item => item.type === um.provider)
+  if (['claude_code', 'codex'].includes(provider?.type || um.provider)) return agentInput
   const out = { ...agentInput }
   if (!out.providerId && um.provider) out.providerId = um.provider
   if (!out.modelId && um.model) out.modelId = um.model
@@ -305,10 +308,12 @@ class ManageAgentsTool extends BaseTool {
     // a getConfig() function via context. Best-effort: if it isn't there or
     // throws, validateAgentInput will catch the missing provider/model below.
     let filled = agentInput
+    let createConfig = {}
     try {
       const cfg = (typeof this._context?.getConfig === 'function')
         ? (this._context.getConfig() || {})
         : {}
+      createConfig = cfg
       filled = autoFillProviderModel(agentInput, cfg)
     } catch (err) {
       // Best-effort. Validation below catches missing provider/model.
@@ -316,6 +321,10 @@ class ManageAgentsTool extends BaseTool {
     const err = validateAgentInput(filled)
     if (err) return this._err(err)
     const agent = { ...normalizeAgentInput(filled), id: uuidv4(), createdAt: Date.now(), updatedAt: Date.now() }
+    const provider = (createConfig.providers || []).find(p => p.id === agent.providerId || p.type === agent.providerId)
+    if (agent.type === 'system' && ['claude_code', 'codex'].includes(provider?.type)) {
+      agent.externalOptions = { sendAgentDefinition: false, sendKnowledge: false, sendMemory: true, sendClanKitSkills: false, sendClanKitMcp: false, sendClanKitTools: false }
+    }
     this._agentStore.saveAgent(agent)
     // For user personas, kick off identity-card generation so speaking
     // agents get a fact-only summary rather than verbatim user prompt.

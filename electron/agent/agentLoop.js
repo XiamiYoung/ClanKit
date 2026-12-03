@@ -13,11 +13,13 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { randomUUID } = require('crypto')
 const { logger } = require('../logger')
 const { AnthropicClient }  = require('./core/AnthropicClient')
 const { OpenAIClient }     = require('./core/OpenAIClient')
 const { GeminiClient }       = require('./core/GeminiClient')
-const { ContextManager }   = require('./core/ContextManager')
+const { ContextManager, supportsNativeCompaction, startsUserTurn, CHARS_PER_TOKEN } = require('./core/ContextManager')
+const { summarizeEarlierSteps } = require('./core/TaskNotes')
 const ctxErrorDetector     = require('./core/contextErrorDetector')
 const { ToolRegistry }     = require('./tools/ToolRegistry')
 const { SubAgentManager }  = require('./managers/SubAgentManager')
@@ -28,13 +30,18 @@ const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunne
 
 // Extracted modules
 const spb = require('./systemPromptBuilder')
+const { ADMIN_SKILL_ID, visibleTools, skillLoadedEarlier } = require('./deferredTools')
+const { recentUserTexts } = require('./replyLanguage')
+const { measureContext } = require('./contextBreakdown')
 const mc  = require('./messageConverter')
+const { attachmentBlocks } = require('./historyAttachments')
+const { NATIVE_PROVIDERS, RETRY_PROMPT, expandToolHistory, hasToolRecord } = require('./toolHistory')
 const te  = require('./toolExecutor')
 const { STREAM_OUTPUT_CAP_BYTES, RUNAWAY_TRUNCATE_TAIL_BYTES, shouldAbortRunaway, buildAbortedMessageText } = require('./runawayCap')
 
 // Module-level helpers (re-imported from extracted modules for use in run())
 const { serializeToolResult, uiResult } = mc
-const { readMemoryFile, readFileIfExists } = spb
+const { readFileIfExists } = spb
 
 // Context-assembly pipeline (token-aware window + summary + FTS retrieval).
 const { assemble: assembleContext } = require('./core/ContextAssembler')
@@ -94,7 +101,7 @@ function resolveMaxOutputTokens({ configuredMax, defaultMax }) {
 //                          this iteration so iter N+2 can read it.
 // The dual messages markers fix the iter1→iter2 cache miss seen with a single
 // trailing marker (previous marker disappears when new messages are appended).
-function applyAnthropicPromptCaching({ systemPrompt, messages, tools }) {
+function applyAnthropicPromptCaching({ systemPrompt, stableChars, messages, tools }) {
   const EPH = { type: 'ephemeral' }
 
   // Add cache_control to the last content block of a message.
@@ -119,7 +126,11 @@ function applyAnthropicPromptCaching({ systemPrompt, messages, tools }) {
   //    Empty/falsy system stays falsy so the upstream omits the field.
   let system
   if (systemPrompt && String(systemPrompt).length > 0) {
-    system = [{ type: 'text', text: String(systemPrompt), cache_control: EPH }]
+    // With a stable length, the breakpoint sits there so changing text after it keeps the prefix cached.
+    const text = String(systemPrompt)
+    const split = stableChars > 0 && stableChars < text.length ? stableChars : text.length
+    system = [{ type: 'text', text: text.slice(0, split), cache_control: EPH }]
+    if (split < text.length) system.push({ type: 'text', text: text.slice(split) })
   } else {
     system = systemPrompt
   }
@@ -202,6 +213,8 @@ class AgentLoop {
   constructor(config) {
     this.config = config
     this.stopped = false
+    this._steers = []
+    this._acceptsSteer = false
     this._abortController = new AbortController()
     this._cachedAbortPromise = null // Cache abort promise to avoid listener accumulation
 
@@ -303,10 +316,11 @@ class AgentLoop {
 
   /**
    * Resolve the effective tool_choice for a given iteration.
-   * In productivity mode, the FIRST iteration is forced to 'required' so the
-   * model can't skip tool calls and narrate from memory (a common failure mode
-   * for low-temperature OpenAI-compat models like Qwen). Iterations after the
-   * first fall back to the user-configured value (or 'auto') so the model can
+   * In productivity mode, the FIRST iteration of a conversation's first turn is
+   * forced to 'required' so the model can't skip tool calls and narrate from
+   * memory (a common failure mode for low-temperature OpenAI-compat models like
+   * Qwen). Later turns are left to the model: it has earlier results to answer
+   * from, and the user may ask it not to call anything. Later iterations fall back to the user-configured value (or 'auto') so the model can
    * summarize tool results without infinite-looping.
    *
    * If a previous iteration in this run discovered the provider rejects
@@ -316,8 +330,30 @@ class AgentLoop {
   _resolveEffectiveToolChoice(iteration, hasTools) {
     if (!hasTools) return 'none'
     if (this._toolChoiceForceUnsupported) return this.toolChoice
-    if (this._mode === 'productivity' && iteration === 1) return 'required'
+    if (this._mode === 'productivity' && iteration === 1 && !this._hasEarlierReply) return 'required'
     return this.toolChoice
+  }
+
+  /** Add a message from the user to the running reply. It is read before the next model request. */
+  steer(text, attachments, messageId) {
+    if (!this._acceptsSteer || this.stopped) return { outcome: 'no_turn' }
+    this._steers.push({ id: messageId, text, attachments: attachments || [] })
+    return { outcome: 'injected' }
+  }
+
+  _readSteers(conversationMessages, onChunk) {
+    for (const message of this._steers.splice(0)) {
+      const blocks = [{ type: 'text', text: message.text }, ...attachmentBlocks(message.attachments)]
+      const content = blocks.length > 1 ? blocks : message.text
+      const last = conversationMessages[conversationMessages.length - 1]
+      // Tool results in this format already form a user message, which the new text joins.
+      if (last?.role === 'user' && Array.isArray(last.content)) {
+        conversationMessages[conversationMessages.length - 1] = { ...last, content: [...last.content, ...blocks] }
+      } else {
+        conversationMessages.push({ role: 'user', content })
+      }
+      onChunk({ type: 'steer_applied', messageIds: [message.id], messages: [message] })
+    }
   }
 
   stop() {
@@ -381,6 +417,10 @@ class AgentLoop {
    * decision: 'allow_chat' | 'allow_global' | 'reject'
    * pattern:  the command string to add to the allow list
    */
+  isAwaitingPermission(blockId) {
+    return this._pendingPermissions.has(blockId)
+  }
+
   resolvePermission(blockId, decision, pattern) {
     const resolve = this._pendingPermissions.get(blockId)
     if (!resolve) {
@@ -402,14 +442,15 @@ class AgentLoop {
    * On 'block' it returns the error result directly.
    */
   async _checkPermission(toolName, toolInput, onChunk) {
-    const RESTRICTED_FILE_OPS = ['write', 'append', 'delete', 'mkdir']
+    const RESTRICTED_FILE_OPS = ['write', 'append', 'edit', 'delete', 'mkdir', 'move']
     const RESTRICTED_KNOWLEDGE_OPS = ['create_knowledge_base', 'upload_file', 'add_text', 'delete_document']
     const isMcp = toolName.startsWith('mcp_')
 
-    // Only check: execute_shell, file_operation (write/append/delete/mkdir), knowledge_manage (write ops), mcp_*, code_*
+    // Gate disk and knowledge writes, MCP calls and user-defined code.
     const needsCheck = toolName === 'execute_shell'
       || (toolName === 'file_operation' && RESTRICTED_FILE_OPS.includes(toolInput.operation))
       || (toolName === 'knowledge_manage' && RESTRICTED_KNOWLEDGE_OPS.includes(toolInput.operation))
+      || (toolName === 'manage_knowledge' && ['create_kb', 'update_kb', 'delete_kb'].includes(toolInput.action))
       || isMcp
       || toolName.startsWith('code_') // user-defined code tools run real JavaScript, so they are gated like execute_shell
 
@@ -492,22 +533,15 @@ class AgentLoop {
       }
     }
 
-    const systemPrompt = this.buildSystemPrompt(enabledAgents, enabledSkills, agentPrompts)
-    const conversationMessages = [
-      ...messages,
-      { role: 'user', content: '[System: Context compaction requested. Summarize our conversation so far in 2-3 sentences, then continue as normal.]' }
-    ]
-
-    const client = this.anthropicClient.getClient()
-    const model  = this.anthropicClient.resolveModel()
-
     // Non-Anthropic providers (OpenAI-compat, Google): no native compaction API.
     // Produce a real summary via the utility model. The renderer stores it as a
     // compaction checkpoint; future sends slice from it (sliceFromLastCompaction),
     // so the conversation genuinely shrinks — Claude Code / Codex semantics.
     if (this.isOpenAI || this.isGoogle) {
       let summary = ''
-      if (typeof this.config.utilityModelCaller === 'function') {
+      if (this.anthropicClient.isChatgptPlan) {
+        summary = await this._summarizeChatgptContext(messages)
+      } else if (typeof this.config.utilityModelCaller === 'function') {
         try {
           summary = await this.config.utilityModelCaller({
             system: COMPACT_SUMMARY_SYSTEM,
@@ -519,7 +553,10 @@ class AgentLoop {
       } else {
         logger.warn('AgentLoop: compaction has no utilityModelCaller — cannot summarize')
       }
-      const assistantContent = (summary && summary.trim()) ? summary.trim() : '[Context compacted]'
+      if (typeof summary !== 'string' || !summary.trim() || summary.trim() === '[Context compacted]') {
+        throw new Error('Compaction did not produce a valid summary')
+      }
+      const assistantContent = summary.trim()
       this.contextManager.compactionCount++
       // No real API call here, so reflect the compacted size manually: after
       // compaction the conversation collapses to ~the summary. This makes the
@@ -532,41 +569,26 @@ class AgentLoop {
       return { assistantContent, metrics }
     }
 
-    // Anthropic: API compaction (all models)
-    let createParams = {
-      model,
+    const client = this.anthropicClient.getClient()
+    const response = await client.messages.create({
+      model: this.anthropicClient.resolveModel(),
       max_tokens: 2048,
-      system: systemPrompt,
-      messages: conversationMessages,
-    }
-
-    createParams = this.contextManager.applyCompaction(createParams)
-    this.contextManager.compactionCount++
-
-    logger.agent('Standalone compaction', { model, msgCount: messages.length })
-
-    // Sanitize before sending to API
-    if (createParams.messages) createParams.messages = sanitizeForJson(createParams.messages)
-    if (createParams.system)   createParams.system   = sanitizeForJson(createParams.system)
-
-    let response
-    if (createParams.betas && createParams.betas.length > 0) {
-      const { betas, ...restParams } = createParams
-      response = await client.beta.messages.create({ ...restParams, betas })
-    } else {
-      response = await client.messages.create(createParams)
-    }
-
-    this.contextManager.updateUsage(response)
-    const metrics = this.contextManager.getMetrics()
-    onChunk({ type: 'context_update', metrics })
-
+      system: COMPACT_SUMMARY_SYSTEM,
+      messages: sanitizeForJson([{ role: 'user', content: _renderConversationForCompact(messages) }]),
+    })
     const textContent = response.content
       ?.filter(b => b.type === 'text')
       .map(b => b.text)
-      .join('') || ''
-
-    logger.agent('Standalone compaction done', { inputTokens: metrics.inputTokens, responseLen: textContent.length })
+      .join('').trim() || ''
+    if (response.stop_reason !== 'end_turn' || !textContent || textContent === '[Context compacted]') {
+      throw new Error('Compaction did not produce a valid summary')
+    }
+    this.contextManager.compactionCount++
+    this.contextManager.inputTokens = estimateTokens(textContent)
+    this.contextManager.cacheCreationInputTokens = 0
+    this.contextManager.cacheReadInputTokens = 0
+    const metrics = this.contextManager.getMetrics()
+    onChunk({ type: 'context_update', metrics })
 
     return { assistantContent: textContent, metrics }
   }
@@ -578,8 +600,47 @@ class AgentLoop {
    * @param {Array<string|{id:string, name:string, systemPrompt?:string}>} enabledSkills
    *        Either plain skill IDs (legacy) or full skill objects with systemPrompt
    */
-  buildSystemPrompt(enabledAgents, enabledSkills, agentContext = {}, userMemoryContent, systemMemoryContent, participantMemories, memoryContext = {}, ragContext = null) {
-    return spb.buildSystemPrompt(this.config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, userMemoryContent, systemMemoryContent, participantMemories, memoryContext, ragContext)
+  buildSystemPrompt(enabledAgents, enabledSkills, agentContext = {}, memoryContext = {}, ragContext = null) {
+    return spb.buildSystemPrompt(this.config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, memoryContext, ragContext)
+  }
+
+  /** What the context inspector shows for the request about to be sent. */
+  _snapshotContext({ systemPrompt, messages, tools, memorySections, agentPrompts, model }) {
+    return {
+      systemPrompt,
+      usage: measureContext({ systemPrompt, tools, messages }),
+      systemPromptCore: spb.stripInfraFromPrompt(systemPrompt),
+      memorySections,
+      agents: {
+        systemAgentPrompt: agentPrompts?.systemAgentPrompt || null,
+        userAgentPrompt: agentPrompts?.userAgentPrompt || null,
+        userIdentityCard: agentPrompts?.userIdentityCard || null,
+      },
+      messages: messages.map(m => {
+        let raw
+        if (Array.isArray(m.content)) {
+          raw = m.content.map(b => b.text || (b.type ? `[${b.type}]` : '[block]')).join(' ')
+        } else if (typeof m.content === 'string') {
+          raw = m.content
+        } else if (m.content == null) {
+          raw = ''
+        } else {
+          raw = JSON.stringify(m.content) || ''
+        }
+        return {
+          role: m.role,
+          contentPreview: raw.slice(0, 200),
+          contentLength: raw.length,
+          fullContent: raw
+        }
+      }),
+      tools: tools.map(t => ({
+        name: t.function?.name ?? t.name ?? '',
+        description: t.function?.description ?? t.description ?? ''
+      })),
+      model,
+      metrics: this.contextManager.getMetrics()
+    }
   }
 
   /**
@@ -593,6 +654,8 @@ class AgentLoop {
       parentAgentId:      this.config.systemAgentId || this._lastAgentPrompts?.systemAgentId || null,
       parentLoopConfig:   this.config,
       parentAgentPrompts: this._lastAgentPrompts || {},
+      mcpServers:         this.mcpServers || [],
+      httpTools:          this.httpTools || [],
       depth:              this.config._subagentDepth ?? 0,
     }
   }
@@ -610,6 +673,7 @@ class AgentLoop {
 
   /** False only in exclusive mode for a tool name the model was never offered. */
   _isToolAllowed(toolName) {
+    if (this.config.excludedToolNames?.includes(toolName)) return false
     return !this._exclusiveToolNames || this._exclusiveToolNames.has(toolName)
   }
 
@@ -628,6 +692,7 @@ class AgentLoop {
     // Stash agentPrompts for the dispatch_subagent tool sites — sub-agent
     // inherits parent's persona/memory/language via parentAgentPrompts.
     this._lastAgentPrompts = agentPrompts || null
+    this._hasEarlierReply = messages.some(m => m.role === 'assistant')
     // Store MCP servers for system prompt access
     this.mcpServers = mcpServers || []
     // Store HTTP tools for injection
@@ -640,13 +705,14 @@ class AgentLoop {
     // these tools (see _isToolAllowed / the final filter on allToolsAnthropic).
     const _exclusiveTools = this.config.exclusiveTools === true
     this._exclusiveToolNames = _exclusiveTools ? new Set(Object.keys(this.config.extraTools || {})) : null
+    const _skipAgentTools = _exclusiveTools
     if (this.config.extraTools) {
       if (_exclusiveTools) this.toolRegistry.useOnly(this.config.extraTools)
       else this.toolRegistry.addTools(this.config.extraTools)
     }
 
     // Register agent-specific tools
-    if (!_exclusiveTools && this.config.memoryDir && agentPrompts?.systemAgentId) {
+    if (!_skipAgentTools && this.config.memoryDir && agentPrompts?.systemAgentId) {
       // For analysis chats, search the target agent's history instead of the analyzer's
       const searchTargetId = agentPrompts.analysisTargetAgentId || agentPrompts.systemAgentId
       this.toolRegistry.registerSearchHistoryTool(this.config.memoryDir, searchTargetId)
@@ -658,7 +724,7 @@ class AgentLoop {
     // electron/agent/builtin-skills/agent-recommendation/.)
 
     // Register dedicated analysis tool for analysis chats
-    if (!_exclusiveTools && this.config.memoryDir && agentPrompts?.analysisTargetAgentId) {
+    if (!_skipAgentTools && this.config.memoryDir && agentPrompts?.analysisTargetAgentId) {
       const { AnalyzeAgentTool } = require('./tools/AnalyzeAgentTool')
       const analysisTool = new AnalyzeAgentTool(
         this.config.memoryDir,
@@ -812,22 +878,11 @@ class AgentLoop {
     this.ragContext = ragContext || null
 
     // ── Load memory before building system prompt ──
+    // What the user typed, newest first: the language rule and retrieval read this, never the handoff
+    // text or task notes that also travel as user messages.
+    const userTexts = agentPrompts?.userTexts || recentUserTexts(messages)
     const userAgentId = agentPrompts?.userAgentId
     const systemAgentId = agentPrompts?.systemAgentId
-    const userMemoryContent = readMemoryFile(userAgentId, 'users')
-    const systemMemoryContent = readMemoryFile(systemAgentId, 'system')
-
-    // Load memory blobs for other group chat participants
-    const participantMemories = []
-    if (agentPrompts?.groupChatContext?.otherParticipants) {
-      for (const p of agentPrompts.groupChatContext.otherParticipants) {
-        if (p.id) {
-          const content = readMemoryFile(p.id, 'system')
-          if (content) participantMemories.push({ name: p.name, content })
-        }
-      }
-    }
-
     // ── Load user profile ──
     const memoryDir = this.config.memoryDir
     let userMd = null
@@ -845,16 +900,8 @@ class AgentLoop {
     let relevantUserMemory = null
     let relevantSystemMemory = null
     try {
-      const lastUserText = (() => {
-        const lu = [...messages].reverse().find(m => m.role === 'user')
-        if (!lu) return null
-        if (typeof lu.content === 'string') return lu.content
-        if (Array.isArray(lu.content)) {
-          return lu.content.filter(b => b.type === 'text').map(b => b.text).join(' ')
-        }
-        return null
-      })()
-      if (lastUserText && lastUserText.trim()) {
+      const lastUserText = userTexts[0] || ''
+      if (lastUserText.trim()) {
         const { resolveMemoryContentForPrompt } = require('./systemPromptBuilder')
         const [u, s] = await Promise.all([
           userAgentId ? resolveMemoryContentForPrompt(userAgentId, 'users', lastUserText) : null,
@@ -869,8 +916,8 @@ class AgentLoop {
     }
 
     let systemPrompt = this.buildSystemPrompt(
-      enabledAgents, enabledSkills, agentPrompts,
-      userMemoryContent, systemMemoryContent, participantMemories,
+      enabledAgents, enabledSkills,
+      { ...agentPrompts, userTexts },
       { userMd, relevantUserMemory, relevantSystemMemory },
       this.ragContext
     )
@@ -878,21 +925,28 @@ class AgentLoop {
     // Reply Bank few-shot injection — gated to roleplay mode (see _maybeInjectReplyBank).
     systemPrompt = await _maybeInjectReplyBank(
       agentPrompts?.systemAgentId,
-      messages,
+      [{ role: 'user', content: userTexts[0] || '' }],
       this._mode,
       systemPrompt
     )
 
-    // If a per-agent assigned task was dispatched, replace the last user message
-    // with just that task so the LLM never sees other agents' task sections.
+    const volatileAt = systemPrompt.indexOf(spb.VOLATILE_MARK)
+    const stableChars = volatileAt > 0 ? volatileAt : null
+    systemPrompt = systemPrompt.replace(spb.VOLATILE_MARK, '')
+
+    // A dispatched task is added after the last user message, so the user's own words and the
+    // constraints in them stay visible.
     let effectiveMessages = messages
     if (agentPrompts?.assignedTask) {
       const lastUserIdx = [...messages].reverse().findIndex(m => m.role === 'user')
       if (lastUserIdx !== -1) {
         const realIdx = messages.length - 1 - lastUserIdx
-        effectiveMessages = messages.map((m, i) =>
-          i === realIdx ? { ...m, content: agentPrompts.assignedTask } : m
-        )
+        const note = `[Your assigned part of this request. Do only this part; other participants handle the rest.]\n${agentPrompts.assignedTask}`
+        effectiveMessages = messages.map((m, i) => {
+          if (i !== realIdx) return m
+          const content = Array.isArray(m.content) ? [...m.content, { type: 'text', text: note }] : `${m.content}\n\n${note}`
+          return { ...m, content }
+        })
       }
     }
 
@@ -909,7 +963,23 @@ class AgentLoop {
       utilityModelCaller: this.config.utilityModelCaller || _noopUtilityCaller,
       estimateTokens: estimateMessageTokens,
     })
-    const conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
+    // Earlier tool calls are expanded only now: windowing above treats every user message as a new turn.
+    let conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
+    const historyProvider = this.anthropicClient.isChatgptPlan ? 'openai_chatgpt' : _providerType
+    conversationMessages = expandToolHistory(conversationMessages, { native: NATIVE_PROVIDERS.has(historyProvider) })
+    // Notes on the current task's earlier steps, filled in when room runs short.
+    let taskNotes = { task: conversationMessages.findLast(startsUserTurn) }
+    let toolsRan = false
+    let recordRetried = false
+    // A reply that only describes tool calls did nothing: ask once for real ones.
+    const retryWrittenRecord = text => {
+      if (toolsRan || recordRetried || this.stopped || !hasToolRecord(text)) return false
+      recordRetried = true
+      logger.warn('AgentLoop: reply wrote a tool record without calling a tool, asking again')
+      onChunk({ type: 'text', text: '\n\n' })
+      conversationMessages.push({ role: 'user', content: RETRY_PROMPT })
+      return true
+    }
     let finalText = ''
 
     // Gather all tool definitions: registry + subagent + background tasks
@@ -1097,13 +1167,22 @@ class AgentLoop {
     }
 
     // Exclusive mode: the model sees exactly the caller-supplied tools, nothing else.
-    if (this._exclusiveToolNames) {
-      const kept = allToolsAnthropic.filter(t => this._exclusiveToolNames.has(t.name))
+    // Exclusions also cover tools added outside the registry (background_task, sub-agents, ...).
+    if (this._exclusiveToolNames || this.config.excludedToolNames?.length) {
+      const kept = allToolsAnthropic.filter(t => this._isToolAllowed(t.name))
       allToolsAnthropic.splice(0, allToolsAnthropic.length, ...kept)
     }
 
     // NOTE: allTools is computed fresh each iteration inside the while loop below
     // so that MCP tools added dynamically by search_mcp_tools are immediately available.
+    // Configuration tools join the list once their skill has been loaded (see deferredTools).
+    const adminLoadable = this.skillPrompts.has(ADMIN_SKILL_ID) && allToolsAnthropic.some(t => t.name === 'load_skill')
+    const adminLoadedBefore = skillLoadedEarlier(messages, ADMIN_SKILL_ID)
+    const toolsNow = () => visibleTools(allToolsAnthropic, {
+      loadable: adminLoadable,
+      loaded: adminLoadedBefore || this.loadedSkills.has(ADMIN_SKILL_ID),
+      hasKnowledge: !!(agentPrompts?.hasKnowledge || this.ragContext),
+    })
 
     const client = this.anthropicClient.getClient()
     const model  = this.anthropicClient.resolveModel()
@@ -1173,13 +1252,21 @@ class AgentLoop {
       let stuckLastKey = null
       let stuckStrikes = 0
 
+      // Gemini and image models run their own request loops, which take no added messages.
+      if (this.config.steerable && !this.isGoogle) {
+        this._acceptsSteer = true
+        onChunk({ type: 'steering_support', supported: true })
+      }
+
       while (!this.stopped && iteration < MAX_ITERATIONS) {
         iteration++
+        this._readSteers(conversationMessages, onChunk)
 
         // ── Build request params ──
         // allTools is rebuilt each iteration so dynamically-added MCP tools are included
+        const declared = toolsNow()
         const allTools = this.isOpenAI
-          ? allToolsAnthropic.map(t => ({
+          ? declared.map(t => ({
               type: 'function',
               function: {
                 name: t.name,
@@ -1187,7 +1274,7 @@ class AgentLoop {
                 parameters: t.input_schema || { type: 'object', properties: {} }
               }
             }))
-          : allToolsAnthropic
+          : declared
 
         // Apply Anthropic prompt caching when talking to a native Anthropic
         // endpoint. OpenAI-compat and Google paths use openaiParams later and
@@ -1199,6 +1286,7 @@ class AgentLoop {
         if (!this.isOpenAI && !this.isGoogle) {
           const cached = applyAnthropicPromptCaching({
             systemPrompt,
+            stableChars,
             messages: conversationMessages,
             tools: allTools,
           })
@@ -1246,40 +1334,9 @@ class AgentLoop {
         const _memorySections = []
         if (userMd)          _memorySections.push({ title: 'User Profile',        content: userMd })
 
-        this.contextSnapshot = {
-          systemPrompt,
-          systemPromptCore: spb.stripInfraFromPrompt(systemPrompt),
-          memorySections: _memorySections,
-          agents: {
-            systemAgentPrompt: agentPrompts?.systemAgentPrompt || null,
-            userAgentPrompt: agentPrompts?.userAgentPrompt || null,
-            userIdentityCard: agentPrompts?.userIdentityCard || null,
-          },
-          messages: conversationMessages.map(m => {
-            let raw
-            if (Array.isArray(m.content)) {
-              raw = m.content.map(b => b.text || (b.type ? `[${b.type}]` : '[block]')).join(' ')
-            } else if (typeof m.content === 'string') {
-              raw = m.content
-            } else if (m.content == null) {
-              raw = ''
-            } else {
-              raw = JSON.stringify(m.content) || ''
-            }
-            return {
-              role: m.role,
-              contentPreview: raw.slice(0, 200),
-              contentLength: raw.length,
-              fullContent: raw
-            }
-          }),
-          tools: allTools.map(t => ({
-            name: t.function?.name ?? t.name ?? '',
-            description: t.function?.description ?? t.description ?? ''
-          })),
-          model,
-          metrics: this.contextManager.getMetrics()
-        }
+        this.contextSnapshot = this._snapshotContext({
+          systemPrompt, messages: conversationMessages, tools: allTools, memorySections: _memorySections, agentPrompts, model,
+        })
 
         // ── Thinking configuration ──
         // thinkingCfg is { thinking, output_config? } from resolveThinkingConfig.
@@ -1296,6 +1353,40 @@ class AgentLoop {
         }
         if (_outputConfig) createParams.output_config = _outputConfig
 
+        const nativeCompaction = !this.isOpenAI && supportsNativeCompaction(createParams.model)
+
+        // ── Summarize the earlier steps of the task before anything would be cut ──
+        if (!nativeCompaction && !taskNotes.failed) {
+          try {
+            const compacted = await summarizeEarlierSteps({
+              ...taskNotes,
+              messages: conversationMessages,
+              contextManager: this.contextManager,
+              summarize: request => Promise.race([this._completeSummary(request), this._abortPromise()]),
+            })
+            if (compacted) {
+              const { messages: shorter, freedChars, ...kept } = compacted
+              taskNotes = kept
+              conversationMessages.length = 0
+              conversationMessages.push(...shorter)
+              createParams.messages = conversationMessages
+              const tokensBefore = this.contextManager.effectiveInputTokens
+              this.contextManager.inputTokens = Math.max(0, tokensBefore - Math.round(freedChars / CHARS_PER_TOKEN))
+              this.contextManager.cacheCreationInputTokens = 0
+              this.contextManager.cacheReadInputTokens = 0
+              this.contextManager.compactionCount++
+              onChunk({
+                type: 'compaction_applied', kind: 'auto', message: 'Earlier steps summarized to fit context',
+                tokensBefore, tokensAfter: this.contextManager.inputTokens,
+              })
+            }
+          } catch (err) {
+            if (this.stopped) throw err
+            taskNotes.failed = true
+            logger.warn('AgentLoop: could not summarize earlier steps, shortening old results instead', err.message)
+          }
+        }
+
         // ── Context-exhaustion check ──
         // Emergency flush + compact instead of stopping — conversations never interrupted.
         if (this.contextManager.isExhausted()) {
@@ -1303,24 +1394,26 @@ class AgentLoop {
             iteration,
             inputTokens: this.contextManager.inputTokens
           })
-          if (!this.isOpenAI) {
+          if (nativeCompaction) {
             Object.assign(createParams, this.contextManager.applyCompaction(createParams))
             this.contextManager.compactionCount++
           } else {
             createParams.messages = this.contextManager.localTrim(
-              createParams.messages, this.contextManager.inputTokens
+              createParams.messages, this.contextManager.inputTokens, this.anthropicClient.isChatgptPlan
             )
-            conversationMessages.length = 0
-            conversationMessages.push(...createParams.messages)
+            if (createParams.messages !== conversationMessages) {
+              conversationMessages.length = 0
+              conversationMessages.push(...createParams.messages)
+            }
           }
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Context compacted to continue conversation' })
           this.contextManager.inputTokens = Math.floor(this.contextManager.inputTokens * 0.4)
         }
 
         // ── Manual compaction request from UI ──
-        if (this._compactionRequested) {
+        if (this._compactionRequested && !this.anthropicClient.isChatgptPlan) {
           this._compactionRequested = false
-          if (!this.isOpenAI) {
+          if (nativeCompaction) {
             logger.agent('Manual compaction requested', { inputTokens: this.contextManager.inputTokens })
             Object.assign(createParams, this.contextManager.applyCompaction(createParams))
             this.contextManager.compactionCount++
@@ -1329,31 +1422,48 @@ class AgentLoop {
         }
 
         // ── Prune tool results to reduce context ──
-        const prunedMessages = this.contextManager.pruneToolResults(conversationMessages)
+        // Native compaction summarizes on the provider's side and needs the results whole. While the
+        // current task can be summarized, only results from before it are shortened.
+        const taskStart = conversationMessages.indexOf(taskNotes.task)
+        const summarizable = this.contextManager.hasKnownContext && !taskNotes.failed && taskStart >= 0
+        const prunedMessages = nativeCompaction
+          ? conversationMessages.slice()
+          : this.contextManager.pruneToolResults(conversationMessages, summarizable ? { before: taskStart } : {})
         if (prunedMessages !== conversationMessages) {
           conversationMessages.length = 0
           conversationMessages.push(...prunedMessages)
           createParams.messages = conversationMessages
         }
 
-        // ── Compaction (Anthropic providers, when context is large) ──
-        if (!this.isOpenAI && this.contextManager.shouldCompact()) {
+        // ── Compaction (models with native support, when context is large) ──
+        if (nativeCompaction && this.contextManager.shouldCompact()) {
           logger.agent('Applying compaction', { inputTokens: this.contextManager.inputTokens })
           Object.assign(createParams, this.contextManager.applyCompaction(createParams))
           this.contextManager.compactionCount++
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Context compacted to fit window' })
         }
 
-        // ── Context trimming for OpenAI-compat providers ──
-        if (this.isOpenAI && this.contextManager.shouldCompact()) {
+        // ── Context trimming for everything else ──
+        if (!nativeCompaction && this.contextManager.shouldCompact()) {
           createParams.messages = this.contextManager.localTrim(
             createParams.messages,
-            this.contextManager.inputTokens
+            this.contextManager.inputTokens,
+            this.anthropicClient.isChatgptPlan
           )
-          conversationMessages.length = 0
-          conversationMessages.push(...createParams.messages)
+          if (createParams.messages !== conversationMessages) {
+            conversationMessages.length = 0
+            conversationMessages.push(...createParams.messages)
+          }
           this.contextManager.compactionCount++
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Older messages trimmed to fit context' })
+        }
+
+        if (!this.isOpenAI && !this.isGoogle) {
+          createParams.messages = applyAnthropicPromptCaching({
+            systemPrompt,
+            messages: createParams.messages,
+            tools: allTools,
+          }).messages
         }
 
         // ── Sanitize request: strip lone surrogates that break JSON encoding ──
@@ -1404,8 +1514,8 @@ class AgentLoop {
           const geminiModelLower = (model || '').toLowerCase()
           const geminiImageCapable = geminiModelLower.includes('image')
 
-          // Convert tool definitions to Gemini functionDeclarations format
-          const geminiFunctionDeclarations = allToolsAnthropic.map(t => ({
+          // Gemini functionDeclarations, rebuilt every round: tools loaded during the turn join them
+          const geminiDeclarations = () => toolsNow().map(t => ({
             name: t.name,
             description: t.description || '',
             parametersJsonSchema: t.input_schema || { type: 'object', properties: {} }
@@ -1416,8 +1526,7 @@ class AgentLoop {
             generateConfig.config.responseModalities = ['TEXT', 'IMAGE']
             logger.agent('Gemini image-capable model detected', { model })
           }
-          if (geminiFunctionDeclarations.length > 0) {
-            generateConfig.config.tools = [{ functionDeclarations: geminiFunctionDeclarations }]
+          if (allToolsAnthropic.length > 0) {
             // Apply tool_choice from provider settings (Google/Gemini format)
             if (this.toolChoice === 'required' || this.toolChoice === 'any') {
               generateConfig.config.toolConfig = { functionCallingConfig: { mode: 'ANY' } }
@@ -1433,6 +1542,7 @@ class AgentLoop {
 
           while (!this.stopped && geminiToolRound < MAX_GEMINI_TOOL_ROUNDS) {
             geminiToolRound++
+            if (allToolsAnthropic.length > 0) generateConfig.config.tools = [{ functionDeclarations: geminiDeclarations() }]
             let geminiResponse
             try {
               geminiResponse = await gc.models.generateContent(generateConfig)
@@ -1473,10 +1583,11 @@ class AgentLoop {
 
             // Execute function calls
             const functionResponseParts = []
-            for (const fc of functionCalls) {
+            for (const [callIndex, fc] of functionCalls.entries()) {
               const toolName = fc.name
               const toolInput = fc.args || {}
-              onChunk({ type: 'tool_call', name: toolName, input: toolInput, toolCallId: fc.id || toolName })
+              const toolCallId = fc.id || `gemini_${geminiToolRound}_${callIndex}`
+              onChunk({ type: 'tool_call', name: toolName, input: toolInput, toolCallId })
 
               let result
               try {
@@ -1531,15 +1642,15 @@ class AgentLoop {
                   result = { success: true, status: 'awaiting_approval' }
                   this._planPending = true
                 } else {
-                  result = await this.toolRegistry.execute(toolName, toolInput, fc.id || toolName, (update) => {
-                    onChunk({ type: 'tool_output', name: toolName, text: update.text, stream: update.type })
+                  result = await this.toolRegistry.execute(toolName, toolInput, toolCallId, (update) => {
+                    onChunk({ type: 'tool_output', name: toolName, toolCallId, text: update.text, stream: update.type })
                   }, this._abortController.signal)
                 }
               } catch (toolErr) {
                 result = { content: [{ type: 'text', text: `Error: ${toolErr.message}` }] }
               }
 
-              onChunk({ type: 'tool_result', name: toolName, result: uiResult(result), toolCallId: fc.id || toolName })
+              onChunk({ type: 'tool_result', name: toolName, result: uiResult(result), toolCallId })
               functionResponseParts.push({
                 functionResponse: {
                   id: fc.id,
@@ -1565,9 +1676,9 @@ class AgentLoop {
           conversationMessages.push({ role: 'assistant', content: finalText || '(image generated)' })
 
           // Rough token estimate for context tracking
-          const estTokens = JSON.stringify(contents).length / 4
+          const estTokens = estimateTokens(contents)
           this.contextManager.inputTokens = Math.ceil(estTokens)
-          this.contextManager.outputTokens = Math.ceil((finalText || '').length / 4)
+          this.contextManager.outputTokens = estimateTokens(finalText)
           onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
 
           break  // exit main iteration loop
@@ -1591,6 +1702,10 @@ class AgentLoop {
             ...this.anthropicClient.tokenLimit(effectiveMaxTokens),
             messages: openaiMessages,
             stream: true,
+          }
+          if (this.anthropicClient.isChatgptPlan && this.toolChoice !== 'none' &&
+              !this.config.exclusiveTools && !this.config.excludedToolNames?.includes('web_search')) {
+            openaiParams.webSearch = true
           }
           if (allTools.length > 0) {
             openaiParams.tools = allTools
@@ -1628,12 +1743,24 @@ class AgentLoop {
           } catch (streamErr) {
             // ── Smart retry logic for recoverable errors ──
             let retried = false
+            if (this.anthropicClient.isChatgptPlan &&
+                (streamErr.code === 'context_length_exceeded' || streamErr.message?.includes('context_length_exceeded'))) {
+              const tokenEstimate = estimateTokens(openaiMessages)
+              const reportedLimit = Number(streamErr.message?.match(/maximum context length is (\d+)/)?.[1])
+              const limit = Math.min(reportedLimit || ctxWindow || tokenEstimate, tokenEstimate)
+              const trimmed = this._trimMessagesToFit(openaiMessages, tokenEstimate, limit, true)
+              if (!trimmed || !ctxErrorDetector.canReactiveCompact(this.config.chatId)) throw streamErr
+              stream = await client.chat.completions.create({ ...openaiParams, messages: trimmed }, { signal: this._abortController.signal })
+              conversationMessages.splice(0, conversationMessages.length, ...trimmed.filter(message => message.role !== 'system'))
+              this._emitOverflowRecoveryBanner(onChunk, tokenEstimate, limit)
+              retried = true
+            }
 
             // 0. tool_choice='required' rejected by provider → retry with auto.
             //    Triggers when the OpenAI-compat backend either doesn't implement
             //    tool_choice or rejects 'required' specifically. The error text
             //    varies wildly by vendor; we match on common substrings + 4xx.
-            const toolChoiceRejected = openaiParams.tool_choice === 'required' && (
+            const toolChoiceRejected = !retried && openaiParams.tool_choice === 'required' && (
               streamErr.status === 400 ||
               streamErr.message?.includes('tool_choice') ||
               streamErr.message?.includes('Invalid value') ||
@@ -1870,9 +1997,9 @@ class AgentLoop {
               this.contextManager.inputTokens = response.usage.prompt_tokens || 0
               this.contextManager.outputTokens = response.usage.completion_tokens || 0
             } else {
-              const estTokens = JSON.stringify(openaiMessages).length / 4
+              const estTokens = estimateTokens(openaiMessages)
               this.contextManager.inputTokens = Math.ceil(estTokens)
-              this.contextManager.outputTokens = Math.ceil((textContent || '').length / 4)
+              this.contextManager.outputTokens = estimateTokens(textContent)
             }
             onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
             logger.agent('OpenAI image end', { iteration, stopReason, textLen: textContent.length, images: responseImages.length })
@@ -1882,6 +2009,7 @@ class AgentLoop {
           // Accumulate streamed tool calls: index → { id, name, arguments }
           const toolCallAccumulators = new Map()
           let streamedReasoningContent = ''
+          let streamedProviderItems = null
           const responseImages = []
 
           // Runaway output defense — see electron/agent/runawayCap.js
@@ -1912,10 +2040,18 @@ class AgentLoop {
             if (!choice) continue
 
             const delta = choice.delta || {}
+            if (Array.isArray(delta.provider_items)) streamedProviderItems = delta.provider_items
+            if (this.anthropicClient.isChatgptPlan && delta.web_search_call) {
+              const search = delta.web_search_call
+              const name = 'web_search'
+              onChunk({ type: 'tool_call', name, toolCallId: search.id, input: search.action?.query ? { query: search.action.query } : {} })
+              onChunk({ type: 'tool_result', name, toolCallId: search.id, result: search.status === 'completed' ? 'Web search completed' : { isError: true, text: 'Web search did not complete' } })
+            }
 
             // Capture DeepSeek reasoning_content (thinking mode)
             if (delta.reasoning_content) {
               streamedReasoningContent += delta.reasoning_content
+              onChunk({ type: 'thinking', text: delta.reasoning_content })
               streamedBytes += delta.reasoning_content.length
             }
 
@@ -2076,9 +2212,9 @@ class AgentLoop {
             this.contextManager.inputTokens = lastChunk.usage.prompt_tokens || 0
             this.contextManager.outputTokens = lastChunk.usage.completion_tokens || 0
           } else {
-            const estTokens = JSON.stringify(openaiMessages).length / 4
+            const estTokens = estimateTokens(openaiMessages)
             this.contextManager.inputTokens = Math.ceil(estTokens)
-            this.contextManager.outputTokens = Math.ceil((finalText || '').length / 4)
+            this.contextManager.outputTokens = estimateTokens(finalText)
           }
           onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
 
@@ -2091,6 +2227,7 @@ class AgentLoop {
           if (openaiToolCalls.length > 0) nativeAssistant.tool_calls = openaiToolCalls
           // DeepSeek requires reasoning_content to be echoed back verbatim in history
           if (streamedReasoningContent) nativeAssistant.reasoning_content = streamedReasoningContent
+          if (streamedProviderItems) nativeAssistant.provider_items = streamedProviderItems
           conversationMessages.push(nativeAssistant)
 
           logger.agent('OpenAI stream end', { iteration, model: model || this.config.customModel || 'unknown', stopReason, tokens: this.contextManager.getMetrics() })
@@ -2098,6 +2235,7 @@ class AgentLoop {
 
           // ── Handle tool_calls stop reason ──
           if ((stopReason === 'tool_calls' || stopReason === 'stop' && openaiToolCalls.length > 0) && !this.stopped) {
+            toolsRan = true
             onChunk({ 
               type: 'agent_step', 
               id: `step-tools-${iteration}`, 
@@ -2149,8 +2287,9 @@ class AgentLoop {
                         const todoInput = { action: 'update', chatId: todoChatId, id: toolInput.todo_id, status: todoStatus }
                         const todoResult = await this.toolRegistry.execute('todo_manager', todoInput)
                         logger.agent('todo auto-update result', { todoId: toolInput.todo_id, result: JSON.stringify(uiResult(todoResult)).slice(0, 120) })
-                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: `auto_todo_${Date.now()}` })
-                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: `auto_todo_${Date.now()}` })
+                        const todoCallId = `auto_todo_${randomUUID()}`
+                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: todoCallId })
+                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: todoCallId })
                       } catch (e) { logger.error('todo auto-update failed', e.message) }
                     }
                   } else if (toolName === 'dispatch_subagents') {
@@ -2203,7 +2342,7 @@ class AgentLoop {
                       result = permCheck.result
                     } else {
                       result = await this.toolRegistry.execute(toolName, toolInput, block.id, (update) => {
-                        onChunk({ type: 'tool_output', name: toolName, text: update.text, stream: update.type })
+                        onChunk({ type: 'tool_output', name: toolName, toolCallId: block.id, text: update.text, stream: update.type })
                       }, this._abortController.signal)
                     }
                   }
@@ -2273,7 +2412,10 @@ class AgentLoop {
             // we just need to exit cleanly without further LLM iterations.
             if (stopReason === 'length') {
               onChunk({ type: 'max_tokens_reached', limit: configuredMaxTokens })
+            } else if (stopReason !== 'runaway_aborted' && retryWrittenRecord(currentTextBlock || finalText)) {
+              continue
             }
+            if (stopReason !== 'runaway_aborted' && this._steers.length) continue
             break
           }
 
@@ -2728,6 +2870,7 @@ class AgentLoop {
               blockTypes: assistantContent.map(b => b.type),
             })
           }
+          if (_shouldExecuteTools) toolsRan = true
           if (stopReason === 'max_tokens' && _toolUseBlocks.length > 0) {
             // Surface the truncation so the UI can render a banner even though
             // execution will continue with the tools we got.
@@ -2788,8 +2931,9 @@ class AgentLoop {
                         const todoInput = { action: 'update', chatId: todoChatId, id: toolInput.todo_id, status: todoStatus }
                         const todoResult = await this.toolRegistry.execute('todo_manager', todoInput)
                         logger.agent('todo auto-update result', { todoId: toolInput.todo_id, result: JSON.stringify(uiResult(todoResult)).slice(0, 120) })
-                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: `auto_todo_${Date.now()}` })
-                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: `auto_todo_${Date.now()}` })
+                        const todoCallId = `auto_todo_${randomUUID()}`
+                        onChunk({ type: 'tool_call', name: 'todo_manager', input: todoInput, toolCallId: todoCallId })
+                        onChunk({ type: 'tool_result', name: 'todo_manager', result: uiResult(todoResult), toolCallId: todoCallId })
                       } catch (e) { logger.error('todo auto-update failed', e.message) }
                     }
                   } else if (toolName === 'dispatch_subagents') {
@@ -2842,7 +2986,7 @@ class AgentLoop {
                       result = permCheck.result
                     } else {
                       result = await this.toolRegistry.execute(toolName, toolInput, block.id, (update) => {
-                        onChunk({ type: 'tool_output', name: toolName, text: update.text, stream: update.type })
+                        onChunk({ type: 'tool_output', name: toolName, toolCallId: block.id, text: update.text, stream: update.type })
                       }, this._abortController.signal)
                     }
                   }
@@ -2871,17 +3015,41 @@ class AgentLoop {
               // (or burned it on thinking blocks). Loop ends; the UI shows the
               // banner so the user knows to retry with smaller scope.
               onChunk({ type: 'max_tokens_reached', limit: configuredMaxTokens, truncated: 'no-tool_use' })
-            } else if (stopReason === 'end_turn') {
-              // Normal end of turn — no action needed
+            } else if (retryWrittenRecord(assistantContent.filter(b => b.type === 'text').map(b => b.text).join(''))) {
+              continue
             }
+            if (stopReason !== 'runaway_aborted' && this._steers.length) continue
             break
           }
         }
       }
 
+      this._acceptsSteer = false
+
       if (iteration >= MAX_ITERATIONS) {
         logger.warn('AgentLoop hit max iterations', { MAX_ITERATIONS })
         onChunk({ type: 'text', text: '\n\n[Reached maximum iteration limit]' })
+      }
+
+      if (this.anthropicClient.isChatgptPlan && this._compactionRequested && !this.stopped) {
+        this._compactionRequested = false
+        const tokensBefore = this.contextManager.effectiveInputTokens
+        try {
+          const summary = await this._summarizeChatgptContext(conversationMessages)
+          if (!this.stopped) {
+            this.contextManager.inputTokens = estimateTokens(summary)
+            this.contextManager.compactionCount++
+            onChunk({
+              type: 'compaction_applied', kind: 'manual', summary,
+              tokensBefore, tokensAfter: this.contextManager.inputTokens,
+            })
+          }
+        } catch (err) {
+          if (!this.stopped) {
+            logger.warn('ChatGPT Plan compaction failed', err.message)
+            onChunk({ type: 'compaction', message: err.message })
+          }
+        }
       }
 
       // Final context metrics
@@ -2994,27 +3162,62 @@ class AgentLoop {
   /**
    * Trim OpenAI-format messages to fit within a token limit.
    * Keeps the system message (first) + most recent messages.
-   * Uses rough char/4 estimation for token count.
+   * Token counts are estimates.
    */
-  _trimMessagesToFit(messages, currentTokens, contextLimit) {
-    if (messages.length <= 2) return messages
+  _trimMessagesToFit(messages, currentTokens, contextLimit, preserveTurns = false) {
+    if (messages.length <= 2) return preserveTurns ? null : messages
     const target = Math.floor(contextLimit * 0.70)
     // Keep first message (system prompt) and progressively drop oldest non-system messages
     const first = messages[0]?.role === 'system' ? [messages[0]] : []
     const rest = first.length > 0 ? messages.slice(1) : [...messages]
-    let est = first.length > 0 ? Math.ceil(JSON.stringify(first[0]).length / 4) : 0
+    let est = first.length > 0 ? estimateTokens(first[0]) : 0
     // Walk backwards to keep most recent messages
     const kept = []
     for (let i = rest.length - 1; i >= 0; i--) {
-      const msgTokens = Math.ceil(JSON.stringify(rest[i]).length / 4)
+      const msgTokens = estimateTokens(rest[i])
       if (est + msgTokens > target && kept.length >= 2) break
       est += msgTokens
       kept.unshift(rest[i])
+    }
+    if (preserveTurns) {
+      const firstUser = kept.findIndex(message => message.role === 'user')
+      if (firstUser < 0 || kept.length === rest.length && firstUser === 0) return null
+      kept.splice(0, firstUser)
     }
     // Prepend trim marker after system message
     const marker = { role: 'user', content: '[Earlier conversation was trimmed to fit context window]' }
     const markerReply = { role: 'assistant', content: 'Understood. Continuing with recent context.' }
     return [...first, marker, markerReply, ...kept]
+  }
+
+  async _summarizeChatgptContext(messages) {
+    return this._completeWithCurrentModel({ system: COMPACT_SUMMARY_SYSTEM, prompt: _renderConversationForCompact(messages) })
+  }
+
+  /** A summary from the utility model; ChatGPT Plan, or a run without one, uses the current model. */
+  async _completeSummary(request) {
+    if (!this.anthropicClient.isChatgptPlan && this.config.utilityModelCaller) return this.config.utilityModelCaller(request)
+    return this._completeWithCurrentModel(request)
+  }
+
+  async _completeWithCurrentModel({ system, prompt }) {
+    const model = this.anthropicClient.resolveModel()
+    const options = { signal: this._abortController?.signal }
+    if (this.isGoogle) throw new Error('no utility model to summarize with')
+    if (this.isOpenAI) {
+      const response = await this.anthropicClient.getClient().chat.completions.create({
+        model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+      }, options)
+      const text = response.choices?.[0]?.message?.content?.trim()
+      if (!text || response.choices[0].finish_reason !== 'stop') throw new Error('the model did not return a complete context summary')
+      return text
+    }
+    const response = await this.anthropicClient.getClient().messages.create({
+      model, max_tokens: 4096, system, messages: [{ role: 'user', content: prompt }],
+    }, options)
+    const text = response.content?.filter(block => block.type === 'text').map(block => block.text).join('').trim()
+    if (!text || response.stop_reason !== 'end_turn') throw new Error('the model did not return a complete context summary')
+    return text
   }
 
   /**

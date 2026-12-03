@@ -95,13 +95,14 @@ class MemoryExtractor {
    * @param {boolean} [opts.isOpenAI] — use OpenAI-compatible API (openai, deepseek, openrouter with OAI compat)
    * @param {boolean} [opts.directAuth] — use standard Bearer auth for direct OpenAI-compatible providers (e.g. DeepSeek)
    */
-  constructor({ model, apiKey, baseURL, isOpenAI = false, directAuth = false, providerType = null }) {
+  constructor({ model, apiKey, baseURL, isOpenAI = false, directAuth = false, providerType = null, textCaller = null }) {
     this.model = model
     this.apiKey = apiKey
     this.baseURL = baseURL
     this.isOpenAI = isOpenAI
     this.directAuth = directAuth
     this.isGoogle = providerType === 'google'
+    this.textCaller = textCaller
   }
 
   /**
@@ -126,7 +127,9 @@ class MemoryExtractor {
 
     try {
       let text
-      if (this.isGoogle) {
+      if (this.textCaller) {
+        text = await this.textCaller({ system: systemPrompt, prompt: userContent })
+      } else if (this.isGoogle) {
         text = await this._callGoogle(systemPrompt, userContent, MAX_TOKENS)
       } else if (this.isOpenAI) {
         text = await this._extractOpenAI(systemPrompt, userContent)
@@ -249,7 +252,9 @@ Respond with ONLY valid JSON (no markdown fences, no explanation):
 
     try {
       let text
-      if (this.isGoogle) {
+      if (this.textCaller) {
+        text = await this.textCaller({ system: systemPrompt, prompt: userContent })
+      } else if (this.isGoogle) {
         text = await this._callGoogle(systemPrompt, userContent, COLLAB_MAX_TOKENS)
       } else if (this.isOpenAI) {
         text = await this._callOpenAI(systemPrompt, userContent, COLLAB_MAX_TOKENS)

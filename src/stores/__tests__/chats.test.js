@@ -34,6 +34,41 @@ beforeEach(() => {
 
 describe('chatsStore', () => {
 
+  it('persists background media on the correct group reply', async () => {
+    const store = useChatsStore()
+    const chat = await store.createChat('Group', ['a1', 'a2'])
+    store.initChunkListener()
+    const receive = window.electronAPI.onAgentChunk.mock.calls.at(-1)[0]
+    const send = chunk => receive({ chatId: chat.id, chunk })
+    send({ type: 'agent_start', agentId: 'a1', agentName: 'One' })
+    send({ type: 'agent_start', agentId: 'a2', agentName: 'Two' })
+    const files = [{ path: 'C:/generated/clip.mp4', name: 'clip.mp4', mimeType: 'video/mp4' }]
+    send({ type: 'media', agentId: 'a1', files })
+    send({ type: 'agent_end', agentId: 'a1' })
+    expect(chat.messages.find(m => m.agentId === 'a1').segments).toEqual([{ type: 'media', files }])
+    expect(chat.messages.find(m => m.agentId === 'a2').segments).toEqual([])
+    await vi.waitFor(() => {
+      const saved = storage.saveChat.mock.calls.at(-1)?.[0]
+      expect(saved?.messages?.find(m => m.agentId === 'a1')?.segments).toEqual([{ type: 'media', files }])
+    })
+  })
+
+  it('records each background group member\'s usage on the matching reply', async () => {
+    const store = useChatsStore()
+    const chat = await store.createChat('Group', ['a1', 'a2'])
+    store.initChunkListener()
+    const receive = window.electronAPI.onAgentChunk.mock.calls.at(-1)[0]
+    const send = chunk => receive({ chatId: chat.id, chunk })
+    send({ type: 'agent_start', agentId: 'a1', agentName: 'One' })
+    send({ type: 'agent_start', agentId: 'a2', agentName: 'Two' })
+    send({ type: 'context_update', agentId: 'a1', metrics: { inputTokens: 100, effectiveInputTokens: 150, outputTokens: 20 } })
+    send({ type: 'context_update', agentId: 'a2', metrics: { inputTokens: 200, effectiveInputTokens: 250, outputTokens: 30 } })
+    expect(chat.perAgentContextMetrics.a1.effectiveInputTokens).toBe(150)
+    expect(chat.perAgentContextMetrics.a2.effectiveInputTokens).toBe(250)
+    expect(chat.messages.find(m => m.agentId === 'a1').tokenUsage).toEqual({ input: 100, output: 20 })
+    expect(chat.messages.find(m => m.agentId === 'a2').tokenUsage).toEqual({ input: 200, output: 30 })
+  })
+
   // ── loadChats ──
   describe('loadChats', () => {
     it('loads empty tree and produces empty chats list', async () => {
@@ -64,6 +99,12 @@ describe('chatsStore', () => {
 
   // ── createChat ──
   describe('createChat', () => {
+    it('persists the working folder when creating a chat', async () => {
+      const store = useChatsStore()
+      const chat = await store.createChat('Project', ['a1'], null, { workingPath: 'D:/project' })
+      expect(chat.workingPath).toBe('D:/project')
+      expect(storage.saveChat).toHaveBeenCalledWith(expect.objectContaining({ workingPath: 'D:/project' }))
+    })
     it('creates a chat with title and adds to tree', async () => {
       const store = useChatsStore()
       const chat = await store.createChat('My Chat')

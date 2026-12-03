@@ -226,6 +226,7 @@
       :agent-name="bodyViewerAgent.name"
       :agent-description="bodyViewerAgent.description"
       :agent-prompt="bodyViewerAgent.prompt"
+      :agent-external-options="bodyViewerAgent.externalOptions || {}"
       :agent-provider-id="bodyViewerAgent.providerId || null"
       :agent-model-id="bodyViewerAgent.modelId || null"
       :agent-voice-id="bodyViewerAgent.voiceId || null"

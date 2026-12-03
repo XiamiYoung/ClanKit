@@ -4,7 +4,7 @@
     <template v-if="!multiple">
       <div v-if="modelValue" class="combo-chip">
         <span class="combo-chip-label">{{ chipLabelOverride || chipLabel }}</span>
-        <button class="combo-chip-remove" @mousedown.prevent="clear" title="Remove">
+        <button type="button" class="combo-chip-remove" :disabled="disabled" @mousedown.prevent="clear" title="Remove">
           <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
           </svg>

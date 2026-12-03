@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useConfigStore } from './config'
+import { externalTool } from '../utils/externalAgents'
 
 /**
  * Unified model cache store.
@@ -13,6 +14,7 @@ export const useModelsStore = defineStore('models', () => {
   // ── Core state ──────────────────────────────────────────────────────────
   // { [providerInstanceId]: { type, models: [{id, name, context_length}], updatedAt } }
   const providerModels = ref({})
+  const modelFetchErrors = ref({})
   const loadingProviders = ref({})  // { [providerInstanceId]: true }
   const enrichingProviders = ref({}) // { [providerInstanceId]: true }
 
@@ -89,11 +91,52 @@ export const useModelsStore = defineStore('models', () => {
     return providerIdOrType
   }
 
+  /** Fill in missing limits and prices from the bundled litellm catalog. */
+  async function _withCatalogData(providerType, models) {
+    if (!window.electronAPI?.enrichModelsFromCatalog) return models
+    try {
+      const res = await window.electronAPI.enrichModelsFromCatalog(JSON.parse(JSON.stringify({ providerType, models })))
+      if (res?.success && Array.isArray(res.models)) return res.models
+    } catch (err) {
+      console.warn('[models] catalog enrich after fetch failed', err)
+    }
+    return models
+  }
+
+  /** The models an external tool offers, asked from the tool itself. */
+  async function _fetchToolModels(provider) {
+    const probe = window.electronAPI?.external?.probe
+    if (!probe) return false
+    loadingProviders.value = { ...loadingProviders.value, [provider.id]: true }
+    try {
+      const result = await probe(externalTool(provider.type).id, { executablePath: provider.settings?.executablePath || '' })
+      if (!result?.success) {
+        modelFetchErrors.value = { ...modelFetchErrors.value, [provider.id]: result?.error || 'Unable to load models' }
+        return false
+      }
+      modelFetchErrors.value = { ...modelFetchErrors.value, [provider.id]: '' }
+      const models = await _withCatalogData(provider.type, result.models || [])
+      providerModels.value = {
+        ...providerModels.value,
+        [provider.id]: { type: provider.type, models, updatedAt: new Date().toISOString() },
+      }
+      await persistToDisk()
+      return true
+    } catch (err) {
+      modelFetchErrors.value = { ...modelFetchErrors.value, [provider.id]: err.message || 'Unable to load models' }
+      console.warn('[models] tool model list failed', provider.type, err)
+      return false
+    } finally {
+      loadingProviders.value = { ...loadingProviders.value, [provider.id]: false }
+    }
+  }
+
   // ── Fetch models for a provider ─────────────────────────────────────────
 
   async function fetchModelsForProvider(providerId) {
     const provider = _getProviderConfig(providerId)
     if (!provider) return false
+    if (externalTool(provider.type)) return _fetchToolModels(provider)
     // Ollama runs locally and requires no API key; every other provider does.
     if (provider.type !== 'ollama' && !provider.apiKey) return false
 
@@ -104,7 +147,12 @@ export const useModelsStore = defineStore('models', () => {
     try {
       let models = []
 
-      if (type === 'openrouter') {
+      if (type === 'openai_chatgpt') {
+        if (!window.electronAPI?.chatgpt) return false
+        const result = await window.electronAPI.chatgpt.listModels({ providerId: resolvedId })
+        if (!result.success) return false
+        models = result.models
+      } else if (type === 'openrouter') {
         if (!window.electronAPI?.fetchOpenRouterModels) return false
         const result = await window.electronAPI.fetchOpenRouterModels({
           apiKey: provider.apiKey, baseURL: provider.baseURL,
@@ -192,15 +240,7 @@ export const useModelsStore = defineStore('models', () => {
         }
       }
 
-      // Fill in missing context_length / max_output_tokens from the bundled litellm catalog
-      if (window.electronAPI?.enrichModelsFromCatalog) {
-        try {
-          const res = await window.electronAPI.enrichModelsFromCatalog({ providerType: type, models })
-          if (res?.success && Array.isArray(res.models)) models = res.models
-        } catch (err) {
-          console.warn('[models] catalog enrich after fetch failed', err)
-        }
-      }
+      models = await _withCatalogData(type, models)
 
       providerModels.value = {
         ...providerModels.value,
@@ -333,10 +373,11 @@ export const useModelsStore = defineStore('models', () => {
 
   /** Returns { modelId: context_length } for all cached models.
    * User overrides in provider.modelSettings[modelId].contextWindow always win. */
-  function getAllContextWindows() {
+  function getAllContextWindows({ excludeChatgptPlan = false } = {}) {
     const map = {}
     // All cached provider instances
     for (const entry of Object.values(providerModels.value)) {
+      if (excludeChatgptPlan && entry.type === 'openai_chatgpt') continue
       for (const m of entry.models || []) {
         if (m.id && m.context_length) map[m.id] = m.context_length
       }
@@ -347,6 +388,7 @@ export const useModelsStore = defineStore('models', () => {
     }
     // Apply user overrides from config.providers[].modelSettings.<modelId>.contextWindow
     for (const provider of (configStore.config.providers || [])) {
+      if (excludeChatgptPlan && provider.type === 'openai_chatgpt') continue
       const settings = provider.modelSettings || {}
       for (const [modelId, s] of Object.entries(settings)) {
         if (s?.contextWindow && Number(s.contextWindow) > 0) {
@@ -357,19 +399,36 @@ export const useModelsStore = defineStore('models', () => {
     return map
   }
 
+  function getChatgptContextWindows() {
+    const windows = {}
+    for (const provider of configStore.config.providers || []) {
+      if (provider.type !== 'openai_chatgpt') continue
+      const entries = Object.fromEntries(getModelsForProvider(provider.id)
+        .filter(model => model.context_length > 0)
+        .map(model => [model.id, Number(model.context_length)]))
+      for (const [model, settings] of Object.entries(provider.modelSettings || {})) {
+        if (Number(settings?.contextWindow) > 0) entries[model] = Number(settings.contextWindow)
+      }
+      windows[provider.id] = entries
+    }
+    return windows
+  }
+
   /** Returns the source of context_length for a given modelId:
    *  'override' (user-set in config), 'api' (provider API), 'catalog' (litellm enrichment),
    *  or null when the model's window is unknown.
    *  Used by the chat UI to show a red "!" badge next to the compact button. */
-  function getContextSource(modelId) {
+  function getContextSource(modelId, { excludeChatgptPlan = false } = {}) {
     if (!modelId) return null
     // 1. User override always wins
     for (const provider of (configStore.config.providers || [])) {
+      if (excludeChatgptPlan && provider.type === 'openai_chatgpt') continue
       const s = provider.modelSettings?.[modelId]
       if (s?.contextWindow && Number(s.contextWindow) > 0) return 'override'
     }
     // 2. Cached provider entries — contextSource was tagged at enrich time ('api' or 'catalog')
     for (const entry of Object.values(providerModels.value)) {
+      if (excludeChatgptPlan && entry.type === 'openai_chatgpt') continue
       for (const m of (entry.models || [])) {
         if (m.id === modelId && m.context_length) return m.contextSource || 'api'
       }
@@ -394,6 +453,7 @@ export const useModelsStore = defineStore('models', () => {
 
   return {
     providerModels,
+    modelFetchErrors,
     loadingProviders,
     enrichingProviders,
     // Lifecycle
@@ -408,6 +468,7 @@ export const useModelsStore = defineStore('models', () => {
     isCached,
     hasMissingContext,
     getAllContextWindows,
+    getChatgptContextWindows,
     getContextSource,
     getAllMaxOutputTokens,
   }

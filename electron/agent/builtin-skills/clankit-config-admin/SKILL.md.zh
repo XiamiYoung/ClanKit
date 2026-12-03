@@ -1,7 +1,7 @@
 ---
 name: ClanKit 配置管理
 description: |
-  调用 manage_agents / manage_tasks / manage_tools / manage_mcp / manage_knowledge 之前，**必须先 load_skill 这个技能**。它教你：
+  使用 manage_agents / manage_tasks / manage_tools / manage_mcp / manage_knowledge / knowledge_manage（知识库文档与检索）之前，**必须先 load_skill 这个技能**，加载后这些工具才可用。它教你：
   (1) 数字人 / 用户画像 / 系统数字人 / 用户智能体 的术语映射（type=system 还是 user，默认 system）；
   (2) 创建数字人时无需读 config.json —— 省略 providerId/modelId，工具会自动从 utilityModel 填默认值；
   (3) 任务 / 计划的最新 schema（无 agentInputs、无 step.label、schedule 是对象格式）；

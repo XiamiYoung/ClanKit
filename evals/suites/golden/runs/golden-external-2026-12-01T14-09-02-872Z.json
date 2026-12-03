@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "runName": "golden-external/2026-12-01T14:09:02.872Z",
+  "startedAt": "2026-12-01T14:09:02.872Z",
+  "suite": "golden-external",
+  "datasetName": "golden-external-v1",
+  "datasetVersion": 1,
+  "full": false,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=59a17c5487ceb992",
+  "versions": {
+    "gitCommit": "813bd6d5d61f3c8e8929dd231e04c2b9edf29953",
+    "dirtyDiffHash": "92d0120582439124a60eec08de66ead640c10542c8ba72e553c1c651695c2f09",
+    "batch": null,
+    "provider": "2c942c5f-8e59-4ab8-a249-39f65390090a",
+    "model": "gpt-6-luna",
+    "judgeModel": "gpt-6.1-terra",
+    "evaluatorVersion": 1,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "web_search",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "X28",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "fingerprint": "ab95a53b711f4e8e",
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/b4a2cb2687bd53b07c30789e8b1116e1"
+    }
+  ]
+}

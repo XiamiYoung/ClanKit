@@ -23,8 +23,10 @@ function registerAll({ DEFAULT_CONFIG, imBridge, mcpManager } = {}) {
   require('./agentImport').register()
   require('./agentAnalysis').register()
   require('./auth').register()
+  require('./chatgpt').register()
   require('./telemetry').register()
   require('./updater').register()
+  require('./externalAgents').register()
 
   // Agent must be last — it depends on store.accumulateUsage and knowledge.queryRAG
   const ipcAgent = require('./agent')

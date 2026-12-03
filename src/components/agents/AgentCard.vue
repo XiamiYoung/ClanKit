@@ -91,7 +91,8 @@
 
       <!-- Provider + Model metadata — only shown for system agents -->
       <div v-if="agent.type !== 'user'" class="pc-model-meta">
-        <template v-if="agent.providerId || agent.modelId">
+        <span v-if="isExternalAgent(agent)" class="pc-provider-badge">{{ externalModelLabel(agent) }}</span>
+        <template v-else-if="agent.providerId || agent.modelId">
           <span v-if="agentProviderLabel" class="pc-provider-badge">{{ agentProviderLabel }}</span>
           <span v-if="agent.modelId" class="pc-model-id">{{ agent.modelId }}</span>
           <span v-if="isProviderInactive" class="pc-inactive-warn">&#9888; {{ t('agents.providerInactive') }}</span>
@@ -153,6 +154,7 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getAvatarDataUri } from './agentAvatars'
 import { useConfigStore } from '../../stores/config'
+import { isExternalAgent, externalModelLabel } from '../../utils/externalAgents'
 import { useChatsStore } from '../../stores/chats'
 import { useI18n } from '../../i18n/useI18n'
 import { useAgentAnalysisChat } from '../../composables/useAgentAnalysisChat'
@@ -261,7 +263,7 @@ const agentProviderLabel = computed(() => {
   const pid = props.agent.providerId
   if (!pid) return ''
   const provider = configStore.config.providers?.find(p => p.id === pid || p.type === pid)
-  if (provider) return provider.alias || provider.name || provider.type
+  if (provider) return configStore.getProviderDisplayName(provider)
   return PROVIDER_LABELS[pid] || pid.slice(0, 8)
 })
 

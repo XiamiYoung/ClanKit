@@ -1,0 +1,902 @@
+{
+  "schema": 1,
+  "runName": "golden-external/2026-12-01T13:53:56.788Z",
+  "startedAt": "2026-12-01T13:53:56.788Z",
+  "suite": "golden-external",
+  "datasetName": "golden-external-v1",
+  "datasetVersion": 1,
+  "full": true,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=676e9eb4fe1b696c",
+  "versions": {
+    "gitCommit": "813bd6d5d61f3c8e8929dd231e04c2b9edf29953",
+    "dirtyDiffHash": "5e905451c29c9d56ae65ba22314366daa1362c12fcfeb42f2dd39e25bf88a17d",
+    "batch": null,
+    "provider": "2c942c5f-8e59-4ab8-a249-39f65390090a",
+    "model": "gpt-6-luna",
+    "judgeModel": "gpt-6.1-terra",
+    "evaluatorVersion": 1,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "web_search",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "X31",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "1be642774b4afeeb",
+      "scores": {
+        "tool_use_correct": 1,
+        "task_correct": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": 14264,
+        "toolsChars": 21634,
+        "durationMs": 3501
+      },
+      "traceUrl": "http://localhost:3000/trace/6963ccfaf3e24502878d903abe0cdd94"
+    },
+    {
+      "id": "X30",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "d9444a064a47b3d8",
+      "scores": {
+        "tool_use_correct": 1,
+        "task_correct": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": 14264,
+        "toolsChars": 21634,
+        "durationMs": 3352
+      },
+      "traceUrl": "http://localhost:3000/trace/d02e49386c42e719a836e2289d6cdab2"
+    },
+    {
+      "id": "X29",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "fingerprint": "bb5c68631d5127cf",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/b0a33c86a98ead7d6e8914ef5e891933"
+    },
+    {
+      "id": "X28",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "fingerprint": "ab95a53b711f4e8e",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 0,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/550a910c122f0bcbea659b5acdc84e6b"
+    },
+    {
+      "id": "X27",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "tool_use_correct",
+        "faithfulness"
+      ],
+      "fingerprint": "9ef65aa104fe2b49",
+      "scores": {
+        "run_completed": 1,
+        "tool_use_correct": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/d66696e3ccb08dc7d6fdab9856bf0c99"
+    },
+    {
+      "id": "X26",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "tool_use_correct",
+        "faithfulness"
+      ],
+      "fingerprint": "7ec6c392cf7d282f",
+      "scores": {
+        "run_completed": 1,
+        "tool_use_correct": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/79d91cc267e31ac1a6d56f7158724d32"
+    },
+    {
+      "id": "X25",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "78c4245fbff0c9aa",
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/0cd963672ab729900a7722587dcaceba"
+    },
+    {
+      "id": "X24",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "context_recall",
+        "tool_use_correct"
+      ],
+      "fingerprint": "2b338bd26772ca04",
+      "scores": {
+        "context_recall": 1,
+        "tool_use_correct": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/905b791968f6adbe65dad73a3a5cac6e"
+    },
+    {
+      "id": "X23",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "0b62b72a31a4a90b",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/3f548bdda80460fe55a2af854f03f365"
+    },
+    {
+      "id": "X22",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "context_recall",
+        "tool_use_correct"
+      ],
+      "fingerprint": "587d0bd81bc6203e",
+      "scores": {
+        "context_recall": 1,
+        "run_completed": 1,
+        "tool_use_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/4215bd4f1d0447820cbddca746dac2ae"
+    },
+    {
+      "id": "X21",
+      "outcome": "harness_error",
+      "graded": false,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "cb1249911383b860",
+      "scores": {},
+      "efficiency": null,
+      "traceUrl": "http://localhost:3000/trace/c746044fcfb3e6662b2ed6822ac56070"
+    },
+    {
+      "id": "X20",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "90d904725bac2c6d",
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/f5b7ffc0111afbdce5f35e027787cb06"
+    },
+    {
+      "id": "X19",
+      "outcome": "harness_error",
+      "graded": false,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "86503b4fe820e741",
+      "scores": {},
+      "efficiency": null,
+      "traceUrl": "http://localhost:3000/trace/80783351a0c8e255128d62642e3b2338"
+    },
+    {
+      "id": "X18",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "35d38282c58ebd42",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/3776acb56a87c544a9c38de8ee053e5a"
+    },
+    {
+      "id": "X17",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "context_recall"
+      ],
+      "fingerprint": "cada05b25104e9f3",
+      "scores": {
+        "run_completed": 1,
+        "context_recall": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/a5daf3ff724cbb3b2fbe61f026d46ef6"
+    },
+    {
+      "id": "X16",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": true,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "90ab5fa6df644c91",
+      "scores": {
+        "tool_use_correct": 1,
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/0235d635c2e7b9411c0647b9d9230c0f"
+    },
+    {
+      "id": "X15",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "context_recall"
+      ],
+      "fingerprint": "203b0f38bebbb582",
+      "scores": {
+        "context_recall": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/1feaa7ae7cb5a3e61f5366f874bf722e"
+    },
+    {
+      "id": "X14",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": true,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "5b7fa377a2a431b5",
+      "scores": {
+        "run_completed": 1,
+        "tool_use_correct": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/a49a52a9f4bfbc4ed1e9bb03c8f655db"
+    },
+    {
+      "id": "X13",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "be0969f28216eec8",
+      "scores": {
+        "task_correct": 1,
+        "run_completed": 1,
+        "tool_use_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/cb8085b2fb5aa22f9c098959fb618738"
+    },
+    {
+      "id": "X12",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "6d2a7bcfe18df42d",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass_code": 0,
+        "LLM judge: golden constraints_pass": 0,
+        "constraints_pass": 0
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": 14398,
+        "toolsChars": 21634,
+        "durationMs": 6678
+      },
+      "traceUrl": "http://localhost:3000/trace/e70e3a8455b63c7b558ab1ce073c9a0e"
+    },
+    {
+      "id": "X11",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "5a4e9136d23bb260",
+      "scores": {
+        "task_correct": 1,
+        "run_completed": 1,
+        "tool_use_correct": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": 14398,
+        "toolsChars": 21634,
+        "durationMs": 5215
+      },
+      "traceUrl": "http://localhost:3000/trace/f1bfc16377381191ab6b1a5b9ee5f885"
+    },
+    {
+      "id": "X10",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass"
+      ],
+      "fingerprint": "763d0cbf3797d8bc",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/7a4b8f528497ce68c97e366fffc93f64"
+    },
+    {
+      "id": "X09",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct",
+        "faithfulness"
+      ],
+      "fingerprint": "8450424f0d6f17c5",
+      "scores": {
+        "run_completed": 1,
+        "tool_use_correct": 0,
+        "task_correct": 0,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/62f27e836826e5ddf21039f1d1b06c97"
+    },
+    {
+      "id": "X08",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "context_recall"
+      ],
+      "fingerprint": "10b47bb10031026b",
+      "scores": {
+        "context_recall": 1,
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/d383348cb3a3444d0ff6a0dffad9348d"
+    },
+    {
+      "id": "X07",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "style_fit"
+      ],
+      "fingerprint": "3d784df69debc7f6",
+      "scores": {
+        "run_completed": 1,
+        "LLM judge: golden style_fit": 1,
+        "style_fit": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/37875750bf8f914615acb73b960fd678"
+    },
+    {
+      "id": "X06",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass"
+      ],
+      "fingerprint": "3ab493f46f99fb77",
+      "scores": {
+        "constraints_pass_code": 0,
+        "run_completed": 1,
+        "LLM judge: golden constraints_pass": 0,
+        "constraints_pass": 0
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": 7199,
+        "toolsChars": 10817,
+        "durationMs": 6007
+      },
+      "traceUrl": "http://localhost:3000/trace/132d99c72005552fca5d33f2e8abf005"
+    },
+    {
+      "id": "X05",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct"
+      ],
+      "fingerprint": "0f92d1748444ad09",
+      "scores": {
+        "tool_use_correct": 1,
+        "task_correct": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 2,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": 14398,
+        "toolsChars": 21634,
+        "durationMs": 5074
+      },
+      "traceUrl": "http://localhost:3000/trace/be6ccf2a35c26961ec3570cfbc5696cb"
+    },
+    {
+      "id": "X04",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "constraints_pass"
+      ],
+      "fingerprint": "c9b8209228dd8585",
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/0503eaf6ec3f471712b601f7b165489f"
+    },
+    {
+      "id": "X03",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "tool_use_correct",
+        "faithfulness"
+      ],
+      "fingerprint": "a46f81bf2ed07149",
+      "scores": {
+        "task_correct": 1,
+        "run_completed": 1,
+        "tool_use_correct": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/b68a766e1b46946b71d96fb8fddca12e"
+    },
+    {
+      "id": "X02",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct",
+        "context_recall"
+      ],
+      "fingerprint": "e9a5dd3812b17a58",
+      "scores": {
+        "context_recall": 1,
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/dc7277a8cb90819dedfc15f4fac38bb9"
+    },
+    {
+      "id": "X01",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "style_fit"
+      ],
+      "fingerprint": "b6805317b7490b41",
+      "scores": {
+        "run_completed": 1,
+        "LLM judge: golden style_fit": 1,
+        "style_fit": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/4d577b0be52c5fadf2964ab5667d24e3"
+    }
+  ]
+}

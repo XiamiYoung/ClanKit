@@ -48,9 +48,9 @@ async function buildIngestPlan({ root, registry, hashFile = sha256File, only, in
   const forced = Boolean(wanted && includeIngested)
   const refreshed = []
   const sources = []
+  const allSources = []
 
   for (const file of classifySources({ scanned, registry })) {
-    if (wanted && !wanted.has(file.rel)) continue
     const record = registry.sources[file.rel]
     let state = file.state
     if (state === 'updated') {
@@ -64,16 +64,21 @@ async function buildIngestPlan({ root, registry, hashFile = sha256File, only, in
         // Keep unreadable sources in the plan so ingest can report the failure per source.
       }
     }
-    const langs = forced || state !== 'ingested' ? selected : pendingLanguages(record, selected)
+    const pending = state !== 'ingested' ? selected : pendingLanguages(record, selected)
+    allSources.push({ rel: file.rel, size: file.size, state, langs: pending })
+    if (wanted && !wanted.has(file.rel)) continue
+    const langs = forced ? selected : pending
     if (!langs.length) continue
     sources.push({ rel: file.rel, abs: file.abs, size: file.size, state, langs })
   }
 
   sources.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
+  allSources.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
   refreshed.sort()
   const overflow = Math.max(0, sources.length - MAX_SOURCES_PER_RUN)
   return {
     sources: sources.slice(0, MAX_SOURCES_PER_RUN),
+    allSources,
     refreshed,
     removed: removedSources({ scanned, registry }),
     overflow

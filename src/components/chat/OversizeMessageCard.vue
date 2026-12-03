@@ -5,6 +5,7 @@ import ConfirmModal from '../common/ConfirmModal.vue'
 
 const props = defineProps({
   message: { type: Object, required: true },
+  canDelete: { type: Boolean, default: true },
 })
 const emit = defineEmits(['delete'])
 
@@ -60,7 +61,7 @@ function onCancel() {
       {{ t('chats.oversizeMessageBody') }}
     </div>
     <div class="oversize-card__actions">
-      <button type="button" class="oversize-card__delete" @click="openConfirm">
+      <button type="button" class="oversize-card__delete" :disabled="!canDelete" :title="!canDelete ? t('chats.externalDeleteDisabled') : undefined" @click="openConfirm">
         {{ t('chats.oversizeMessageDelete') }}
       </button>
     </div>
@@ -121,6 +122,8 @@ function onCancel() {
 .oversize-card__delete:hover {
   background: #B91C1C;
 }
+.oversize-card__delete:disabled { opacity: 0.5; cursor: not-allowed; }
+.oversize-card__delete:disabled:hover { background: #DC2626; }
 .oversize-card__delete:active {
   background: #991B1B;
 }

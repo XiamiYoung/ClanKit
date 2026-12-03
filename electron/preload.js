@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  chatgpt: {
+    loginStart: args => ipcRenderer.invoke('chatgpt:login-start', args),
+    loginWait: args => ipcRenderer.invoke('chatgpt:login-wait', args),
+    loginCancel: args => ipcRenderer.invoke('chatgpt:login-cancel', args),
+    logout: args => ipcRenderer.invoke('chatgpt:logout', args),
+    status: args => ipcRenderer.invoke('chatgpt:status', args),
+    listModels: args => ipcRenderer.invoke('chatgpt:list-models', args),
+  },
   // ── Platform ────────────────────────────────────────────────────────────────
   platform: process.platform,
   getLocale: () => ipcRenderer.invoke('app:get-locale'),
@@ -84,9 +92,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   stopAgent: (chatId) => ipcRenderer.invoke('agent:stop', chatId),
   getRunningAgents: () => ipcRenderer.invoke('agent:get-running'),
   accumulateVoiceUsage: (chatId, usage) => ipcRenderer.invoke('agent:accumulate-voice-usage', { chatId, usage }),
+  steerAgent: (payload) => ipcRenderer.invoke('agent:steer', payload),
+  external: {
+    locate: (backend, options) => ipcRenderer.invoke('external:locate', backend, options),
+    probe: (backend, options) => ipcRenderer.invoke('external:probe', backend, options),
+    test: (backend, options) => ipcRenderer.invoke('external:test', backend, options),
+    testTask: (providerId, model) => ipcRenderer.invoke('external:test-task', providerId, model),
+    nativeSources: (providerId, options) => ipcRenderer.invoke('external:native-sources', providerId, options),
+    session: (chatId, agentId) => ipcRenderer.invoke('external:session', chatId, agentId),
+    openTerminal: (chatId, agentId) => ipcRenderer.invoke('external:open-terminal', chatId, agentId),
+  },
   permissionResponse: (chatId, payload) => ipcRenderer.invoke('agent:permission-response', chatId, payload),
   updatePermissionMode: (chatId, payload) => ipcRenderer.invoke('agent:update-permission-mode', chatId, payload),
   compactContext: (chatId) => ipcRenderer.invoke('agent:compact', chatId),
+  compactExternalMember: (params) => ipcRenderer.invoke('external:compact', params),
   compactContextStandalone: (params) => ipcRenderer.invoke('agent:compact-standalone', params),
   getContextSnapshot: (chatId) => ipcRenderer.invoke('agent:get-context', chatId),
   enhancePrompt: (params) => ipcRenderer.invoke('agent:enhance-prompt', params),

@@ -4,6 +4,7 @@
  */
 const crypto = require('crypto')
 const { WebSocket } = require('ws')
+const { signSecMsGec } = require('./secMsGec')
 
 // Public Microsoft Edge TTS client token — NOT a credential.
 // Same constant used by every open-source Edge TTS client (rany2/edge-tts etc.);
@@ -15,7 +16,7 @@ const WSS_URL = `wss://${BASE_URL}/edge/v1?TrustedClientToken=${TRUSTED_CLIENT_T
 const VOICE_LIST_URL = `https://${BASE_URL}/voices/list?trustedclienttoken=${TRUSTED_CLIENT_TOKEN}`
 const CHROMIUM_FULL_VERSION = '143.0.3650.75'
 const CHROMIUM_MAJOR = CHROMIUM_FULL_VERSION.split('.')[0]
-const SEC_MS_GEC_VERSION = `1-${CHROMIUM_FULL_VERSION}`
+const SEC_MS_GEC_VERSION = `2-${CHROMIUM_FULL_VERSION}`
 const WIN_EPOCH = 11644473600
 const OUTPUT_FORMAT = 'audio-24khz-48kbitrate-mono-mp3'
 
@@ -26,8 +27,7 @@ function generateSecMsGec() {
   ticks += WIN_EPOCH
   ticks -= ticks % 300
   ticks *= 1e9 / 100 // convert to 100-nanosecond intervals
-  const strToHash = `${ticks.toFixed(0)}${TRUSTED_CLIENT_TOKEN}`
-  return crypto.createHash('sha256').update(strToHash, 'ascii').digest('hex').toUpperCase()
+  return signSecMsGec(`${ticks.toFixed(0)}${TRUSTED_CLIENT_TOKEN}`)
 }
 
 function generateMuid() {
@@ -70,7 +70,7 @@ function tts(text, options = {}) {
   return new Promise((resolve, reject) => {
     const secGec = generateSecMsGec()
     const connId = uuid()
-    const url = `${WSS_URL}&Sec-MS-GEC=${secGec}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}&ConnectionId=${connId}`
+    const url = `${WSS_URL}&ConnectionId=${connId}&Sec-MS-GEC=${secGec}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}`
 
     const ws = new WebSocket(url, {
       host: 'speech.platform.bing.com',

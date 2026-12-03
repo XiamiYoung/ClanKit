@@ -219,7 +219,7 @@ class ReplyBank {
       const localEmbedding = require('../lib/localEmbedding')
       if (!localEmbedding.isModelReady().ready) return []
       const queryVec = await localEmbedding.embed(queryText)
-      const results = await index.queryItems(Array.from(queryVec), topK)
+      const results = await index.queryItems(Array.from(queryVec), queryText, topK)
 
       return results.map(r => ({
         triggerText: r.item?.metadata?.triggerText || '',

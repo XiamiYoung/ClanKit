@@ -5,8 +5,12 @@ import { nextTick, reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AiDocIngestModal from '../AiDocIngestModal.vue'
 
-const { useAiDocStore } = vi.hoisted(() => ({ useAiDocStore: vi.fn() }))
+const { useAiDocStore, modelsStore } = vi.hoisted(() => ({
+  useAiDocStore: vi.fn(),
+  modelsStore: { fetchModelsForProvider: vi.fn(async () => true), getModelsForProvider: vi.fn(() => []) },
+}))
 vi.mock('../../../stores/aidoc', () => ({ useAiDocStore }))
+vi.mock('../../../stores/models', () => ({ useModelsStore: () => modelsStore }))
 vi.mock('../../../i18n/useI18n', () => ({
   useI18n: () => ({ t: (key, params) => [key, ...Object.values(params || {})].join(' ') })
 }))
@@ -39,6 +43,7 @@ describe('AiDocIngestModal', () => {
       cancelIngestPlan: vi.fn(),
       confirmIngest: vi.fn(),
       stopIngest: vi.fn(),
+      reclassifyWikiPages: vi.fn(),
       // Mirrors the real action: the selection changes at once, the plan follows asynchronously.
       setIngestLanguages: vi.fn(languages => { store.ingestLanguages = ['en', 'zh'].filter(lang => languages.includes(lang)) })
     })
@@ -46,6 +51,28 @@ describe('AiDocIngestModal', () => {
   })
 
   afterEach(() => wrapper?.unmount())
+
+  it('asks Claude Code for its models when none are cached and selects the first', async () => {
+    modelsStore.getModelsForProvider.mockReturnValue([{ id: 'sonnet' }, { id: 'haiku' }])
+    store.ingestPlan.providers = [{ id: 'cc', name: 'Claude', type: 'claude_code', models: [] }]
+    store.ingestModel = { providerId: 'cc', model: '' }
+    const dialog = open()
+    await vi.waitFor(() => expect(store.ingestModel.model).toBe('sonnet'))
+    await nextTick()
+    expect(modelsStore.fetchModelsForProvider).toHaveBeenCalledExactlyOnceWith('cc')
+    expect(store.ingestPlan.providers[0].models).toEqual(['sonnet', 'haiku'])
+  })
+
+  it('refreshes Codex models even when a remembered model is already listed', async () => {
+    modelsStore.fetchModelsForProvider.mockClear()
+    modelsStore.getModelsForProvider.mockReturnValue([{ id: 'codex-a' }, { id: 'codex-b' }])
+    store.ingestPlan.providers = [{ id: 'cx', name: 'Codex', type: 'codex', models: ['codex-a'] }]
+    store.ingestModel = { providerId: 'cx', model: 'codex-a' }
+    open()
+    await vi.waitFor(() => expect(store.ingestPlan.providers[0].models).toEqual(['codex-a', 'codex-b']))
+    expect(store.ingestModel.model).toBe('codex-a')
+    expect(modelsStore.fetchModelsForProvider).toHaveBeenCalledExactlyOnceWith('cx')
+  })
 
   it('lists source metadata and confirms only through its action', () => {
     const dialog = open()
@@ -62,6 +89,23 @@ describe('AiDocIngestModal', () => {
     expect(store.confirmIngest).toHaveBeenCalledExactlyOnceWith(5)
     dialog.querySelector('[data-testid="aidoc-ingest-dismiss"]').click()
     expect(store.cancelIngestPlan).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the full tree and model selection available when no sources are pending', () => {
+    store.ingestNothing = true
+    store.ingestPlan.sources = []
+    store.ingestPlan.allSources = [{ rel: 'kb_source/old.md', size: 12, state: 'ingested' }]
+    store.ingestPlan.providers = [{ id: 'p', name: 'Provider', models: ['m'] }]
+    store.ingestModel = { providerId: 'p', model: 'm' }
+    const dialog = open()
+    expect(dialog.querySelector('[data-testid="aidoc-ingest-tree"]').textContent).toContain('old.md')
+    expect(dialog.querySelector('[data-testid="aidoc-ingest-provider"]').textContent).toContain('Provider')
+    expect(dialog.querySelector('[data-testid="aidoc-ingest-model"]').textContent).toContain('m')
+    expect(dialog.querySelector('[data-testid="aidoc-ingest-languages"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="aidoc-ingest-batch-size"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="aidoc-wiki-classify"]')).toBeNull()
+    dialog.querySelector('[data-testid="aidoc-ingest-start"]').click()
+    expect(store.confirmIngest).toHaveBeenCalledWith(5)
   })
 
   it('offers 5 or 10 sources per model session and uses the chosen size', () => {
@@ -313,21 +357,22 @@ describe('AiDocIngestModal', () => {
       expect(store.confirmIngest).not.toHaveBeenCalled()
     })
 
-    it('disables Start when no source has work for the selection', async () => {
+    it('allows classification when no source has work for the selection', async () => {
       store.ingestPlan.sources = []
       const dialog = open()
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-start"]').disabled).toBe(true)
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-start"]').disabled).toBe(false)
       expect(dialog.textContent).toContain('aidoc.ingestFiles 0')
     })
 
-    it('hides the language selection while ingesting', async () => {
+    it('keeps language and batch settings visible but disabled while ingesting', async () => {
       const dialog = open()
       store.ingesting = true
       await nextTick()
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-languages"]')).toBeNull()
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-languages"]').disabled).toBe(true)
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-batch-size"]').disabled).toBe(true)
     })
 
-    it('is hidden in the result view and names the language of each failure', () => {
+    it('keeps settings visible in the result view and names the language of each failure', () => {
       store.ingestPlan = null
       store.ingestResult = {
         done: [], remaining: 0,
@@ -337,7 +382,8 @@ describe('AiDocIngestModal', () => {
         ],
       }
       const dialog = open()
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-languages"]')).toBeNull()
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-languages"]')).not.toBeNull()
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-batch-size"]')).not.toBeNull()
       expect([...dialog.querySelectorAll('[data-testid="aidoc-ingest-failure-language"]')].map(el => el.textContent))
         .toEqual(['aidoc.langEn', 'aidoc.langZh'])
     })
@@ -354,41 +400,47 @@ describe('AiDocIngestModal', () => {
       store.runSync = vi.fn()
     })
 
-    it('renders a provider select and a model input with suggestions, preselected', () => {
+    it('renders the selected provider and model', () => {
       const dialog = open()
       const select = dialog.querySelector('[data-testid="aidoc-ingest-provider"]')
       const input = dialog.querySelector('[data-testid="aidoc-ingest-model"]')
-      expect(select.value).toBe('p1')
-      expect([...select.options].map(option => option.textContent)).toEqual(['Provider One', 'Provider Two'])
-      expect(input.value).toBe('m2')
-      const options = [...dialog.querySelectorAll(`datalist#${input.getAttribute('list')} option`)]
-      expect(options.map(option => option.value)).toEqual(['m1', 'm2'])
+      expect(select.textContent).toContain('Provider One')
+      expect(input.textContent).toContain('m2')
       expect(dialog.textContent).toContain('aidoc.ingestModelHint')
     })
 
     it('resets the model on provider change unless it is the remembered provider', async () => {
       const dialog = open()
       const select = dialog.querySelector('[data-testid="aidoc-ingest-provider"]')
-      select.value = 'p2'
-      select.dispatchEvent(new Event('change'))
+      select.querySelector('button').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      await nextTick()
+      select.querySelector('input').dispatchEvent(new Event('focus'))
+      await nextTick()
+      select.querySelectorAll('.combo-option')[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       await nextTick()
       expect(store.ingestModel).toEqual({ providerId: 'p2', model: 'n1' })
-      select.value = 'p1'
-      select.dispatchEvent(new Event('change'))
+      select.querySelector('button').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      await nextTick()
+      select.querySelector('input').dispatchEvent(new Event('focus'))
+      await nextTick()
+      select.querySelectorAll('.combo-option')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       await nextTick()
       expect(store.ingestModel).toEqual({ providerId: 'p1', model: 'm2' })
     })
 
-    it('accepts a typed model and hides the controls while ingesting', async () => {
+    it('filters models without selecting typed text and disables controls while ingesting', async () => {
       const dialog = open()
-      const input = dialog.querySelector('[data-testid="aidoc-ingest-model"]')
+      const model = dialog.querySelector('[data-testid="aidoc-ingest-model"]')
+      model.querySelector('button').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      await nextTick()
+      const input = model.querySelector('input')
       input.value = 'brand-new'
       input.dispatchEvent(new Event('input'))
-      expect(store.ingestModel.model).toBe('brand-new')
+      expect(store.ingestModel.model).toBe('')
       store.ingesting = true
       await nextTick()
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-model"]')).toBeNull()
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-provider"]')).toBeNull()
+      expect(model.querySelector('input').disabled).toBe(true)
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-provider"] button').disabled).toBe(true)
     })
 
     it('disables start when the model is empty', async () => {
@@ -403,7 +455,7 @@ describe('AiDocIngestModal', () => {
       }
       const dialog = open()
       expect(dialog.querySelector('[data-testid="aidoc-ingest-model-hint"]').textContent).toContain('aidoc.ingestModelErrorHint')
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-model"]').disabled).toBe(false)
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-model"] button').disabled).toBe(false)
       dialog.querySelector('[data-testid="aidoc-ingest-retry"]').click()
       expect(store.runSync).toHaveBeenCalledOnce()
     })
@@ -412,7 +464,7 @@ describe('AiDocIngestModal', () => {
       store.ingestResult = { done: [], remaining: 0, failed: [{ rel: 'kb_source/a.md', reason: 'agent_error', detail: 'timeout' }] }
       const dialog = open()
       expect(dialog.querySelector('[data-testid="aidoc-ingest-model-hint"]')).toBeNull()
-      expect(dialog.querySelector('[data-testid="aidoc-ingest-model"]')).toBeNull()
+      expect(dialog.querySelector('[data-testid="aidoc-ingest-model"]')).not.toBeNull()
     })
   })
 

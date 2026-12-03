@@ -11,6 +11,7 @@
  */
 
 const { logger } = require('../../logger')
+const { externalUtility, runExternalUtility } = require('../modelTasks/utility')
 
 // Conservative token estimation for CJK-heavy text.
 // DeepSeek/ChatGLM: ~1 CJK char = 1 token. OpenAI/Claude: ~1.5 chars = 1 token.
@@ -48,7 +49,8 @@ function getContextWindow(modelId, contextWindows) {
   }
   // Fallback heuristic
   const lower = modelId.toLowerCase()
-  if (lower.includes('claude')) return 200000
+  // Claude Code names its models by alias.
+  if (lower.includes('claude') || /^(default|haiku|sonnet|opus|fable)([1m])?$/.test(lower)) return 200000
   if (lower.includes('gpt-4o') || lower.includes('gpt-4-turbo')) return 128000
   if (lower.includes('deepseek')) return 65536
   return 32000
@@ -634,6 +636,9 @@ function _makeTruncationError(maxTokens, signal) {
  * Both flavours feed into _callLLM's retry loop.
  */
 async function _callLLMOnce(prompt, config, maxTokens, options) {
+  if (externalUtility(config)) {
+    return runExternalUtility(config, { prompt, jsonMode: options.jsonMode === true })
+  }
   const um = config.utilityModel
   const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
   const isGoogle  = um.provider === 'google'
@@ -1262,7 +1267,7 @@ async function generatePersona(fullPrompt, config, onProgress, profile, contextW
     }
 
     const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) {
+    if (!externalUtility(config) && (!providerCfg?.apiKey || !providerCfg?.baseURL)) {
       return { success: false, error: `Utility model provider "${um.provider}" is missing apiKey or baseURL.` }
     }
 

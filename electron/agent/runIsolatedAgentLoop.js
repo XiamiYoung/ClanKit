@@ -79,6 +79,7 @@ async function withIsolatedAgentLoop(
   }
 
   const loop = new AgentLoop(normalized)
+  require('./observability/tracing').enableLoopTracing(loop, registrationMeta || {})
   ipcAgent.registerLoop(registrationKey, loop, registrationMeta || {})
   try {
     return await block(loop, normalized)

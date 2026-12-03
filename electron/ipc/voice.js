@@ -9,6 +9,7 @@ const { ipcMain } = require('electron')
 const { execFile, spawn } = require('child_process')
 const { logger } = require('../logger')
 const ds = require('../lib/dataStore')
+const { normalizeAgents } = require('../agent/dataNormalizers')
 const winRef = require('../lib/windowRef')
 const VoiceSession = require('../agent/voice/VoiceSession')
 
@@ -42,6 +43,11 @@ function register() {
   ipcMain.handle('voice:start', async (event, params) => {
     const { chatId, agentId, history, voiceConfig, agent, userAgent, whisperConfig } = params
     try {
+      const { externalRefusal } = require('./externalTurn')
+      const refusal = externalRefusal(
+        [agent?.id || agentId], normalizeAgents(ds.readAgentsCompat()), ds.readJSON(ds.paths().CONFIG_FILE, {}),
+      )
+      if (refusal) return { success: false, error: refusal }
       if (activeVoiceSession) {
         activeVoiceSession.stop()
         activeVoiceSession = null

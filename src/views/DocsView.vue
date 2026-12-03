@@ -861,6 +861,7 @@
             {{ t('notes.openInExplorer') }}
           </button>
           <button v-if="ctxMoveSection" class="ctx-item" @click="moveContextFile">
+            <svg width="14" height="14" class="shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h7l2 2h9v12H3z"/><path d="M8 13h8m-3-3 3 3-3 3"/></svg>
             {{ t(ctxMoveSection === 'kb_source' ? 'aidoc.moveIntoScope' : 'aidoc.moveOutOfScope') }}
           </button>
           <button v-if="!ctxWikiReadonly" class="ctx-item" @click="startCtxAction('rename', ctxMenu.targetPath)">

@@ -372,16 +372,16 @@
           <!-- Compact button — chat-wide (applies to every agent's loop). -->
           <button
             @click="compactContext"
-            :disabled="isCompacting || (!activeRunning && !hasMessages)"
+            :disabled="isCompacting || externalMemberRunning || (!activeRunning && !hasMessages && !hasExternalMember)"
             class="flex items-center justify-center rounded-md transition-colors cursor-pointer shrink-0"
-            :style="isCompacting
+            :style="isCompacting || externalMemberRunning
               ? 'width:1.75rem; height:1.75rem; background:#F5F5F5; color:#6B7280; border:1px solid #E5E5EA;'
-              : (activeRunning || hasMessages)
+              : (activeRunning || hasMessages || hasExternalMember)
                 ? 'width:1.75rem; height:1.75rem; background:linear-gradient(135deg, #0F0F0F 0%, #1A1A1A 40%, #374151 100%); color:#FFFFFF; border:1px solid #1A1A1A; box-shadow:0 2px 8px rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.08);'
                 : 'width:1.75rem; height:1.75rem; background:#F5F5F5; color:#D1D1D6; border:1px solid #E5E5EA; cursor:not-allowed;'"
-            @mouseenter="e => { if (!isCompacting && (activeRunning || hasMessages)) e.currentTarget.style.background='linear-gradient(135deg, #1A1A1A 0%, #2D2D2D 40%, #4B5563 100%)' }"
-            @mouseleave="e => { if (!isCompacting && (activeRunning || hasMessages)) e.currentTarget.style.background='linear-gradient(135deg, #0F0F0F 0%, #1A1A1A 40%, #374151 100%)' }"
-            v-tooltip="isCompacting
+            @mouseenter="e => { if (!isCompacting && !externalMemberRunning && (activeRunning || hasMessages || hasExternalMember)) e.currentTarget.style.background='linear-gradient(135deg, #1A1A1A 0%, #2D2D2D 40%, #4B5563 100%)' }"
+            @mouseleave="e => { if (!isCompacting && !externalMemberRunning && (activeRunning || hasMessages || hasExternalMember)) e.currentTarget.style.background='linear-gradient(135deg, #0F0F0F 0%, #1A1A1A 40%, #374151 100%)' }"
+            v-tooltip="externalMemberRunning ? t('chats.compactExternalBusy') : isCompacting
               ? t('chats.compacting')
               : isGroupChat
                 ? (activeRunning ? t('chats.compactAllOnNext') : t('chats.compactAllAgentsContextWindow'))
@@ -487,6 +487,7 @@
           @quote="quoteMessage"
           @quote-image="handleQuoteImage"
           @delete-message="requestDeleteMessage"
+          @open-chat-settings="showChatConfigModal = true"
           @delete-oversize-message="handleDeleteOversizeMessage"
           @speak-message="handleSpeakMessage"
           :speakingMsgId="speakingMsgId"
@@ -496,34 +497,8 @@
           :on-refine-plan="refinePlan"
         >
           <template #input>
-            <!-- Interrupt confirmation bar -->
-            <div
-              v-if="pendingInterrupt.visible"
-              class="chat-interrupt-bar"
-            >
-              <div class="chat-interrupt-bar-content">
-                <svg class="w-4 h-4 shrink-0" style="color:#F59E0B;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-                </svg>
-                <span class="chat-interrupt-bar-text">
-                  {{ t('chats.interruptCountdown', { seconds: pendingInterrupt.countdown }) }}
-                </span>
-              </div>
-              <div class="chat-interrupt-bar-actions">
-                <button
-                  class="chat-interrupt-btn chat-interrupt-btn--primary"
-                  @click="confirmInterrupt"
-                >
-                  {{ t('chats.interruptAndSend') }} ({{ pendingInterrupt.countdown }})
-                </button>
-                <button
-                  class="chat-interrupt-btn chat-interrupt-btn--ghost"
-                  @click="cancelInterrupt"
-                >
-                  {{ t('common.cancel') }}
-                </button>
-              </div>
-            </div>
+            <!-- Messages waiting to be steered into the running reply, or queued -->
+            <FollowUpBar :followUps="followUps" :chatId="chatsStore.activeChatId || ''" />
 
             <!-- Input Area -->
             <div class="chat-input-area">
@@ -647,10 +622,9 @@
                 <!-- Attach button -->
                 <button
                   @click="pickFiles"
-                  :disabled="activeRunning"
                   class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer mb-0.5"
                   style="background:#F5F5F5; color:#9CA3AF;"
-                  @mouseenter="e => { if (!activeRunning) e.currentTarget.style.background='#E5E5EA'; e.currentTarget.style.color='#1A1A1A'; }"
+                  @mouseenter="e => { e.currentTarget.style.background='#E5E5EA'; e.currentTarget.style.color='#1A1A1A'; }"
                   @mouseleave="e => { e.currentTarget.style.background='#F5F5F5'; e.currentTarget.style.color='#9CA3AF'; }"
                   :aria-label="t('chats.attachFiles')"
                   v-tooltip="t('chats.attachFiles')"
@@ -666,8 +640,9 @@
                   :agentIds="activeSystemAgentIds"
                   :isGroupChat="isGroupChat"
                   :isRunning="activeRunning"
+                  :placeholder="activeRunning ? t('chats.followUpPlaceholder') : ''"
                   @send="sendMessage"
-                  @escape="interrupt(chatsStore.activeChatId)"
+                  @escape="onEscape"
                   @focus="inputFocused = true"
                   @blur="onInputBlur"
                   @attach="atts => handleAttachResults(atts)"
@@ -708,8 +683,10 @@
               <div class="flex items-center justify-between mt-1.5 px-1">
                 <!-- Permission Mode Selector & Status (left) -->
                 <div class="flex items-center gap-1.5">
+                  <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.viewUsageInBrowser')" :aria-label="t('chatgpt.viewUsageInBrowser')" @click="openChatgptUsage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8v-6"/></svg></button>
                   <!-- Permission Mode Label & Selector -->
-                  <div class="flex items-center gap-1">
+                  <span v-if="chatRuntimeMix === 'all'" class="text-xs" style="color:#6B7280;">{{ t('external.allExternalPermission') }}</span>
+                  <div v-else class="flex items-center gap-1">
                     <label class="text-xs font-medium" style="color:#6B7280; white-space:nowrap;">
                       {{ t('chats.permissionMode') }}:
                     </label>
@@ -838,6 +815,9 @@
     :new-chat-user-category-id="newChatUserCategoryId"
     :new-chat-folder-tree-expanded="newChatFolderTreeExpanded"
     :new-chat-mode="newChatMode"
+    :new-chat-working-path="newChatWorkingPath"
+    :working-path-error="newChatWorkingPathError"
+    :working-path-required="newChatNeedsWorkingPath"
     :filtered-new-chat-agents="filteredNewChatAgents"
     :filtered-new-chat-users="filteredNewChatUsers"
     :active-new-chat-user-agent="activeNewChatUserAgent"
@@ -853,6 +833,7 @@
     @update:new-chat-agent-search="newChatAgentSearch = $event"
     @update:new-chat-user-search="newChatUserSearch = $event"
     @update:new-chat-mode="newChatMode = $event"
+    @update:new-chat-working-path="newChatWorkingPath = $event; newChatWorkingPathError = ''"
     @update:show-new-chat-icon-picker="showNewChatIconPicker = $event"
     @select-new-chat-agent-category="selectNewChatAgentCategory($event)"
     @select-new-chat-user-category="selectNewChatUserCategory($event)"
@@ -871,6 +852,7 @@
     :agent-name="bodyViewerTarget.agentName"
     :agent-description="bodyViewerTarget.agentDescription"
     :agent-prompt="bodyViewerTarget.agentPrompt"
+    :agent-external-options="bodyViewerTarget.agentExternalOptions"
     :agent-provider-id="bodyViewerTarget.agentProviderId"
     :agent-model-id="bodyViewerTarget.agentModelId"
     :agent-voice-id="bodyViewerTarget.agentVoiceId"
@@ -1017,6 +999,9 @@ import { v4 as uuidv4 } from 'uuid'
 import AppButton from '../components/common/AppButton.vue'
 import AppTooltip from '../components/common/AppTooltip.vue'
 import ChatGridLayout from '../components/chat/ChatGridLayout.vue'
+import { isExternalAgent, runtimeMix } from '../utils/externalAgents'
+import { useFollowUps } from '../composables/useFollowUps'
+import FollowUpBar from '../components/chat/FollowUpBar.vue'
 import CategoryModal from '../components/agents/CategoryModal.vue'
 import EmojiPicker from '../components/agents/EmojiPicker.vue'
 import ChatSettingsModal from '../components/chat/ChatSettingsModal.vue'
@@ -1054,13 +1039,13 @@ const router = useRouter()
 let _myChunkCb = null
 
 
-const enabledSkillObjects = computed(() => {
-  const agent = currentSingleAgent.value
+function skillsOf(agent) {
   if (!agent) return skillsStore.allSkillObjects
   const required = agent.requiredSkillIds
   if (!required || required.length === 0) return []
   return skillsStore.allSkillObjects.filter(s => required.includes(s.id))
-})
+}
+const enabledSkillObjects = computed(() => skillsOf(currentSingleAgent.value))
 
 const inputText = ref('')
 const inputLongBlobs = ref({}) // id → long-paste content; populated by ChatMentionInput chips
@@ -1297,7 +1282,6 @@ function triggerMemoryExtractionOnSwitch(leavingChatId) {
   const chat = chatsStore.chats.find(c => c.id === leavingChatId)
   if (!chat?.messages?.length) return
   const cfg = configStore.config
-  if (!cfg.utilityModel?.provider || !cfg.utilityModel?.model) return
 
   const sysId = chat.systemAgentId || agentsStore.defaultSystemAgent?.id
   const usrId = chat.userAgentId || agentsStore.defaultUserAgent?.id
@@ -1376,7 +1360,7 @@ const {
   showNewChatIconPicker, newChatFolderId, newChatNameInputRef,
   newChatAgentIds, newChatAgentSearch, newChatAgentCategoryId,
   newChatUserSearch, newChatUserCategoryId,
-  newChatFolderTreeExpanded, newChatMode,
+  newChatFolderTreeExpanded, newChatMode, newChatWorkingPath, newChatWorkingPathError, newChatNeedsWorkingPath,
   filteredNewChatAgents, filteredNewChatUsers,
   activeNewChatUserAgent, effectiveNewChatUserAgentId, displayedSystemPersonaAgents,
   onNewChatIconSelect, selectNewChatUserAgent, isNewChatUserSelected,
@@ -1482,6 +1466,7 @@ const {
   streamingSeconds,
   collaborationCancelled,
   runningAgentKeys,
+  steerableKeys,
   isInCollaborationLoop,
   lastTextSeg,
   lastToolSeg,
@@ -1489,6 +1474,7 @@ const {
   waitForAgentEnd,
   handleChunk,
 } = useChunkHandler({
+  getFollowUps: () => followUps,
   scrollToBottom,
   dbg,
   _fireGroupAgentsDirect: _fireGroupAgentsDirectWrapper,
@@ -1522,6 +1508,11 @@ provide('interruptShared', {
 
 // Per-chat state — reads from the active chat object in the store (must be before useSendMessage)
 const activeRunning = computed(() => chatsStore.activeChat?.isRunning ?? false)
+const followUps = useFollowUps({
+  steerableKeys,
+  send: item => sendQueued(item),
+  restore: (chatId, items) => appendDraft(chatId, items),
+})
 // Normalized context metrics: handles three sources of staleness so the bar
 // stays correct even before the next turn refreshes the backend snapshot:
 //   1. Persisted percentage from before the effectiveInputTokens fix is stuck at 0
@@ -1577,17 +1568,38 @@ const activeModelContextUnknown = computed(() => {
   const chat = chatsStore.activeChat
   if (!chat) return false
   const agentId = chat.groupAgentIds?.[0] || chat.systemAgentId || agentsStore.defaultSystemAgent?.id
-  const modelId = agentsStore.getAgentById(agentId)?.modelId
+  const agent = agentsStore.getAgentById(agentId)
+  if (isExternalAgent(agent)) return false
+  const override = chat.agentModelOverrides?.[agentId]
+  const providerId = override?.provider || agent?.providerId || configStore.config.defaultProvider
+  const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
+  if (provider?.type === 'openai_chatgpt') {
+    const model = override?.model || agent?.modelId || provider.model
+    return !!model && !modelsStore.getChatgptContextWindows?.()?.[provider.id]?.[model]
+  }
+  const modelId = agent?.modelId
   if (!modelId) return false
-  return modelsStore.getContextSource(modelId) === null
+  return modelsStore.getContextSource(modelId, { excludeChatgptPlan: true }) === null
 })
-const activeSystemAgentIds = computed(() => {
-  const chat = chatsStore.activeChat
+function systemAgentIdsOf(chat) {
   if (!chat) return []
   if (chat.groupAgentIds?.length > 0) return [...chat.groupAgentIds]
   const id = chat.systemAgentId || agentsStore.defaultSystemAgent?.id
   return id ? [id] : []
-})
+}
+const activeSystemAgentIds = computed(() => systemAgentIdsOf(chatsStore.activeChat))
+const externalMemberRunning = computed(() => activeSystemAgentIds.value.some(id => isExternalAgent(agentsStore.getAgentById(id)) && runningAgentKeys.has(`${chatsStore.activeChatId}:${id}`)))
+const hasExternalMember = computed(() => activeSystemAgentIds.value.some(id => isExternalAgent(agentsStore.getAgentById(id))))
+
+/** What sending to a chat needs, whether or not it is the one on screen. */
+function sendContext(chatId) {
+  const chat = chatsStore.chats.find(c => c.id === chatId)
+  return {
+    agentIds: systemAgentIdsOf(chat),
+    enabledSkills: skillsOf(singleAgentOf(chat)),
+    stickyTargetIds: chat?.groupAudienceAgentIds || [],
+  }
+}
 
 // Tree-row color for the active chat. Derived purely from the chat node's
 // sibling index inside chatTree (mirrors ChatTreeNodeView's gradientForChat
@@ -1634,12 +1646,14 @@ const groupInputTokensSum = computed(() => _ctxBarResult.value.inputSum)
 // ── Send message orchestration ──
 const {
   sendMessage, interrupt, approvePlan, rejectPlan, refinePlan, compactContext,
-  pendingInterrupt, confirmInterrupt, cancelInterrupt,
+  sendQueued, appendDraft,
   _saveDraftForChat, _restoreDraftForChat,
   isCompacting,
   startStreamingTimer, stopStreamingTimer,
   setPendingLongBlobs,
 } = useSendMessage({
+  followUps,
+  sendContext: chatId => sendContext(chatId),
   inputText, inputLongBlobs, attachments, quotedMessage, mentionInputRef, userScrolled,
   scrollToBottom, dbg, getQuotedSenderName,
   perChatStreamingMsgId, perChatStreamingSegments,
@@ -1777,12 +1791,12 @@ onErrorCaptured((err, instance, info) => {
 })
 
 // ── Current single-agent (null for group chat) ──
-const currentSingleAgent = computed(() => {
-  const chat = chatsStore.activeChat
+function singleAgentOf(chat) {
   if (!chat || chat.groupAgentIds?.length > 0) return null
   const id = chat.systemAgentId || agentsStore.defaultSystemAgent?.id
   return id ? agentsStore.getAgentById(id) : null
-})
+}
+const currentSingleAgent = computed(() => singleAgentOf(chatsStore.activeChat))
 
 const enabledSkills = computed(() => {
   const agent = currentSingleAgent.value
@@ -1828,13 +1842,24 @@ const EFFORT_TIERS_META = [
   { id: 'xhigh',  tokens: '32,768' },
   { id: 'max',    tokens: 'adaptive' },
 ]
+const chatRuntimeMix = computed(() => runtimeMix(activeSystemAgentIds.value, id => agentsStore.getAgentById(id)))
+
 const _agentUsesAnthropic = (agentId) => {
   if (!agentId) return false
   const agent = agentsStore.getAgentById(agentId)
-  if (!agent?.providerId) return false
+  if (!agent?.providerId || isExternalAgent(agent)) return false
   const provider = configStore.getProvider(agent.providerId)
   return provider?.type === 'anthropic'
 }
+const hasChatgptPlanAgent = computed(() => activeSystemAgentIds.value.some(id => {
+  const agent = agentsStore.getAgentById(id)
+  if (!agent || isExternalAgent(agent)) return false
+  const providerId = chatsStore.activeChat?.agentModelOverrides?.[id]?.provider || agent.providerId || configStore.config.defaultProvider
+  const provider = configStore.config.providers?.find(item => item.id === providerId || item.type === providerId)
+  return provider?.type === 'openai_chatgpt'
+}))
+function openChatgptUsage() { window.electronAPI?.openExternal('https://chatgpt.com/#settings/Usage') }
+
 const hasAnthropicAgent = computed(() => {
   const chat = chatsStore.activeChat
   if (!chat) return false
@@ -1856,6 +1881,7 @@ const chatEffort = computed({
 })
 
 const permissionModeTitle = computed(() => {
+  if (chatRuntimeMix.value === 'mixed') return t('external.mixedPermissionNote')
   const mode = chatPermissionMode.value
   if (mode === 'inherit') return t('chats.permissionModeInherit')
   if (mode === 'chat_only') return t('chats.permissionModeChatOnly')
@@ -1907,6 +1933,7 @@ function openBodyViewer(agentId, agentType, agentName) {
     agentName: agent?.name || agentName || 'Agent',
     agentDescription: agent?.description || '',
     agentPrompt: agent?.prompt || '',
+    agentExternalOptions: agent?.externalOptions || {},
     agentProviderId: agent?.providerId || null,
     agentModelId: agent?.modelId || null,
     agentVoiceId: agent?.voiceId || null,
@@ -1977,7 +2004,7 @@ function resolveProviderName(providerId) {
   if (!providerId) return 'anthropic'
   const providers = configStore.config?.providers || []
   const found = providers.find(p => p.id === providerId)
-  if (found) return found.alias || found.name || found.type || providerId
+  if (found) return configStore.getProviderDisplayName(found)
   return providerId
 }
 
@@ -2134,8 +2161,14 @@ function handleGlobalKeydown(e) {
     // the user's ESC reaches us. interrupt() checks whether there's a
     // streaming/waiting msg to interrupt.
     e.preventDefault()
-    interrupt(chatsStore.activeChatId)
+    onEscape()
   }
+}
+
+/** Escape steps back once: first the message counting down, then the running reply. */
+function onEscape() {
+  const chatId = chatsStore.activeChatId
+  if (!followUps.cancel(chatId)) interrupt(chatId)
 }
 
 function preventNav(e) {
@@ -2397,6 +2430,8 @@ defineExpose({ chatSidebarCollapsed, chatHeaderRef })
 </script>
 
 <style scoped>
+.chatgpt-usage-indicator { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-full); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.chatgpt-usage-indicator:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 /* ══════════════════════════════════════════════════════════════════════════
    CHATS PAGE — Premium Minimalist iOS-inspired Design
@@ -3138,68 +3173,6 @@ defineExpose({ chatSidebarCollapsed, chatHeaderRef })
 }
 
 /* ── Interrupt bar ──────────────────────────────────────────────────────── */
-.chat-interrupt-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.5rem 1.25rem;
-  background: #FFFBEB;
-  border-top: 1px solid #FDE68A;
-  flex-shrink: 0;
-  animation: interrupt-slide-in 0.15s ease-out;
-}
-@keyframes interrupt-slide-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.chat-interrupt-bar-content {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.chat-interrupt-bar-text {
-  font-size: var(--fs-small, 0.8125rem);
-  font-weight: 500;
-  color: #92400E;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chat-interrupt-bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  flex-shrink: 0;
-}
-.chat-interrupt-btn {
-  padding: 0.25rem 0.75rem;
-  border-radius: 0.5rem;
-  font-size: var(--fs-small, 0.8125rem);
-  font-weight: 600;
-  cursor: pointer;
-  border: none;
-  transition: background 0.15s, opacity 0.15s;
-  white-space: nowrap;
-}
-.chat-interrupt-btn--primary {
-  background: linear-gradient(135deg, #0F0F0F 0%, #1A1A1A 40%, #374151 100%);
-  color: #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.12);
-}
-.chat-interrupt-btn--primary:hover {
-  opacity: 0.9;
-}
-.chat-interrupt-btn--ghost {
-  background: transparent;
-  color: #6B7280;
-  border: 1px solid #D1D5DB;
-}
-.chat-interrupt-btn--ghost:hover {
-  background: #F3F4F6;
-  color: #374151;
-}
 
 /* ── Input area ─────────────────────────────────────────────────────────── */
 .chat-input-area {

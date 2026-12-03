@@ -18,6 +18,7 @@ vi.stubGlobal('window', {
 
 import { useConfigStore, PROVIDER_PRESETS } from '../config'
 import { storage } from '../../services/storage'
+import { en, zh } from '../../i18n'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -142,5 +143,44 @@ describe('configStore', () => {
         expect(typeof preset.defaultBaseURL).toBe('string')
       }
     })
+  })
+})
+
+it('creates separate OpenAI API and ChatGPT plan provider types', () => {
+  const store = useConfigStore()
+  const plan = store.createProvider('openai_chatgpt')
+  const api = store.createProvider('openai_official')
+  expect(plan.type).toBe('openai_chatgpt')
+  expect(api.type).toBe('openai_official')
+  expect(plan.settings.authBaseURL).toBe('https://auth.openai.com')
+  expect(plan.apiKey).toBe('')
+  expect(plan.model).toBe('')
+})
+
+describe('subscription providers', () => {
+  it('carry a note instead of a price badge', () => {
+    for (const type of ['openai_chatgpt']) {
+      expect(PROVIDER_PRESETS[type].freeInfo).toBeNull()
+      const key = PROVIDER_PRESETS[type].copyKey
+      for (const language of [en, zh]) {
+        expect(language[key].name).toBeTruthy()
+        expect(language[key].pickerNote).toBeTruthy()
+      }
+    }
+  })
+
+  it('are named in the app language, including ones saved under an older name', () => {
+    const store = useConfigStore()
+    const saved = { type: 'openai_chatgpt', name: 'ChatGPT Plan', alias: '' }
+    expect(store.getProviderDisplayName(saved)).toBe('ChatGPT subscription')
+    store.config.language = 'zh'
+    expect(store.getProviderDisplayName(saved)).toBe('ChatGPT 订阅')
+  })
+
+  it('keep an alias, and other providers keep their saved name', () => {
+    const store = useConfigStore()
+    store.config.language = 'zh'
+    expect(store.getProviderDisplayName({ type: 'openai_chatgpt', name: 'ChatGPT Plan', alias: 'Work' })).toBe('Work')
+    expect(store.getProviderDisplayName({ type: 'openai', name: 'Gateway' })).toBe('Gateway')
   })
 })

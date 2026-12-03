@@ -53,6 +53,7 @@ electron-compiled/
 # docs (local notes — not tracked, except README screenshots)
 docs/*
 !docs/screenshots/
+!docs/LANGFUSE.md
 
 # git worktrees (isolated workspaces)
 .worktrees/
@@ -93,3 +94,10 @@ __pycache__/
 
 .understand-anything/
 .understandignore
+
+# Local-only eval suites (built from private material) and their dashboard list: never commit
+evals/suites/*-local/
+evals/suites/index.local.js
+
+# Eval run outputs; each suite keeps its committed history records in its own folder
+evals/results/

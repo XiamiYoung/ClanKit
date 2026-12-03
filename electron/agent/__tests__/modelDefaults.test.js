@@ -20,6 +20,21 @@ describe('modelDefaults catalog lookup', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  it('looks up a Claude Code alias by the version the tool names', () => {
+    writeCatalog({ 'claude-opus-5-5': entry(1), 'claude-sonnet-5': entry(2), 'claude-sonnet-5-5': entry(3) })
+    const models = md.enrichModelsFromCatalog('claude_code', [
+      { id: 'default', name: 'Default (recommended)', description: 'Opus 5.5' },
+      { id: 'opus', name: 'Opus 5.5' },
+      { id: 'sonnet[1m]', name: 'Sonnet 5.5 (1M context)' },
+      { id: 'claude-sonnet-5', name: 'Sonnet 5' },
+      { id: 'haiku', name: 'Haiku' },
+      { id: 'opus', name: 'Sonnet 5.5' },
+    ], dir)
+
+    expect(models.map(model => model.context_length || null)).toEqual([1, 1, 3, 2, null, null])
+    expect(models[1].id).toBe('opus')
+  })
+
   it('reads the catalog from disk once for a whole batch of models', () => {
     writeCatalog({ 'qwen-max': entry(1000) })
     const read = vi.spyOn(fs, 'readFileSync')

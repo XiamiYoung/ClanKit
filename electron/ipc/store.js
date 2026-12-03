@@ -8,6 +8,7 @@ const { ipcMain } = require('electron')
 const { logger } = require('../logger')
 const ds = require('../lib/dataStore')
 const safeStorageHelper = require('../lib/safeStorageHelper')
+const { createSessionStore } = require('../agent/external/sessionStore')
 
 // Detect plaintext credentials on disk so first-startup-after-upgrade can
 // transparently re-write config.json in encrypted form. Idempotent — once all
@@ -19,6 +20,7 @@ function _hasPlaintextSensitiveFields(rawCfg) {
     if (p?.apiKey && !safeStorageHelper.isEncrypted(p.apiKey)) return true
   }
   if (rawCfg.smtp?.pass && !safeStorageHelper.isEncrypted(rawCfg.smtp.pass)) return true
+  if (rawCfg.langfuse?.secretKey && !safeStorageHelper.isEncrypted(rawCfg.langfuse.secretKey)) return true
   return false
 }
 
@@ -116,6 +118,7 @@ function register({ DEFAULT_CONFIG }) {
   ipcMain.handle('store:delete-chat', async (_, chatId) => {
     if (!chatId) return false
     _chatStore().deleteChat(chatId)
+    createSessionStore(ds.paths().DATA_DIR).removeChat(chatId)
     return true
   })
 
@@ -203,6 +206,10 @@ function register({ DEFAULT_CONFIG }) {
         dangerBlockList: (savedSandbox.dangerBlockList && savedSandbox.dangerBlockList.length > 0) ? savedSandbox.dangerBlockList : DEFAULT_CONFIG.sandboxConfig.dangerBlockList,
       },
     }
+    if (result.langfuse && typeof result.langfuse === 'object') {
+      result.langfuse = { ...result.langfuse }
+      delete result.langfuse.secretKey
+    }
     logger.info('store:get-config', { providersCount: result.providers?.length || 0, hasOpenRouterKey: providers.some(pp => pp.type === 'openrouter' && pp.apiKey), defaultProvider: result.defaultProvider })
     return result
   })
@@ -216,7 +223,15 @@ function register({ DEFAULT_CONFIG }) {
       providers: config.providers || existing.providers || [],
       smtp: { ...(existing.smtp || {}), ...(config.smtp || {}) },
     }
+    if (existing.langfuse || config.langfuse) {
+      merged.langfuse = { ...(existing.langfuse || {}), ...(config.langfuse || {}) }
+      const secretKey = config.langfuse?.secretKey
+      if (!secretKey || secretKey === '[REDACTED]') merged.langfuse.secretKey = existing.langfuse?.secretKey
+    }
     ds.writeJSON(p().CONFIG_FILE, merged)
+    if (Array.isArray(config.providers)) {
+      require('../lib/chatgptAuth').getChatgptAuth().prune(config.providers.map(provider => provider.id)).catch(err => logger.warn('ChatGPT credential cleanup failed', err.message))
+    }
     return true
   })
 

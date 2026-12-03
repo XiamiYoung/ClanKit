@@ -36,11 +36,14 @@ const I18N = {
 }
 
 const DEFAULT_SUMMARY_TIMEOUT_MS = 30000
+// An external tool has to start its program before it can answer.
+const EXTERNAL_SUMMARY_TIMEOUT_MS = 120000
 
 function _resolveSummaryTimeout(config) {
   const v = Number(config?.notifications?.summaryTimeoutMs)
   if (Number.isFinite(v) && v >= 5000 && v <= 120000) return v
-  return DEFAULT_SUMMARY_TIMEOUT_MS
+  const { externalUtility } = require('../agent/modelTasks/utility')
+  return externalUtility(config) ? EXTERNAL_SUMMARY_TIMEOUT_MS : DEFAULT_SUMMARY_TIMEOUT_MS
 }
 
 function _t(lang, key, vars = {}) {
@@ -92,8 +95,10 @@ async function aiSummarize(text, config, { timeoutMs = 10000, maxChars = 50 } = 
   try {
     const um = config?.utilityModel
     if (!um?.provider || !um?.model) return null
+    const { externalUtility, runExternalUtility } = require('../agent/modelTasks/utility')
+    const external = externalUtility(config)
     const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-    if (!providerCfg?.apiKey || !providerCfg?.baseURL) return null
+    if (!external && (!providerCfg?.apiKey || !providerCfg?.baseURL)) return null
 
     const input = String(text).slice(0, 1500)
     const systemPrompt = `You write ultra-short notification summaries.
@@ -104,6 +109,9 @@ Rules:
 - Prefer a concrete completed statement over fragments.`
 
     const callPromise = (async () => {
+      if (external) {
+        return (await runExternalUtility(config, { system: systemPrompt, prompt: `Summarize: ${input}`, timeoutMs })).trim()
+      }
       const isOpenAIStyle = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
       if (isOpenAIStyle) {
         const { OpenAIClient } = require('../agent/core/OpenAIClient')
@@ -320,6 +328,7 @@ module.exports = {
   hardTruncate,
   buildSummary,
   _t,
+  _resolveSummaryTimeout,
   // AI call (covered indirectly)
   aiSummarize,
   // Side-effectful

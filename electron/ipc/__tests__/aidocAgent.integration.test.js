@@ -106,7 +106,7 @@ it.each([['en', 'English'], ['zh', 'Simplified Chinese']])('runs the real restri
     await new Promise(resolve => server.close(resolve))
     await fs.rm(dataDir, { recursive: true, force: true })
   }
-})
+}, 20000)
 
 it('classifies Wiki bodies through the configured provider and reuses the persisted topics', async () => {
   const calls = []

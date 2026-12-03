@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
+import { tmpdir } from 'node:os'
 
-const { applyAnthropicPromptCaching } = require('../agentLoop')
+const { AgentLoop, applyAnthropicPromptCaching } = require('../agentLoop')
 
 const EPH = { type: 'ephemeral' }
 
@@ -194,4 +195,82 @@ describe('applyAnthropicPromptCaching', () => {
     }
     expect(count).toBe(3)
   })
+})
+
+it('sends cache breakpoints on the final Anthropic messages after pruning', async () => {
+  const loop = new AgentLoop({
+    provider: { type: 'anthropic', apiKey: 'test', baseURL: 'http://localhost:1', model: 'claude-test' },
+    modelContextWindow: 2500, // small enough that the old result has to be shortened
+    dataPath: tmpdir(),
+    aiDocEnabled: false,
+  })
+  const requests = []
+  loop.anthropicClient.getClient = () => ({
+    messages: {
+      stream(params) {
+        requests.push(params)
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'content_block_start', content_block: { type: 'text', text: '' } }
+            yield { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done' } }
+            yield { type: 'content_block_stop' }
+            yield { type: 'message_delta', delta: { stop_reason: 'end_turn' } }
+          },
+          async finalMessage() {
+            return { content: [{ type: 'text', text: 'Done' }], usage: { input_tokens: 1000, output_tokens: 1 } }
+          },
+        }
+      },
+    },
+  })
+  const longResult = 'sample '.repeat(800)
+  await loop.run([
+    { role: 'user', content: 'Run a tool' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call-1', name: 'read_sample', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: longResult }] },
+    { role: 'assistant', content: 'First response' },
+    { role: 'user', content: 'First follow-up' },
+    { role: 'assistant', content: 'Second response' },
+    { role: 'user', content: 'Second follow-up' },
+    { role: 'assistant', content: 'Most recent response' },
+    { role: 'user', content: 'Latest question' },
+  ], [], [], () => {})
+
+  expect(requests).toHaveLength(1)
+  const [request] = requests
+  expect(request.messages[2].content[0].content).toContain('[Tool result trimmed:')
+  expect(request.messages[2].content[0].content.length).toBeLessThan(longResult.length)
+  expect(request.messages.slice(-2)).toEqual([
+    { role: 'assistant', content: [{ type: 'text', text: 'Most recent response', cache_control: EPH }] },
+    { role: 'user', content: [{ type: 'text', text: 'Latest question', cache_control: EPH }] },
+  ])
+  expect(request.system[0].cache_control).toEqual(EPH)
+  expect(request.tools.at(-1).cache_control).toEqual(EPH)
+})
+
+it('leaves tool results to the provider for models with native compaction', async () => {
+  const loop = new AgentLoop({
+    provider: { type: 'anthropic', apiKey: 'test', baseURL: 'http://localhost:1', model: 'claude-opus-4-6' },
+    customModel: 'claude-opus-4-6', modelContextWindow: 2500, dataPath: tmpdir(), aiDocEnabled: false,
+  })
+  const requests = []
+  const stream = params => {
+    requests.push(params)
+    return {
+      async *[Symbol.asyncIterator]() { yield { type: 'message_delta', delta: { stop_reason: 'end_turn' } } },
+      async finalMessage() { return { content: [{ type: 'text', text: 'Done' }], usage: { input_tokens: 10, output_tokens: 1 } } },
+    }
+  }
+  loop.anthropicClient.getClient = () => ({ messages: { stream }, beta: { messages: { stream } } })
+  const longResult = 'sample '.repeat(800)
+  await loop.run([
+    { role: 'user', content: 'Run a tool' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'call-1', name: 'read_sample', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: longResult }] },
+    { role: 'assistant', content: 'one' }, { role: 'user', content: 'two' },
+    { role: 'assistant', content: 'three' }, { role: 'user', content: 'four' },
+    { role: 'assistant', content: 'five' }, { role: 'user', content: 'Latest question' },
+  ], [], [], () => {})
+
+  expect(requests[0].messages[2].content[0].content).toBe(longResult)
 })

@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import { storage } from '../services/storage'
 import { en, zh } from '../i18n'
-import { parseToolLogBlock, deduplicateToolSegments } from '../utils/parseToolLog'
+import { parseToolLogBlock, cleanupEchoedToolLog } from '../utils/parseToolLog'
 import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { PREVIEW_LIMITS, isLimitEnforced } from '../utils/guestLimits'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
@@ -237,26 +237,10 @@ export const useChatsStore = defineStore('chats', () => {
               continue
             }
             const textContent = segs.filter(s => s.type === 'text').map(s => s.content).join('')
-            if (!textContent.includes('[Tool execution log from this response:')) continue
-            const result = parseToolLogBlock(textContent)
-            if (!result) continue
-            const existingTools = segs.filter(s => s.type === 'tool' && !s._fromLog)
-            const uniqueParsed = deduplicateToolSegments(existingTools, result.parsedTools)
-            const newSegs = []
-            let textReplaced = false
-            for (const seg of segs) {
-              if (seg.type === 'text') {
-                if (!textReplaced) {
-                  if (result.cleanedText) newSegs.push({ type: 'text', content: result.cleanedText })
-                  textReplaced = true
-                }
-              } else {
-                newSegs.push(seg)
-              }
-            }
-            newSegs.push(...uniqueParsed)
-            msg.segments = newSegs
-            msg.content = result.cleanedText
+            const cleaned = cleanupEchoedToolLog(segs, textContent)
+            if (!cleaned) continue
+            msg.segments = cleaned.segments
+            msg.content = cleaned.content
           }
           if (full.contextMetrics) chat.contextMetrics = full.contextMetrics
           if (full.perAgentContextMetrics) chat.perAgentContextMetrics = full.perAgentContextMetrics
@@ -439,7 +423,7 @@ export const useChatsStore = defineStore('chats', () => {
       groupAgentOverrides: {},
       groupAudienceMode: 'auto',
       groupAudienceAgentIds: [],
-      workingPath: null,
+      workingPath: typeof options?.workingPath === 'string' ? options.workingPath.trim() || null : null,
       mode,
       useAiDoc: true,
       modeTransitions: [],
@@ -1328,7 +1312,7 @@ export const useChatsStore = defineStore('chats', () => {
           (msg.segments || []).some(s => {
             if (s.type === 'text') return !!s.content?.trim()
             if (s.type === 'tool') return s.output !== undefined
-            if (s.type === 'agent_step') return false
+            if (s.type === 'agent_step' || s.type === 'thinking') return false
             return true
           })
         if (!hasActivity) {
@@ -1367,7 +1351,7 @@ export const useChatsStore = defineStore('chats', () => {
             (m.segments || []).some(s => {
               if (s.type === 'text') return !!s.content?.trim()
               if (s.type === 'tool') return s.output !== undefined
-              if (s.type === 'agent_step') return false
+              if (s.type === 'agent_step' || s.type === 'thinking') return false
               return true
             }) ||
             !!m.planData ||
@@ -1398,7 +1382,15 @@ export const useChatsStore = defineStore('chats', () => {
       return
     }
 
-    if (chunk.type === 'text') {
+    if (chunk.type === 'media' && Array.isArray(chunk.files) && chunk.files.length) {
+      const msg = chat._imStreamingMsgId
+        ? chat.messages.find(m => m.id === chat._imStreamingMsgId)
+        : [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming && (!chunk.agentId || m.agentId === chunk.agentId))
+      if (msg) {
+        if (!msg.segments) msg.segments = []
+        msg.segments.push({ type: 'media', files: chunk.files.map(file => ({ ...file })) })
+      }
+    } else if (chunk.type === 'text') {
       chat.isThinking = false
       const msg = chat._imStreamingMsgId
         ? chat.messages.find(m => m.id === chat._imStreamingMsgId)
@@ -1424,6 +1416,19 @@ export const useChatsStore = defineStore('chats', () => {
       }
     } else if (chunk.type === 'context_update' && chunk.metrics) {
       chat.contextMetrics = mergeContextMetrics(chat.contextMetrics, chunk.metrics)
+      if (chunk.agentId) {
+        if (!chat.perAgentContextMetrics) chat.perAgentContextMetrics = {}
+        const previous = chat.perAgentContextMetrics[chunk.agentId]
+        chat.perAgentContextMetrics[chunk.agentId] = {
+          agentName: chunk.agentName || previous?.agentName || chunk.agentId,
+          ...mergeContextMetrics(previous, chunk.metrics),
+        }
+      }
+      const msg = [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming && (!chunk.agentId || m.agentId === chunk.agentId))
+      const input = (chunk.metrics.inputTokens || 0) + (chunk.metrics.cacheCreationInputTokens || 0)
+      if (msg && (input > 0 || (chunk.metrics.outputTokens || 0) > 0)) {
+        msg.tokenUsage = { input, output: chunk.metrics.outputTokens || 0 }
+      }
     } else if (chunk.type === 'agent_step') {
       const msg = [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming)
       if (msg) {
@@ -1555,7 +1560,11 @@ export const useChatsStore = defineStore('chats', () => {
     targetChat.isThinking = true
     const messages = (targetChat.messages || [])
       .filter(m => (m.role === 'user' && m.content) || (m.role === 'assistant' && !m.streaming && m.content))
-      .map(m => ({ role: m.role, content: m.content, _agentId: m.agentId || null, _userAgentId: m.userAgentId || null }))
+      .map(m => ({
+        role: m.role, content: m.content, _agentId: m.agentId || null, _userAgentId: m.userAgentId || null,
+        // External members are sent each user message once; the id tells them apart.
+        ...(m.role === 'user' && m.id ? { _messageId: m.id } : {}),
+      }))
       .filter(m => !!m.content)
 
     window.electronAPI.sendMessage({
@@ -1574,6 +1583,7 @@ export const useChatsStore = defineStore('chats', () => {
         maxAgentRounds: targetChat.maxAgentRounds ?? 10,
         mode: targetChat.mode || 'chat',
         chatWorkingPath: (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null,
+        externalWorkingPath: targetChat.workingPath || null,
         aiDocEnabled: isAiDocEnabledForChat(targetChat),
         modeTransitionPending: targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null,
         userAgentId: targetChat.userAgentId || null,

@@ -267,6 +267,22 @@ ShellTool.execute(toolCallId, params, signal, onUpdate)
 
 ---
 
+## Evaluation (golden evalset)
+
+Details: [`evals/README.md`](./evals/README.md).
+
+1. **Start Langfuse first.** The eval needs the local Langfuse stack (Docker Compose under Docker Desktop, address and keys in the `langfuse` section of the app's `config.json`). Check `http://localhost:3000/api/public/health` returns `OK`. If grading hangs, make sure the `clankit-langfuse-code-eval-invoke-1` container is running (`docker start clankit-langfuse-code-eval-invoke-1`).
+2. **Run the whole set** with a new batch name:
+   ```bash
+   node evals/run-suite.cjs golden <batch> [--provider ID] [--model MODEL]
+   ```
+   It calls real models (several minutes, costs tokens), so run it only when the user asks.
+3. **The results go into `evals/suites/golden/data/`.** The script downloads them from Langfuse when every suite has finished. If it stopped early, rerun the failed suites with the same `CLANKIT_EVAL_BATCH`, then run `./node_modules/electron/dist/electron.exe evals/dashboard/download.cjs golden <batch>`. A run is not finished until its snapshot is in that folder.
+4. **Ship the data with the code:** commit the new snapshot, `evals/suites/index.js` and the new `evals/suites/golden/runs/` records together. Never edit or delete older snapshots.
+5. View results by opening `evals/dashboard/index.html`; compare two batches in text with `node evals/tools/report.cjs <batch> <baseline-batch>`. Do not change cases or scoring between batches you want to compare.
+
+---
+
 ## UI/UX Design System
 
 > **Full specifications are in [`UI_DESIGN_SYSTEM.md`](./UI_DESIGN_SYSTEM.md).** Read that file for colors, typography, shadows, component patterns, responsive breakpoints, and config page layout.

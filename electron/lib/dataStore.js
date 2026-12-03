@@ -27,16 +27,29 @@ function _isConfigFile(file) {
   return _paths && file === _paths.CONFIG_FILE
 }
 
+function _decryptConfigSecret(value) {
+  const decrypted = safeStorageHelper.decryptString(value)
+  if (safeStorageHelper.isEncrypted(value) && !decrypted) {
+    const error = new Error('Cannot decrypt configuration credentials; refusing to load empty values. Check the Electron userData encryption context.')
+    error.code = 'CONFIG_CREDENTIAL_DECRYPT_FAILED'
+    throw error
+  }
+  return decrypted
+}
+
 function _decryptConfigSensitive(cfg) {
   if (!cfg || typeof cfg !== 'object') return cfg
   const out = { ...cfg }
   if (Array.isArray(cfg.providers)) {
     out.providers = cfg.providers.map(p => p && typeof p === 'object'
-      ? { ...p, apiKey: safeStorageHelper.decryptString(p.apiKey) }
+      ? { ...p, apiKey: _decryptConfigSecret(p.apiKey) }
       : p)
   }
   if (cfg.smtp && typeof cfg.smtp === 'object') {
-    out.smtp = { ...cfg.smtp, pass: safeStorageHelper.decryptString(cfg.smtp.pass) }
+    out.smtp = { ...cfg.smtp, pass: _decryptConfigSecret(cfg.smtp.pass) }
+  }
+  if (cfg.langfuse && typeof cfg.langfuse === 'object') {
+    out.langfuse = { ...cfg.langfuse, secretKey: _decryptConfigSecret(cfg.langfuse.secretKey) }
   }
   return out
 }
@@ -51,6 +64,9 @@ function _encryptConfigSensitive(cfg) {
   }
   if (cfg.smtp && typeof cfg.smtp === 'object') {
     out.smtp = { ...cfg.smtp, pass: safeStorageHelper.encryptString(cfg.smtp.pass) }
+  }
+  if (cfg.langfuse && typeof cfg.langfuse === 'object') {
+    out.langfuse = { ...cfg.langfuse, secretKey: safeStorageHelper.encryptString(cfg.langfuse.secretKey) }
   }
   return out
 }
@@ -136,7 +152,9 @@ function readJSON(file, fallback) {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'))
       return _isConfigFile(file) ? _decryptConfigSensitive(data) : data
     }
-  } catch {}
+  } catch (error) {
+    if (error.code === 'CONFIG_CREDENTIAL_DECRYPT_FAILED') throw error
+  }
   return fallback
 }
 
@@ -173,7 +191,8 @@ async function readJSONAsync(file, fallback) {
     const raw = await fs.promises.readFile(file, 'utf8')
     const data = JSON.parse(raw)
     return _isConfigFile(file) ? _decryptConfigSensitive(data) : data
-  } catch {
+  } catch (error) {
+    if (error.code === 'CONFIG_CREDENTIAL_DECRYPT_FAILED') throw error
     return fallback
   }
 }

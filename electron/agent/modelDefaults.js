@@ -233,6 +233,7 @@ function getAllChatModelEntries(dataDir) {
 // Map ClanKit provider type → litellm_provider name
 const PROVIDER_TO_LITELLM = {
   openai_official: 'openai',
+  openai_chatgpt: 'openai',
   anthropic: 'anthropic',
   deepseek: 'deepseek',
   qwen: 'dashscope',
@@ -456,6 +457,20 @@ function lookupModelCatalog(modelId, providerType, dataDir) {
   return empty
 }
 
+// Claude Code lists aliases such as "opus"; the version they stand for is only in the label.
+const CLAUDE_ALIAS = /^(default|opus|sonnet|haiku|fable)(\[1m\])?$/
+const CLAUDE_VERSION = /\b(Opus|Sonnet|Haiku|Fable) (\d+)(?:\.(\d+))?/
+
+/** The id a model is listed under in the catalog. */
+function catalogId(providerType, model) {
+  const alias = providerType === 'claude_code' && CLAUDE_ALIAS.exec(model.id)?.[1]
+  if (!alias) return model.id
+  // The default entry names its model in the description.
+  const named = CLAUDE_VERSION.exec((alias === 'default' ? model.description : model.name) || '')
+  if (!named || (alias !== 'default' && named[1].toLowerCase() !== alias)) return null
+  return ['claude', named[1].toLowerCase(), named[2], named[3]].filter(Boolean).join('-')
+}
+
 /**
  * Enrich an array of {id, name, context_length?, max_output_tokens?} entries
  * with missing fields pulled from the litellm catalog. Mutates and returns the array.
@@ -495,7 +510,7 @@ function enrichModelsFromCatalog(providerType, models, dataDir) {
       m.input_cost_per_token == null || m.output_cost_per_token == null
     if (!needsEnrich) continue
 
-    const hit = lookupModelCatalog(m.id, providerType, dataDir)
+    const hit = lookupModelCatalog(catalogId(providerType, m), providerType, dataDir)
     if (!m.context_length && hit.context_length) {
       m.context_length = hit.context_length
       m.contextSource  = 'catalog'

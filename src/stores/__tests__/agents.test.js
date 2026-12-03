@@ -255,3 +255,18 @@ describe('agentsStore', () => {
     })
   })
 })
+
+describe('first-run model of the built-in assistant', () => {
+  it('follows the external tool default instead of the utility model', async () => {
+    setActivePinia(createPinia())
+    storage.getAgents.mockResolvedValue(emptyStore())
+    const store = useAgentsStore()
+    await store.loadAgents()
+    const assistant = () => store.systemAgents.find(a => a.id === BUILTIN_SYSTEM_AGENT_ID)
+    await store.applyWizardCapabilitiesToBuiltins({ providerId: 'tool-1', modelId: 'haiku' })
+    expect(assistant().modelId).toBe('haiku')
+    await store.applyWizardCapabilitiesToBuiltins({ providerId: 'tool-1', modelId: null })
+    expect(assistant().providerId).toBe('tool-1')
+    expect(assistant().modelId).toBeNull()
+  })
+})

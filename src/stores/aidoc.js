@@ -179,9 +179,8 @@ export const useAiDocStore = defineStore('aidoc', () => {
     await read('getWikiPages', wikiPages, { field: 'pages' })
   }
 
-  // Classification only runs when the user asks for it. Without `force` only new, changed or
-  // unfinished articles are classified.
-  async function reclassifyWikiPages(force = false) {
+  // Without `force` only new, changed or unfinished articles are classified.
+  async function reclassifyWikiPages(force = false, { preserveResult = false } = {}) {
     const api = window.electronAPI?.aidoc
     if (!api?.categorizeWikiPages || wikiTopicsLoading.value || ingesting.value || updating.value) return
     const current = generation
@@ -190,14 +189,17 @@ export const useAiDocStore = defineStore('aidoc', () => {
     wikiTopicsLoading.value = reclassifying.value = true
     reclassifyPercent.value = 0
     ingestDialogVisible.value = false
-    ingestPlan.value = ingestResult.value = wikiReclassification.value = null
+    if (!preserveResult) ingestResult.value = null
+    wikiReclassification.value = null
     let unsubscribeProgress
     try {
       unsubscribeProgress = api.onWikiCategorizeProgress?.(event => {
         if (current !== generation || event.requestId !== requestId || !event.total) return
         reclassifyPercent.value = Math.min(Math.floor((event.done / event.total) * 100), 99)
       })
-      const result = await api.categorizeWikiPages({ root, force: force === true, requestId })
+      const choice = ingestModel.value
+      const result = await api.categorizeWikiPages({ root, force: force === true, requestId,
+        ...(choice?.providerId && choice.model?.trim() ? { providerId: choice.providerId, model: choice.model.trim() } : {}) })
       if (current !== generation) return
       if (!result.success) {
         wikiReclassification.value = { error: result.code || 'topicClassificationFailed' }
@@ -289,13 +291,12 @@ export const useAiDocStore = defineStore('aidoc', () => {
         return
       }
       // With nothing pending for the selection the dialog still opens when another language has work to add.
+      ingestPlan.value = { ...result, force, rels }
+      ingestLanguages.value = [...(result.languages?.selected || [])]
+      const kept = result.providers?.some(provider => provider.id === ingestModel.value.providerId)
+      if (!kept && result.selected) ingestModel.value = { ...result.selected }
       if (result.sources.length || result.removed?.length || result.languages?.otherWork) {
-        ingestPlan.value = { ...result, force, rels }
-        ingestLanguages.value = [...(result.languages?.selected || [])]
         ingestDialogVisible.value = true
-        // Keep an in-session choice while its provider is still offered; otherwise use the remembered one.
-        const kept = result.providers?.some(provider => provider.id === ingestModel.value.providerId)
-        if (!kept && result.selected) ingestModel.value = { ...result.selected }
       } else {
         ingestNothing.value = true
         if (rels === undefined && !force) ingestDialogVisible.value = true
@@ -327,6 +328,7 @@ export const useAiDocStore = defineStore('aidoc', () => {
         ingestPlan.value = {
           ...ingestPlan.value, sources: result.sources, removed: result.removed, overflow: result.overflow, languages: result.languages,
         }
+        ingestNothing.value = !(result.sources.length || result.removed?.length || result.languages?.otherWork)
       }
     } catch (err) {
       if (current === generation && latest === planRequest) describeError({ error: err.message }, ingestError, ingestErrorKey)
@@ -376,6 +378,7 @@ export const useAiDocStore = defineStore('aidoc', () => {
   // Completion of a run started before a renderer reload; there is no invoke promise to await.
   async function finishRestoredIngest(event) {
     const id = event.requestId
+    const current = generation
     if (finishingIngestId === id) return
     finishingIngestId = id
     if (event.error) describeError({}, ingestError, ingestErrorKey)
@@ -391,6 +394,9 @@ export const useAiDocStore = defineStore('aidoc', () => {
       finishingIngestId = null
       endIngest(id)
       releaseIfDisposed()
+    }
+    if (!event.error && !event.summary?.stopped && !event.summary?.aborted && current === generation) {
+      await reclassifyWikiPages(false, { preserveResult: true })
     }
   }
 
@@ -419,9 +425,13 @@ export const useAiDocStore = defineStore('aidoc', () => {
     const api = window.electronAPI?.aidoc
     const plan = ingestPlan.value
     if (!api?.runIngest || ingesting.value || updating.value || wikiTopicsLoading.value || ingestPlanLoading.value || !plan) return
+    const current = generation
     const hasSources = plan.sources.length > 0
-    const reconcileRemoved = plan.rels === undefined && !plan.force && Boolean(plan.removed?.length)
-    if (!hasSources && !reconcileRemoved) return
+    const reconcileRemoved = plan.rels === undefined && !plan.force
+    if (!hasSources && !reconcileRemoved) {
+      if (plan.providerReady || (ingestModel.value.providerId && ingestModel.value.model?.trim())) await reclassifyWikiPages()
+      return
+    }
     if (hasSources && (!plan.providerReady || plan.languages && !ingestLanguages.value.length)) return
     const id = globalThis.crypto.randomUUID()
     ingestRequestId.value = id
@@ -432,6 +442,7 @@ export const useAiDocStore = defineStore('aidoc', () => {
     resetPercent()
     ingestError.value = ingestErrorKey.value = ''
     let busy = false
+    let classifyAfter = false
     try {
       ensureIngestListener()
       const result = await api.runIngest({
@@ -456,6 +467,7 @@ export const useAiDocStore = defineStore('aidoc', () => {
       const remaining = Math.max(0, plan.sources.length - result.done.length - failedSources) + overflow + (result.remainingRemoved || 0)
       ingestResult.value = { ...result, overflow, remaining }
       await refreshAfterIngest()
+      classifyAfter = !result.stopped && !result.aborted && (hasSources || plan.providerReady || Boolean(ingestModel.value.providerId && ingestModel.value.model?.trim()))
     } catch (err) {
       if (id === ingestRequestId.value) {
         describeError({ error: err.message }, ingestError, ingestErrorKey)
@@ -467,6 +479,7 @@ export const useAiDocStore = defineStore('aidoc', () => {
     }
     // Another run owns the backend lock; follow it instead of reporting an error.
     if (busy) await restoreIngestStatus()
+    else if (classifyAfter && current === generation) await reclassifyWikiPages(false, { preserveResult: true })
   }
 
   function openIngestResult() {

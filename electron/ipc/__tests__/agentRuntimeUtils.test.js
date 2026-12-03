@@ -27,6 +27,8 @@ afterAll(() => {
 // Dynamic import AFTER mutating the singletons so any load-time captures
 // inside the CUT see the stubs.
 const {
+  isProviderActive,
+  isOpenAICompatibleProvider,
   applyProviderCredsToConfig,
   buildHeuristicSequentialDispatch,
   normalizeLoopConfig,
@@ -129,5 +131,16 @@ describe('agentRuntimeUtils regressions', () => {
     expect(cfg.openaiBaseURL).toBe('https://api.deepseek.com')
     expect(cfg._directAuth).toBe(true)
     expect(cfg.defaultProvider).toBe('openai')
+  })
+})
+
+describe('provider resolution', () => {
+  it('rejects a deleted explicit provider without falling back to Anthropic', () => {
+    mockReadAgentsCompat.mockReturnValue({ agents: { items: [{ id: 'missing-agent', providerId: 'deleted-subscription', modelId: 'claude-x' }] } })
+    const cfg = { providers: [{ id: 'a', type: 'anthropic', apiKey: 'paid-key', baseURL: 'https://example.test' }], apiKey: 'paid-key' }
+    const result = normalizeLoopConfig(cfg, 'missing-agent')
+    expect(validateLoopConfig(result)).toBeTruthy()
+    expect(result.apiKey).toBeUndefined()
+    expect(result.openaiApiKey).toBeUndefined()
   })
 })

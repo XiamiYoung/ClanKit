@@ -2,7 +2,7 @@ import { ref, reactive } from 'vue'
 import { useChatsStore } from '../stores/chats'
 import { useAgentsStore } from '../stores/agents'
 import { v4 as uuidv4 } from 'uuid'
-import { parseToolLogBlock, deduplicateToolSegments } from '../utils/parseToolLog'
+import { cleanupEchoedToolLog } from '../utils/parseToolLog'
 import { mergeContextMetrics } from '../utils/contextMetricsMerge'
 import { useI18n } from '../i18n/useI18n'
 
@@ -15,12 +15,15 @@ import { useI18n } from '../i18n/useI18n'
  * @param {Function} deps.dbg                   - dbg(msg, level) debug logger
  * @param {Function} deps._fireGroupAgentsDirect - internal group-agent fire function
  */
+import { buildAttachmentMeta } from '../utils/chatSendPayload.mjs'
+
 export function useChunkHandler({
   scrollToBottom,
   dbg,
   _fireGroupAgentsDirect,
   stickyTarget,
   stopStreamingTimer,
+  getFollowUps,
 } = {}) {
   const chatsStore = useChatsStore()
   const agentsStore = useAgentsStore()
@@ -57,6 +60,7 @@ export function useChunkHandler({
   let streamingTimer = null
   const collaborationCancelled = ref(false)
   const runningAgentKeys = reactive(new Set()) // "chatId:agentId" — tracks which agents are currently running
+  const steerableKeys = reactive(new Set()) // running external members that accept a message mid-reply
   const isInCollaborationLoop = ref(false)    // true while triggerAgentCollaboration is executing
 
   // Helper: get or create last text segment for a chat
@@ -71,6 +75,16 @@ export function useChunkHandler({
     return seg
   }
 
+  // Thoughts are shown apart from the reply and never become part of its text.
+  function thinkingSeg(routeKey) {
+    const segments = perChatStreamingSegments.get(routeKey) || []
+    if (segments.at(-1)?.type === 'thinking') return segments.at(-1)
+    const seg = { type: 'thinking', content: '' }
+    segments.push(seg)
+    perChatStreamingSegments.set(routeKey, segments)
+    return seg
+  }
+
   // Helper: find last tool segment (waiting for result) for a chat
   function lastToolSeg(chatId) {
     const segments = perChatStreamingSegments.get(chatId) || []
@@ -78,6 +92,14 @@ export function useChunkHandler({
       if (segments[i].type === 'tool' && segments[i].output === undefined) return segments[i]
     }
     return null
+  }
+
+  function matchingToolSeg(routeKey, { toolCallId, name }) {
+    const pending = (perChatStreamingSegments.get(routeKey) || [])
+      .filter(s => s.type === 'tool' && s.output === undefined)
+    if (toolCallId) return pending.findLast(s => s.toolCallId === toolCallId)
+    const legacyMatches = pending.filter(s => s.name === name)
+    return legacyMatches.length === 1 ? legacyMatches[0] : undefined
   }
 
   // Helper: push segments to the live streaming message for a chat or agent
@@ -127,6 +149,55 @@ export function useChunkHandler({
     dbg(`waitForAgentEnd timed out after ${timeoutMs}ms — proceeding with potentially incomplete messages`, 'warn')
   }
 
+  /**
+   * A member read messages the user added. Its bubble ends here, the messages follow, and the rest
+   * of the reply goes into a new bubble below them. Unfinished tools and open permission requests
+   * continue in the new one, where their results will arrive.
+   */
+  function splitReply(chat, agentId, items) {
+    const key = `${chat.id}:${agentId}`
+    const msgId = perChatStreamingMsgId.get(key)
+    const msg = chat.messages.find(m => m.id === msgId)
+    let now = Date.now()
+    const added = items.map(item => ({
+      id: item.id, role: 'user', content: item.text, steered: true,
+      ...(chat.userAgentId ? { userAgentId: chat.userAgentId } : {}),
+      ...(item.attachments?.length ? { attachments: buildAttachmentMeta(item.attachments) } : {}),
+      ...(Object.keys(item.longBlobs || {}).length ? { longBlobs: item.longBlobs } : {}),
+    }))
+    const push = message => {
+      now += 1
+      chat.messages.push({ ...message, timestamp: now, createdAt: now })
+    }
+    if (!msg) return added.forEach(push)
+
+    // A permission request may already be answered on the bubble itself.
+    const answered = s => msg.segments?.find(live => live.type === 'permission' && live.blockId === s.blockId && live.status !== 'pending')
+    const segments = (perChatStreamingSegments.get(key) || [])
+      .map(s => (s.type === 'permission' && answered(s) ? Object.assign(s, { status: answered(s).status }) : s))
+    const open = s => (s.type === 'tool' && s.output === undefined) || (s.type === 'permission' && s.status === 'pending')
+    const done = segments.filter(s => !open(s))
+    const carried = segments.filter(open)
+    const said = done.some(s => !['agent_step', 'thinking'].includes(s.type) && (s.type !== 'text' || s.content?.trim()))
+    if (said) {
+      msg.segments = done.map(s => ({ ...s }))
+      msg.content = done.filter(s => s.type === 'text').map(s => s.content).join('')
+      msg.streaming = false
+      msg.timestamp = now
+      if (msg.streamingStartedAt) msg.durationMs = now - msg.streamingStartedAt
+    } else {
+      chat.messages.splice(chat.messages.indexOf(msg), 1)
+    }
+    added.forEach(push)
+    const id = said ? uuidv4() : msgId
+    push({
+      id, role: 'assistant', content: '', agentId, agentName: msg.agentName, streaming: true,
+      streamingStartedAt: said ? now : msg.streamingStartedAt, segments: carried.map(s => ({ ...s })),
+    })
+    perChatStreamingMsgId.set(key, id)
+    perChatStreamingSegments.set(key, carried)
+  }
+
   async function handleChunk(cId, chunk) {
     // Sub-agent chunks are tagged with `subagentId` by SubAgentManager so the
     // renderer can keep them OUT of the parent agent's msg.content. Dropping
@@ -140,7 +211,8 @@ export function useChunkHandler({
     // A future iteration can render sub-agent activity in a nested folded
     // panel; for now, drop them silently. The full subagent text is still
     // returned to the parent agent's tool_result for downstream reasoning.
-    if (chunk && chunk.subagentId) {
+    // Permission requests pass: the sub-agent waits until the user answers.
+    if (chunk && chunk.subagentId && chunk.type !== 'permission_request') {
       return
     }
 
@@ -166,6 +238,35 @@ export function useChunkHandler({
 
     const targetChat = chatsStore.chats.find(c => c.id === cId)
     if (!targetChat || !targetChat.messages) return
+
+    if (chunk.type === 'external_session_notice') {
+      const keys = { rebuilt: 'externalSessionRebuilt', retry: 'externalDeliveryRetry', unconfirmed: 'externalDeliveryUnconfirmed', missing: 'externalDeliveryMissing', summarized: 'externalHistorySummarized', summary_failed: 'externalHistorySummaryFailed' }
+      if (keys[chunk.kind]) {
+        const now = Date.now()
+        const content = t(`chats.${keys[chunk.kind]}`, { name: chunk.agentName })
+        targetChat.messages.push({ id: uuidv4(), role: 'system', content: chunk.detail ? `${content} (${chunk.detail})` : content, timestamp: now, createdAt: now })
+        scrollToBottom(false, cId)
+      }
+      return
+    }
+
+    // An external member says whether a message can be added to the reply it is working on.
+    if (chunk.type === 'steering_support') {
+      const key = `${cId}:${chunk.agentId}`
+      if (chunk.supported) steerableKeys.add(key)
+      else steerableKeys.delete(key)
+      return
+    }
+
+    if (chunk.type === 'steer_applied') {
+      const taken = getFollowUps?.()?.takeApplied(cId, chunk.agentId, chunk.messageIds)
+      if (taken?.matched) {
+        splitReply(targetChat, chunk.agentId, taken.items)
+        chatsStore.persist?.()
+        scrollToBottom(false, cId)
+      }
+      return
+    }
 
     // ── Group chat: agent_start / agent_end bracket each agent's response ──
     if (chunk.type === 'agent_start') {
@@ -210,6 +311,7 @@ export function useChunkHandler({
         createdAt: startedAt,
         streaming: true,
         streamingStartedAt: startedAt,
+        externalCompaction: !!chunk.externalCompaction,
         agentId: chunk.agentId,
         agentName: chunk.agentName,
         segments: []
@@ -228,6 +330,7 @@ export function useChunkHandler({
         if (errMsg) {
           errMsg.errorDetail = chunk.error
           errMsg.errorCode = chunk.errorCode || 'unknown'
+          errMsg.resetsAt = chunk.resetsAt ?? null
         }
       }
       dbg(`agent_error: [${chunk.errorCode}] ${chunk.agentName}`, 'error')
@@ -236,6 +339,7 @@ export function useChunkHandler({
 
     if (chunk.type === 'agent_end') {
       const agentKey = `${cId}:${chunk.agentId}`
+      steerableKeys.delete(agentKey)
       const msgId = perChatStreamingMsgId.get(agentKey)
       if (msgId) {
         const msg = targetChat.messages.find(m => m.id === msgId)
@@ -257,31 +361,11 @@ export function useChunkHandler({
             })
             msg.content = finalSegs.filter(s => s.type === 'text').map(s => s.content).join('')
           }
-          // ── Post-processing: parse tool execution log text into tool segments ──
-          // DeepSeek and some OpenAI-compatible models echo the buildToolLog() text
-          // as part of their streamed response. Detect and convert to real tool segments.
-          const toolLogResult = parseToolLogBlock(msg.content)
-          if (toolLogResult) {
-            const existingTools = msg.segments.filter(s => s.type === 'tool' && !s._fromLog)
-            const uniqueParsed = deduplicateToolSegments(existingTools, toolLogResult.parsedTools)
-            // Rebuild segments: replace text content, keep non-text segs, append parsed tools
-            const newSegs = []
-            let textReplaced = false
-            for (const seg of msg.segments) {
-              if (seg.type === 'text') {
-                if (!textReplaced) {
-                  if (toolLogResult.cleanedText) {
-                    newSegs.push({ type: 'text', content: toolLogResult.cleanedText })
-                  }
-                  textReplaced = true
-                }
-              } else {
-                newSegs.push(seg)
-              }
-            }
-            newSegs.push(...uniqueParsed)
-            msg.segments = newSegs
-            msg.content = toolLogResult.cleanedText
+          // A tool record written as text (some models copy the format) was never executed.
+          const cleanedLog = cleanupEchoedToolLog(msg.segments || [], msg.content)
+          if (cleanedLog) {
+            msg.segments = cleanedLog.segments
+            msg.content = cleanedLog.content
           }
 
           // Strip tool result echo: if a text segment after a tool segment
@@ -319,7 +403,7 @@ export function useChunkHandler({
             (msg.segments || []).some(s => {
               if (s.type === 'text') return !!s.content?.trim()
               if (s.type === 'tool') return s.output !== undefined
-              if (s.type === 'agent_step') return false
+              if (s.type === 'agent_step' || s.type === 'thinking') return false
               return true
             })
           if (!hasActivity && !msg.errorDetail) {
@@ -414,6 +498,7 @@ export function useChunkHandler({
       perChatStreamingSegments.delete(agentKey)
       runningAgentKeys.delete(agentKey)
       dbg(`agent_end: ${chunk.agentName}`, 'info')
+      getFollowUps?.()?.onAgentEnd(cId, chunk.agentId)
       scrollToBottom(false, cId)
 
       // Check if ALL agents for this chat are now idle — if so, clear isRunning.
@@ -437,7 +522,22 @@ export function useChunkHandler({
     // For group chat chunks tagged with agentId, route to the right agent's streaming message
     const routeKey = chunk.agentId ? `${cId}:${chunk.agentId}` : cId
 
-    if (chunk.type === 'text') {
+    const statusMessage = targetChat.messages?.find(m => m.id === perChatStreamingMsgId.get(routeKey))
+    if (chunk.type === 'external_status' && statusMessage) {
+      statusMessage.externalStatus = { title: chunk.title, details: chunk.details }
+      return
+    }
+    if (statusMessage && ['text', 'thinking', 'tool_call', 'agent_end'].includes(chunk.type)) statusMessage.externalStatus = null
+
+    if (chunk.type === 'media') {
+      if (perChatStreamingMsgId.has(routeKey) && Array.isArray(chunk.files) && chunk.files.length) {
+        const segments = perChatStreamingSegments.get(routeKey) || []
+        segments.push({ type: 'media', files: chunk.files.map(file => ({ ...file })) })
+        perChatStreamingSegments.set(routeKey, segments)
+        flushSegments(routeKey)
+        scrollToBottom(false, cId)
+      }
+    } else if (chunk.type === 'text') {
       const hasMsgId = perChatStreamingMsgId.has(routeKey)
       if (!hasMsgId) {
       }
@@ -487,11 +587,7 @@ export function useChunkHandler({
       scrollToBottom(false, cId)
     } else if (chunk.type === 'tool_result') {
       dbg(`tool_result: ${chunk.name} result=${JSON.stringify(chunk.result).slice(0,80)}`, 'warn')
-      if (targetChat) {
-        targetChat.isCallingTool = false
-        targetChat.currentToolCall = null
-      }
-      const toolSeg = lastToolSeg(routeKey)
+      const toolSeg = matchingToolSeg(routeKey, chunk)
       const outputText = typeof chunk.result === 'string' ? chunk.result : JSON.stringify(chunk.result, null, 2)
       // Detect a tool error from any of: (1) explicit isError flag carried
       // through messageConverter.uiResult, (2) the BaseTool._err text prefix
@@ -504,14 +600,18 @@ export function useChunkHandler({
       if (toolSeg) {
         toolSeg.output = outputText
         if (isError) toolSeg.isError = true
-        if (chunk.toolCallId && !toolSeg.toolCallId) toolSeg.toolCallId = chunk.toolCallId
       } else if (chunk.name) {
-        // No pending tool seg — this result arrived out-of-band (e.g. subagent auto todo update).
-        // Append a fully-formed tool segment so the todo panel and tool list stay up to date.
+        // Keep standalone results without attaching them to an unrelated call.
         const segments = perChatStreamingSegments.get(routeKey) || []
         segments.push({ type: 'tool', name: chunk.name, input: chunk.input ?? {}, output: outputText, ...(isError ? { isError: true } : {}), toolCallId: chunk.toolCallId || null })
         perChatStreamingSegments.set(routeKey, segments)
       }
+      const stillPending = lastToolSeg(routeKey) || [...runningAgentKeys]
+        .filter(key => key.startsWith(cId + ':'))
+        .map(lastToolSeg)
+        .find(Boolean)
+      targetChat.isCallingTool = !!stillPending
+      targetChat.currentToolCall = stillPending?.name || null
       // Images — push a single inline image segment (deduplicated)
       if (chunk.images && chunk.images.length > 0) {
         const seen = new Set()
@@ -533,7 +633,7 @@ export function useChunkHandler({
       // Live streaming output from a running tool (e.g. shell stdout/stderr)
       // Defense in depth: skip stale chunks after user stopped the agent
       if (collaborationCancelled.value || !targetChat.isRunning) return
-      const toolSeg = lastToolSeg(routeKey)
+      const toolSeg = matchingToolSeg(routeKey, chunk)
       if (toolSeg) {
         toolSeg.streamingOutput = (toolSeg.streamingOutput || '') + (chunk.text || '')
         flushSegments(routeKey)
@@ -547,6 +647,7 @@ export function useChunkHandler({
         toolName: chunk.toolName,
         command: chunk.command,
         toolInput: chunk.toolInput,
+        ...(chunk.options?.length ? { options: chunk.options } : {}),
         chatId: cId,
         status: 'pending',
       })
@@ -607,9 +708,16 @@ export function useChunkHandler({
       dbg(`context: ${chunk.metrics?.percentage ?? 0}% used (${chunk.metrics?.inputTokens ?? 0} in / ${chunk.metrics?.outputTokens ?? 0} out) compactions=${chunk.metrics?.compactionCount ?? 0}`, 'info')
     } else if (chunk.type === 'thinking_start') {
       targetChat.isThinking = true
+      // A further thought block starts its own paragraph.
+      const last = perChatStreamingSegments.get(routeKey)?.at(-1)
+      if (last?.type === 'thinking' && last.content) last.content += '\n\n'
       dbg('thinking started…', 'info')
     } else if (chunk.type === 'thinking') {
-      dbg(`thinking: ${chunk.text?.slice(0,60) ?? ''}…`, 'chunk')
+      if (chunk.text && perChatStreamingMsgId.has(routeKey)) {
+        thinkingSeg(routeKey).content += chunk.text
+        flushSegments(routeKey)
+        scrollToBottom(false, cId)
+      }
     } else if (chunk.type === 'compaction') {
       dbg(`compaction: ${chunk.message || 'context compacted'}`, 'warn')
     } else if (chunk.type === 'compaction_applied') {
@@ -620,6 +728,18 @@ export function useChunkHandler({
       // so the banner can tell the user which agent got compacted.
       dbg(`compaction_applied: kind=${chunk.kind || 'auto'}${chunk.agentName ? ' agent=' + chunk.agentName : ''}`, 'warn')
       if (targetChat?.messages) {
+        if (chunk.kind === 'manual' && chunk.summary) {
+          const checkpoint = {
+            timestamp: Date.now(),
+            compaction: true,
+            hidden: true,
+            _compactionAgentId: chunk.agentId || null,
+          }
+          targetChat.messages.push(
+            { ...checkpoint, id: uuidv4(), role: 'user', content: '[Context compaction requested]' },
+            { ...checkpoint, id: uuidv4(), role: 'assistant', content: chunk.summary }
+          )
+        }
         targetChat.messages.push({
           id: uuidv4(),
           role: 'system',
@@ -627,6 +747,7 @@ export function useChunkHandler({
           createdAt: Date.now(),
           compaction: true,
           compactionKind: chunk.kind || 'auto',
+          ...(chunk.summary ? { _compactionAgentId: chunk.agentId || null } : {}),
           agentId:   chunk.agentId   || null,
           agentName: chunk.agentName || null,
           tokensBefore: chunk.tokensBefore || 0,
@@ -720,6 +841,7 @@ export function useChunkHandler({
       scrollToBottom(false, cId)
 
     } else if (chunk.type === 'send_message_complete' || chunk.type === 'send_message_error') {
+      for (const key of [...steerableKeys]) if (key.startsWith(`${cId}:`)) steerableKeys.delete(key)
       // Node.js orchestration finished — do final cleanup for both single and group paths.
       // Remove any stale waiting indicator (may survive if agent_start never fired, e.g. on stop or error)
       if (targetChat?.messages) {
@@ -825,7 +947,7 @@ export function useChunkHandler({
       scrollToBottom(false, cId)
       dbg(`send_message_complete for ${cId}`, 'info')
 
-      // (queue system removed — interrupt & steer replaces queuing)
+      getFollowUps?.()?.onTurnEnd(cId)
     }
   }
 
@@ -839,6 +961,7 @@ export function useChunkHandler({
     streamingSeconds,
     collaborationCancelled,
     runningAgentKeys,
+    steerableKeys,
     isInCollaborationLoop,
     lastTextSeg,
     lastToolSeg,

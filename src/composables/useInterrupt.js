@@ -31,6 +31,7 @@ import { useChatsStore } from '../stores/chats'
  * @param {Ref<boolean>} opts.collaborationCancelled
  * @param {Ref<boolean>} opts.isInCollaborationLoop
  * @param {Set}          opts.runningAgentKeys
+ * @param {Object}  [opts.followUps]  messages still waiting to be read; stopping returns them
  */
 export function useInterrupt({
   chatId,
@@ -40,6 +41,7 @@ export function useInterrupt({
   collaborationCancelled,
   isInCollaborationLoop,
   runningAgentKeys,
+  followUps,
 }) {
   const chatsStore = useChatsStore()
 
@@ -57,7 +59,7 @@ export function useInterrupt({
     return (msg.segments || []).some(s => {
       if (s.type === 'text') return !!s.content?.trim()
       if (s.type === 'tool') return s.output !== undefined
-      if (s.type === 'agent_step') return false
+      if (s.type === 'agent_step' || s.type === 'thinking') return false
       return true // image, permission, etc.
     })
   }
@@ -123,6 +125,12 @@ export function useInterrupt({
     )
     if (pendingMsgs.length === 0) return
 
+    if (pendingMsgs.every(m => m.externalCompaction)) {
+      _busy = true
+      try { await _stopAgent(cid) } finally { _busy = false }
+      return
+    }
+
     _busy = true
 
     // anyActivity must cover the WHOLE turn, not just msgs still streaming.
@@ -133,10 +141,12 @@ export function useInterrupt({
     // Cindy already produced output earlier in this same turn. Look at every
     // assistant msg since the last user msg; if any of them has any content,
     // we are NOT in the "recall" branch.
-    const lastUserIdx = chat.messages.map(m => m.role).lastIndexOf('user')
+    // A message steered into a running reply belongs to the turn, it does not start one.
+    const lastUserIdx = chat.messages.map(m => (m.steered ? 'steered' : m.role)).lastIndexOf('user')
     const turnSlice = lastUserIdx === -1 ? chat.messages : chat.messages.slice(lastUserIdx + 1)
+    // A turn the user has already added to is not recalled either.
     const anyActivity = turnSlice.some(
-      m => m.role === 'assistant' && !m.isWaitingIndicator && _hasActivity(m)
+      m => m.steered || (m.role === 'assistant' && !m.isWaitingIndicator && _hasActivity(m))
     )
 
     // Step 1: terminate every running agent in this chat. _stopAgent matches
@@ -148,6 +158,7 @@ export function useInterrupt({
     // Step 2: at least one agent had activity → bubbles already handled by
     // _stopAgent (active ones marked, empty ones spliced). user msg untouched.
     if (anyActivity) {
+      followUps?.recallAll(cid)
       _busy = false
       return
     }
@@ -156,6 +167,7 @@ export function useInterrupt({
     // Recall the user's prompt to the textarea.
     const lastUserMsg = [...chat.messages].reverse().find(m => m.role === 'user')
     if (!lastUserMsg) {
+      followUps?.recallAll(cid)
       _busy = false
       return
     }
@@ -175,6 +187,7 @@ export function useInterrupt({
     // Delete the user message bubble
     await chatsStore.deleteMessage(cid, lastUserMsg.id)
 
+    followUps?.recallAll(cid)
     nextTick(() => mentionInputRef?.value?.focus?.())
     _busy = false
   }

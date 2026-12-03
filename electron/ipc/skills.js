@@ -119,6 +119,47 @@ function extractSummary(mdContent) {
   return paragraphLines.join(' ').slice(0, 200)
 }
 
+/** Every installed skill with its SKILL.md text. */
+async function loadSkillPrompts(dirPath) {
+  let dir
+  try {
+    dir = resolveSkillsPath(dirPath)
+  } catch (err) {
+    logger.error('skills:load-all-prompts resolveSkillsPath error', err.message)
+    return []
+  }
+  if (!dir) return []
+  try {
+    let entries
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch { return [] }
+
+    const skills = await Promise.all(
+      entries
+        .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map(async entry => {
+          const skillMd = path.join(dir, entry.name, 'SKILL.md')
+          try {
+            const content = await fs.promises.readFile(skillMd, 'utf8')
+            const { meta } = parseFrontmatter(content)
+            return {
+              id: entry.name,
+              name: entry.name,
+              displayName: meta.name || '',
+              description: meta.description || '',
+              systemPrompt: content
+            }
+          } catch { return null }
+        })
+    )
+    return skills.filter(Boolean)
+  } catch (err) {
+    logger.error('skills:load-all-prompts error', err.message)
+    return []
+  }
+}
+
 function register() {
   ipcMain.handle('skills:scan-dir', async (_, dirPath) => {
     let dir
@@ -270,45 +311,7 @@ function register() {
     }
   })
 
-  ipcMain.handle('skills:load-all-prompts', async (_, dirPath) => {
-    let dir
-    try {
-      dir = resolveSkillsPath(dirPath)
-    } catch (err) {
-      logger.error('skills:load-all-prompts resolveSkillsPath error', err.message)
-      return []
-    }
-    if (!dir) return []
-    try {
-      let entries
-      try {
-        entries = await fs.promises.readdir(dir, { withFileTypes: true })
-      } catch { return [] }
-
-      const skills = await Promise.all(
-        entries
-          .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
-          .map(async entry => {
-            const skillMd = path.join(dir, entry.name, 'SKILL.md')
-            try {
-              const content = await fs.promises.readFile(skillMd, 'utf8')
-              const { meta } = parseFrontmatter(content)
-              return {
-                id: entry.name,
-                name: entry.name,
-                displayName: meta.name || '',
-                description: meta.description || '',
-                systemPrompt: content
-              }
-            } catch { return null }
-          })
-      )
-      return skills.filter(Boolean)
-    } catch (err) {
-      logger.error('skills:load-all-prompts error', err.message)
-      return []
-    }
-  })
+  ipcMain.handle('skills:load-all-prompts', (_, dirPath) => loadSkillPrompts(dirPath))
 
   // -- Remote SkillHub Support --------------------------------------------------
   /**
@@ -685,4 +688,4 @@ function register() {
   })
 }
 
-module.exports = { register }
+module.exports = { loadSkillPrompts, register }

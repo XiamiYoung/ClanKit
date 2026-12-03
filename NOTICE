@@ -4,3 +4,9 @@ Copyright 2026 ClanKit
 This product is licensed under the Apache License, Version 2.0.
 The "ClanKit" name and logo are not covered by this license; see
 Section 6 (Trademarks) of the LICENSE file.
+
+electron/agent/voice/secMsGec.js is a port of src/edge_tts/drm.py from
+rany2/edge-tts (https://github.com/rany2/edge-tts), Copyright (c) rany.
+That file, and only that file, is licensed under the GNU Lesser General
+Public License v3.0; see public/licenses/LGPL-3.0.txt and
+public/licenses/GPL-3.0.txt.

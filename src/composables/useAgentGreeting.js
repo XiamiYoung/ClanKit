@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
+import { isExternalAgent } from '../utils/externalAgents'
 import { useChatsStore } from '../stores/chats'
 import { useAgentsStore, BUILTIN_SYSTEM_AGENT_ID } from '../stores/agents'
 import { useConfigStore } from '../stores/config'
@@ -123,7 +124,8 @@ export async function triggerAgentGreeting({ chatId, agentId }) {
     agent = agentsStore.defaultSystemAgent || agentsStore.systemAgents?.[0] || null
   }
   if (!agent) return
-  if (agent.type === 'user') return
+  // An external member writes its own replies; ClanKit has no greeting to write for it.
+  if (agent.type === 'user' || isExternalAgent(agent)) return
 
   // Resolve the user persona this chat is being held with (chat-specific
   // override → default user persona). Used so the greeting can address the

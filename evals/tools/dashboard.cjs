@@ -1,0 +1,8 @@
+const fs = require('fs')
+const path = require('path')
+const dir = path.join(__dirname, '..', 'results', 'history')
+const records = fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')))
+const template = fs.readFileSync(path.join(__dirname, 'dashboard-template.html'), 'utf8')
+const output = path.join(__dirname, '..', 'results', 'dashboard.html')
+fs.writeFileSync(output, template.replace('/* EVAL_DATA */', JSON.stringify(records).replace(/</g, '\\u003c')))
+console.log(`Wrote ${output} (${records.length} records)`)

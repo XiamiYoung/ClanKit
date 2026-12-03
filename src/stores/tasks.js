@@ -6,6 +6,7 @@ import { useChatsStore } from './chats'
 import { useAgentsStore } from './agents'
 import { isLimitEnforced, PREVIEW_LIMITS } from '../utils/guestLimits'
 import { triggerPreviewLimit } from '../composables/usePreviewLimit'
+import { useI18n } from '../i18n/useI18n'
 
 // ── Store ─────────────────────────────────────────────────────────────────────
 
@@ -13,6 +14,7 @@ export const useTasksStore = defineStore('tasks', () => {
   const configStore  = useConfigStore()
   const chatsStore   = useChatsStore()
   const agentsStore = useAgentsStore()
+  const { t } = useI18n()
 
   // Task templates
   const tasks = ref([])

@@ -1,0 +1,29 @@
+/* The website's dark look for the published dashboard. Appended to styles.css by build.cjs. */
+:root {
+  color-scheme: dark;
+  --bg: #07070a; --card: #0e0e12; --field: #15151b; --line: rgba(255, 255, 255, .1); --ink: #fafafa; --muted: #9a9aa3;
+  --navy: #1c1c24; --blue: #f5b544; --bar: #f5b544; --blue-soft: rgba(245, 181, 68, .16); --blue-ink: #ffd584;
+  --peach: rgba(255, 107, 87, .18); --rust: #ff8a75; --amber: #ffd584; --amber-soft: rgba(245, 181, 68, .14); --shade: #1c1c24; --radius: 12px;
+  --serif: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Inter", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.side { background: #0b0b0f; border-right: 1px solid var(--line); }
+.side nav a.active { background: var(--blue-soft); color: var(--blue-ink); }
+select, input[type=search], input[type=date], #picker summary, .segments, .segments button, .badge { border-color: rgba(255, 255, 255, .16); }
+th, .drawer dt { color: #c7c7cd; }
+.score.na { color: #6d6d76; }
+tbody tr:hover, .flips li button:hover { background: rgba(255, 255, 255, .05); }
+tbody tr.active { background: var(--blue-soft); }
+.segments button[aria-pressed=true], #pages button.active { background: var(--blue); border-color: var(--blue); color: #1a1a1a; }
+#pickerList { box-shadow: 0 8px 24px #000a; }
+.scorecard .overall, tr.score.overall { background: rgba(245, 181, 68, .08); }
+svg text { fill: #c7c7cd; }
+svg .grid { stroke: rgba(255, 255, 255, .08); }
+svg .axis, svg .marker { stroke: #6d6d76; }
+svg .end-label, svg .end-label.ink { fill: #07070a; }
+svg .donut-total { fill: var(--ink); }
+#tooltip { border: 1px solid rgba(255, 255, 255, .16); }
+/* Inside the website's overlay the page needs neither its sidebar nor a way back. */
+.embedded body { grid-template-columns: minmax(0, 1fr); }
+.embedded .side { display: none; }
+.embedded main { padding: .8rem 1.4rem 2rem; }
+.embedded .head h1 { font-size: 1.7rem; }

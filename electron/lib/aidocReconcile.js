@@ -2,7 +2,7 @@
 
 const fs = require('node:fs')
 const path = require('node:path')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
 const { scanKnowledgeFiles } = require('./aidocIndex')
 const { createLinkResolver } = require('./aidocLinkResolver')
 const { extractWikiLinks } = require('./aidocLinkParser')
@@ -86,6 +86,138 @@ function removeIndexEntries(content, indexRel, resolve, deleted) {
     const target = resolve(indexRel, links[0])
     return target.kind === 'resolved' && deleted.has(fileKey(target.rel)) ? '' : line
   }).join('')
+}
+
+// Rewrite only explicit wiki/Markdown link destinations, leaving code and prose alone.
+function rewriteSourceLinks(content, mapping) {
+  let fence = ''
+  return content.split(/(?<=\n)/).map(line => {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence) {
+      if (marker?.[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = ''
+      return line
+    }
+    if (marker) { fence = marker; return line }
+    return line.split(/(`+[^`]*`+)/g).map((part, i) => {
+      if (i % 2) return part
+      return part.replace(/\[\[([^\]\r\n]+)\]\]|(\]\()([^\s)]+)(\))/g, (whole, wiki, prefix, dest, suffix) => {
+        if (wiki !== undefined) {
+          const match = /^([^|#]+)([|#].*)?$/.exec(wiki)
+          const target = match?.[1]
+          const next = mapping.get(fileKey(target || ''))
+          return next ? `[[${next}${match[2] || ''}]]` : whole
+        }
+        let decoded
+        try { decoded = decodeURIComponent(dest) } catch { return whole }
+        const next = mapping.get(fileKey(decoded))
+        if (!next) return whole
+        return `${prefix}${dest === decoded ? next : next.split('/').map(encodeURIComponent).join('/')}${suffix}`
+      })
+    }).join('')
+  }).join('')
+}
+
+async function repairSourceMoves({ root, registryFile, removed, shouldStop = () => false }) {
+  const result = { removed: [], movedTargets: [], deferred: [], updatedPages: [], warnings: [] }
+  const rollback = []
+  try {
+    await updateRegistry(registryFile, async registry => {
+      const identity = vaultIdentity(root)
+      const files = await scanKnowledgeFiles(root, { folders: ['kb_source'] })
+      if (shouldStop() || vaultIdentity(root) !== identity) return registry
+      const present = new Map(files.map(file => [fileKey(file.rel), file]))
+      const missing = removed.filter(rel => registry.sources[rel] && !present.has(fileKey(rel)) && !vaultFile(root, rel, 'kb_source'))
+      const hashes = new Map()
+      for (const file of missing.length ? files : []) {
+        if (shouldStop()) return registry
+        const hash = createHash('sha256').update(fs.readFileSync(file.abs)).digest('hex')
+        if (!hashes.has(hash)) hashes.set(hash, [])
+        hashes.get(hash).push(file)
+      }
+      const moves = new Map()
+      for (const rel of missing) {
+        const record = registry.sources[rel]
+        const candidates = hashes.get(record.hash) || []
+        if (!candidates.length) continue
+        if (candidates.length !== 1 || missing.filter(old => registry.sources[old].hash === record.hash).length !== 1 || registry.sources[candidates[0].rel]) {
+          result.deferred.push(rel)
+          result.warnings.push({ rel, step: 'reconcile', detail: 'Ambiguous source move; cleanup deferred' })
+          continue
+        }
+        const target = candidates[0]
+        moves.set(rel, target)
+      }
+      const sources = { ...registry.sources }
+      const pages = { ...registry.pages }
+      for (const [old, target] of moves) {
+        const record = sources[old]
+        sources[target.rel] = { ...record, mtimeMs: target.mtimeMs, size: target.size }
+        delete sources[old]
+        result.removed.push(old)
+        result.movedTargets.push(target.rel)
+      }
+      const byName = new Map()
+      for (const file of files) {
+        const name = fileKey(path.posix.basename(file.rel))
+        if (!byName.has(name)) byName.set(name, [])
+        byName.get(name).push(file.rel)
+      }
+      for (const [rel, record] of Object.entries(pages)) {
+        if (shouldStop()) throw new Error('Reconciliation stopped')
+        if (!wikiLanguageOf(rel) || path.posix.extname(rel).toLowerCase() !== '.md') continue
+        let abs
+        try { abs = vaultFile(root, rel, 'wiki') } catch (error) {
+          result.warnings.push({ rel, step: 'reconcile', detail: error.message }); continue
+        }
+        if (!abs) continue
+        const before = fs.readFileSync(abs, 'utf8')
+        const { data, hasFrontmatter } = parseFrontmatter(before)
+        const owned = new Set(sourcePaths(record.sources).map(fileKey))
+        const mapping = new Map([...moves].map(([old, target]) => [fileKey(old), target.rel]))
+        // Older cleanup may have removed the former registry entry. Only infer a match
+        // when this managed page names the current source and its filename is unique.
+        const links = [...extractWikiLinks(before)]
+        for (const match of before.matchAll(/\]\(([^\s)]+)\)/g)) {
+          try { links.push(decodeURIComponent(match[1])) } catch {}
+        }
+        const mentioned = new Set([...links, ...sourcePaths(record.sources), ...sourcePaths(data.sources)].map(fileKey))
+        for (const old of mapping.keys()) if (!mentioned.has(old)) mapping.delete(old)
+        const staleByName = new Map()
+        for (const link of links) {
+          if (!link.startsWith('kb_source/') || present.has(fileKey(link))) continue
+          const name = fileKey(path.posix.basename(link))
+          if (!staleByName.has(name)) staleByName.set(name, new Set())
+          staleByName.get(name).add(fileKey(link))
+        }
+        for (const link of links) {
+          if (!link.startsWith('kb_source/') || present.has(fileKey(link))) continue
+          const candidates = byName.get(fileKey(path.posix.basename(link))) || []
+          if (candidates.length === 1 && staleByName.get(fileKey(path.posix.basename(link)))?.size === 1 && owned.has(fileKey(candidates[0]))) mapping.set(fileKey(link), candidates[0])
+        }
+        if (!mapping.size) continue
+        if (record.handEdited || sha256Text(before) !== record.hash || !hasFrontmatter || !Array.isArray(data.sources)) {
+          result.warnings.push({ rel, step: 'reconcile', detail: 'Skipped edited or unmanaged page' }); continue
+        }
+        const nextSources = sourcePaths(data.sources).map(source => mapping.get(fileKey(source)) || source)
+        let next = nextSources.some((source, i) => source !== data.sources[i]) ? replaceSourceMetadata(before, [...new Set(nextSources)]) : before
+        if (next === null) { result.warnings.push({ rel, step: 'reconcile', detail: 'Could not safely update source metadata' }); continue }
+        next = rewriteSourceLinks(next, mapping)
+        if (next !== before) {
+          replaceFile(abs, next)
+          rollback.push(() => { if (fs.readFileSync(abs, 'utf8') === next) replaceFile(abs, before) })
+          result.updatedPages.push(rel)
+        }
+        pages[rel] = { ...record, sources: [...new Set(sourcePaths(record.sources).map(source => mapping.get(fileKey(source)) || source))], hash: sha256Text(next) }
+      }
+      if (!moves.size && !result.updatedPages.length) return registry
+      return { ...registry, sources, pages }
+    })
+  } catch (error) {
+    for (const restore of rollback.reverse()) { try { restore() } catch {} }
+    if (shouldStop()) return { removed: [], movedTargets: [], deferred: [], updatedPages: [], warnings: [] }
+    throw error
+  }
+  return result
 }
 
 async function reconcileRemovedSources({ root, registryFile, removed, shouldStop = () => false }) {
@@ -201,4 +333,4 @@ async function reconcileRemovedSources({ root, registryFile, removed, shouldStop
   return result
 }
 
-module.exports = { reconcileRemovedSources }
+module.exports = { reconcileRemovedSources, repairSourceMoves }

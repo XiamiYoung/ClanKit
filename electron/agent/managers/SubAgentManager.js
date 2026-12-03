@@ -11,6 +11,8 @@
  *     2. `subagentSuffix`    — appended to system prompt with HARD RULES
  *                              (no @mentions, no questions, your reply IS the result)
  *     3. `_subagentDepth`    — incremented; depth>=1 dispatch is rejected
+ *   It also gets the parent's MCP servers and user-defined tools (read-only
+ *   dispatches get only those that cannot change anything).
  *
  * There is intentionally NO "specialization" enum. A sub-agent is just a
  * focused instance of the parent agent, scoped to one subtask. The parent's
@@ -60,6 +62,12 @@ You are running as a focused sub-agent dispatched by the main agent. The block a
 const SUBAGENT_SUFFIX_READONLY_EXTRA = `
 - **Read-only mode.** Do NOT modify any file. \`file_operation\` may be used only in \`read\` / \`list\` / \`glob\` / \`grep\` modes — \`write\` and \`edit\` modes are forbidden for this dispatch.`
 
+// A read-only sub-agent keeps only tools that cannot change anything: GET requests and prompt templates.
+function _canOnlyRead(tool) {
+  const type = tool.type || 'http'
+  return type === 'prompt' || (type === 'http' && (tool.method || 'GET').toUpperCase() === 'GET')
+}
+
 function _buildSuffix(readonly) {
   return readonly ? SUBAGENT_SUFFIX_BASE + SUBAGENT_SUFFIX_READONLY_EXTRA : SUBAGENT_SUFFIX_BASE
 }
@@ -84,7 +92,7 @@ class SubAgentManager {
   getBatchToolDefinition() {
     return {
       name: 'dispatch_subagents',
-      description: 'Dispatch MULTIPLE sub-agents in parallel in a single call. Use this instead of multiple dispatch_subagent calls when you have 2 or more independent subtasks — all agents run concurrently, saving significant time. Returns an array of results in the same order as the input agents.',
+      description: 'Run 2 or more independent subtasks in parallel, each by its own sub-agent (see dispatch_subagent). Results come back in input order.',
       input_schema: {
         type: 'object',
         properties: {
@@ -94,11 +102,11 @@ class SubAgentManager {
             items: {
               type: 'object',
               properties: {
-                task:         { type: 'string',  description: 'Clear description of what this sub-agent should do.' },
-                context:      { type: 'string',  description: 'Optional relevant context the sub-agent needs (file paths, prior findings, constraints).' },
-                readonly:     { type: 'boolean', description: 'If true, sub-agent cannot run shell, write/edit files, or update memory. Use for pure research / review tasks. Default false.' },
-                todo_id:      { type: 'number',  description: 'Optional: todo item ID to mark as completed when this agent finishes.' },
-                todo_chat_id: { type: 'string',  description: 'Optional: chatId scope of the todo item (required when todos were created with a custom chatId).' },
+                task:         { type: 'string' },
+                context:      { type: 'string' },
+                readonly:     { type: 'boolean' },
+                todo_id:      { type: 'number' },
+                todo_chat_id: { type: 'string' },
               },
               required: ['task'],
             },
@@ -112,13 +120,13 @@ class SubAgentManager {
   getToolDefinition() {
     return {
       name: 'dispatch_subagent',
-      description: 'Dispatch a focused sub-agent to handle a specific subtask. The sub-agent runs independently with the same identity, model, and credentials as you, but in an isolated conversation that only sees the task you give it. Use this for tasks that benefit from a fresh context window (large file reads, multi-step research) or that can be done in parallel with your other work. For 2+ independent subtasks prefer `dispatch_subagents` to run them concurrently.',
+      description: 'Give a subtask to a sub-agent with your identity and model but a fresh conversation that sees only the task and context you pass. Useful for large file reads or multi-step research. For 2 or more independent subtasks use dispatch_subagents.',
       input_schema: {
         type: 'object',
         properties: {
           task:         { type: 'string',  description: 'Clear description of what the sub-agent should do. This becomes the sub-agent\'s user message.' },
           context:      { type: 'string',  description: 'Optional relevant context the sub-agent needs (file paths, prior findings, constraints).' },
-          readonly:     { type: 'boolean', description: 'If true, sub-agent cannot run shell, write/edit files, or update memory. Use for pure research / review tasks. Default false.' },
+          readonly:     { type: 'boolean', description: 'If true, sub-agent cannot run shell, write/edit files, update memory, or use tools that change anything (MCP included). Use for pure research / review tasks. Default false.' },
           todo_id:      { type: 'number',  description: 'Optional: todo item ID to mark as completed when this sub-agent finishes.' },
           todo_chat_id: { type: 'string',  description: 'Optional: chatId scope of the todo item (required when todos were created with a custom chatId).' },
         },
@@ -142,9 +150,12 @@ class SubAgentManager {
 
         // Emit a paired tool_call + tool_result for each batch entry so the
         // renderer can render one card per dispatched sub-agent.
+        const toolCallId = randomUUID()
         onChunk?.({ type: 'tool_call',   name: 'dispatch_subagent',
+          toolCallId,
           input:  { task: agentInput.task, readonly: !!agentInput.readonly, batchIndex: idx } })
         onChunk?.({ type: 'tool_result', name: 'dispatch_subagent',
+          toolCallId,
           result: { success: result.success, result: (result.result || '').slice(0, 300) } })
 
         // Auto-update the linked todo item (if any).
@@ -157,8 +168,9 @@ class SubAgentManager {
             const todoResult = await toolRegistry.execute('todo_manager', todoInput)
             const todoText   = Array.isArray(todoResult?.content) && todoResult.content[0]?.type === 'text'
               ? todoResult.content[0].text : JSON.stringify(todoResult)
-            onChunk?.({ type: 'tool_call',   name: 'todo_manager', input: todoInput })
-            onChunk?.({ type: 'tool_result', name: 'todo_manager', result: todoText })
+            const todoCallId = randomUUID()
+            onChunk?.({ type: 'tool_call',   name: 'todo_manager', input: todoInput, toolCallId: todoCallId })
+            onChunk?.({ type: 'tool_result', name: 'todo_manager', result: todoText, toolCallId: todoCallId })
           } catch (e) { logger.error('todo auto-update failed (batch)', e.message) }
         }
         return { index: idx, task: (agentInput.task || '').slice(0, 80), ...result }
@@ -179,13 +191,13 @@ class SubAgentManager {
    *                                  parent's msg.content (prevents @mention
    *                                  bleed in group chat).
    * @param {object} parentContext    { chatId, parentAgentId, parentLoopConfig,
-   *                                    parentAgentPrompts, depth }
+   *                                    parentAgentPrompts, mcpServers, httpTools, depth }
    *                                  Injected by AgentLoop's dispatch_subagent
    *                                  tool-execution sites — see agentLoop.js.
    */
   async dispatch(input, onChunk, parentContext = {}) {
     const { task, context = '', readonly = false } = input
-    const { chatId, parentAgentId, parentLoopConfig, parentAgentPrompts, depth } = parentContext
+    const { chatId, parentAgentId, parentLoopConfig, parentAgentPrompts, mcpServers = [], httpTools = [], depth } = parentContext
 
     // ── Depth guard: no nested sub-agents (cost / runaway protection) ───────
     if ((depth ?? 0) >= 1) {
@@ -227,6 +239,7 @@ class SubAgentManager {
     //    append subagentSuffix (consumed verbatim by spb.buildSystemPrompt). ──
     const subAgentPrompts = {
       ...(parentAgentPrompts || {}),
+      assignedTask: undefined,
       groupChatContext: undefined,
       chatHandoverNote: undefined,
       analysisTargetAgentId: undefined,
@@ -279,7 +292,7 @@ class SubAgentManager {
           return { __cancelled: true }
         }
 
-        // No attachments, no MCP / http tools, no RAG context.
+        // The parent's tools, but no attachments and no RAG context.
         return await loop.run(
           messages,
           subLoopConfig.enabledAgents || [],
@@ -287,8 +300,8 @@ class SubAgentManager {
           wrappedOnChunk,
           [],     // currentAttachments
           subAgentPrompts,
-          [],     // mcpServers — explicitly excluded for sub-agents
-          [],     // httpTools  — explicitly excluded for sub-agents
+          readonly ? [] : mcpServers,
+          readonly ? httpTools.filter(_canOnlyRead) : httpTools,
           null,   // ragContext
         )
       })

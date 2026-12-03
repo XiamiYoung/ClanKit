@@ -25,14 +25,14 @@ describe('systemPromptBuilder mode parameter', () => {
     expect(b).toBe(a)
   })
 
-  it('chat mode contains CHARACTER ENFORCEMENT block', () => {
+  it('chat mode contains role block', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'chat' }, [], [], [], [], baseAgent)
-    expect(out).toContain('CHARACTER ENFORCEMENT')
+    expect(out).toContain('## ROLE')
   })
 
-  it('productivity mode does NOT contain CHARACTER ENFORCEMENT block', () => {
+  it('productivity mode does NOT contain role block', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'productivity' }, [], [], [], [], baseAgent)
-    expect(out).not.toContain('CHARACTER ENFORCEMENT')
+    expect(out).not.toContain('## ROLE')
   })
 })
 
@@ -86,30 +86,30 @@ describe('Speech DNA in productivity mode', () => {
   })
 })
 
-describe('TOOL USE HARD RULE', () => {
-  it('productivity mode contains TOOL USE — HARD RULE block', () => {
+describe('Professional mode rules', () => {
+  it('productivity mode contains professional block', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'productivity' }, [], [], [], [], baseAgent)
-    expect(out).toContain('TOOL USE — HARD RULE')
+    expect(out).toContain('## PROFESSIONAL MODE')
     expect(out).toContain('PROFESSIONAL MODE')
     // ordering: TOOL USE block must appear BEFORE the persona/identity line
-    const toolUseIdx = out.indexOf('TOOL USE — HARD RULE')
+    const toolUseIdx = out.indexOf('## PROFESSIONAL MODE')
     const personaIdx = out.indexOf('You are "Clank"')
     expect(toolUseIdx).toBeGreaterThan(-1)
     expect(personaIdx).toBeGreaterThan(-1)
     expect(toolUseIdx).toBeLessThan(personaIdx)
   })
 
-  it('chat mode does NOT contain TOOL USE — HARD RULE block', () => {
+  it('chat mode does NOT contain professional block', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'chat' }, [], [], [], [], baseAgent)
-    expect(out).not.toContain('TOOL USE — HARD RULE')
+    expect(out).not.toContain('## PROFESSIONAL MODE')
   })
 
-  it('productivity mode in zh language uses Chinese hard rule', () => {
+  it('productivity mode in zh language uses the Chinese block', () => {
     const out = buildSystemPrompt(
       { ...baseConfig, language: 'zh', mode: 'productivity' },
       [], [], [], [], baseAgent
     )
-    expect(out).toContain('工具使用 — 硬性规则')
+    expect(out).toContain('## 专业模式')
   })
 })
 
@@ -156,10 +156,10 @@ describe('Working folder context (productivity mode)', () => {
 })
 
 describe('Working on this task discipline section', () => {
-  it('productivity mode contains "Working on this task" section in English', () => {
+  it('productivity mode asks to do the task, in English', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'productivity' }, [], [], [], [], baseAgent)
-    expect(out).toContain('Working on this task')
-    expect(out).toMatch(/DO it|do it/)
+    expect(out).toContain('save the deliverable to disk')
+    expect(out).toContain("DO the task")
   })
 
   it('productivity mode in zh language uses Chinese section', () => {
@@ -167,13 +167,13 @@ describe('Working on this task discipline section', () => {
       { ...baseConfig, language: 'zh', mode: 'productivity' },
       [], [], [], [], baseAgent
     )
-    expect(out).toContain('当前任务工作守则')
+    expect(out).toContain('直接完成任务')
   })
 
   it('chat mode does NOT contain that section', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'chat' }, [], [], [], [], baseAgent)
-    expect(out).not.toContain('Working on this task')
-    expect(out).not.toContain('当前任务工作守则')
+    expect(out).not.toContain('save the deliverable to disk')
+    expect(out).not.toContain('直接完成任务')
   })
 })
 
@@ -249,31 +249,25 @@ describe('Coding mode block removed', () => {
   })
 })
 
-describe('IDENTITY ANCHOR — HARD RULE (roleplay mode)', () => {
-  it('chat mode contains IDENTITY ANCHOR — HARD RULE block (en)', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'en' }, [], [], [], [], baseAgent)
-    expect(out).toContain('IDENTITY ANCHOR — HARD RULE')
-    expect(out).toContain('You are "Clank"')
+describe('ROLE block (chat mode)', () => {
+  const build = (config, agent = baseAgent) => buildSystemPrompt({ ...baseConfig, ...config }, [], [], [], [], agent)
+
+  it('appears before the persona line', () => {
+    const out = build({ mode: 'chat' })
+    expect(out.indexOf('## ROLE')).toBeGreaterThan(-1)
+    expect(out.indexOf('## ROLE')).toBeLessThan(out.indexOf('You are "Clank"'))
   })
 
-  it('chat mode contains 身份锚定 block (zh)', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'zh' }, [], [], [], [], baseAgent)
-    expect(out).toContain('身份锚定 — 硬性规则')
+  it('is written in Chinese for a Chinese reply', () => {
+    expect(build({ mode: 'chat', language: 'zh' })).toContain('## ROLE — 角色扮演')
   })
 
-  it('productivity mode does NOT contain IDENTITY ANCHOR block', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'productivity', language: 'en' }, [], [], [], [], baseAgent)
-    expect(out).not.toContain('IDENTITY ANCHOR — HARD RULE')
-    expect(out).not.toContain('身份锚定')
+  it('is absent in productivity mode', () => {
+    expect(build({ mode: 'productivity' })).not.toContain('## ROLE')
   })
 
-  it('IDENTITY ANCHOR block appears before the persona/identity line (envelope-level)', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'en' }, [], [], [], [], baseAgent)
-    const anchorIdx = out.indexOf('IDENTITY ANCHOR — HARD RULE')
-    const personaIdx = out.indexOf('You are "Clank"')
-    expect(anchorIdx).toBeGreaterThan(-1)
-    expect(personaIdx).toBeGreaterThan(-1)
-    expect(anchorIdx).toBeLessThan(personaIdx)
+  it('is absent without a named persona', () => {
+    expect(build({ mode: 'chat' }, { systemAgentPrompt: 'Generic helper.' })).not.toContain('## ROLE')
   })
 })
 
@@ -302,30 +296,6 @@ describe('ABOUT THE USER relationship instruction (roleplay mode)', () => {
 
   it('chat mode does NOT add the line when no user persona is set', () => {
     const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'en' }, [], [], [], [], baseAgent)
-    expect(out).not.toContain('Do NOT pull their profession')
-  })
-})
-
-describe('Roleplay persona tail (roleplay mode)', () => {
-  it('chat mode appends the roleplay persona tail (en)', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'en' }, [], [], [], [], baseAgent)
-    expect(out).toContain('TASK CONSTRAINTS FOR THIS TURN (roleplay mode')
-  })
-
-  it('chat mode appends the roleplay persona tail (zh)', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'zh' }, [], [], [], [], baseAgent)
-    expect(out).toContain('当前任务约束（角色扮演模式')
-  })
-
-  it('productivity mode does NOT append the roleplay persona tail', () => {
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'productivity', language: 'en' }, [], [], [], [], baseAgent)
-    expect(out).not.toContain('roleplay mode')
-    expect(out).not.toContain('角色扮演模式')
-  })
-
-  it('roleplay tail does not appear when there is no named persona', () => {
-    const noNameAgent = { systemAgentPrompt: 'Generic helper.' }
-    const out = buildSystemPrompt({ ...baseConfig, mode: 'chat', language: 'en' }, [], [], [], [], noNameAgent)
-    expect(out).not.toContain('TASK CONSTRAINTS FOR THIS TURN (roleplay mode')
+    expect(out).not.toContain('NOT a chat topic bank')
   })
 })

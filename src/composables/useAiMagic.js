@@ -121,18 +121,14 @@ export function useAiMagic() {
           _expanded: false,
         })
       } else if (data.type === 'tool_result') {
-        // Prefer strict id match; fall back to latest unresolved call by name.
-        let tc = null
+        const calls = msg.toolCalls.filter(t => !t._permBlock)
         if (data.id) {
-          tc = msg.toolCalls.find(t => t.id === data.id)
+          const call = calls.find(t => t.id === data.id)
+          if (call) call.result = data.result
+        } else {
+          const legacyMatches = calls.filter(t => t.result === null && t.name === data.name)
+          if (legacyMatches.length === 1) legacyMatches[0].result = data.result
         }
-        if (!tc && data.name) {
-          tc = [...msg.toolCalls].reverse().find(t => !t._permBlock && !t.result && t.name === data.name)
-        }
-        if (!tc) {
-          tc = [...msg.toolCalls].reverse().find(t => !t._permBlock && !t.result)
-        }
-        if (tc) tc.result = data.result
       } else if (data.type === 'permission_request') {
         msg.toolCalls.push({
           _localKey: `${rid}-perm-${++toolSeq}`,

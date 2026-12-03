@@ -58,11 +58,14 @@ describe('_injectSkillsIntoRuns', () => {
     expect(runs[0].messages).toHaveLength(1)
   })
 
-  it('prepends skill messages to each run.messages', () => {
-    const skills = new Map([['jira', 'Jira content']])
+  it('injects each agent\'s own authorized loaded skills only', () => {
+    const skills = new Map([
+      ['a1', new Map([['jira', 'Jira content'], ['secret', 'Private content']])],
+      ['a2', new Map([['other', 'Other content']])],
+    ])
     const runs = [
-      { messages: [{ role: 'user', content: 'msg1' }] },
-      { messages: [{ role: 'user', content: 'msg2' }] },
+      { agentId: 'a1', enabledSkills: [{ id: 'jira' }], messages: [{ role: 'user', content: 'msg1' }] },
+      { agentId: 'a2', enabledSkills: [{ id: 'jira' }, { id: 'other' }], messages: [{ role: 'user', content: 'msg2' }] },
     ]
 
     _injectSkillsIntoRuns(runs, skills)
@@ -73,6 +76,9 @@ describe('_injectSkillsIntoRuns', () => {
     // First two are skill injection
     expect(runs[0].messages[0].role).toBe('user')
     expect(runs[0].messages[0].content).toContain('[SKILL: jira]')
+    expect(runs[0].messages[0].content).not.toContain('Private content')
+    expect(runs[1].messages[0].content).toContain('[SKILL: other]')
+    expect(runs[1].messages[0].content).not.toContain('Jira content')
     expect(runs[0].messages[1].role).toBe('assistant')
     // Original message is preserved after skill messages
     expect(runs[0].messages[2].content).toBe('msg1')
@@ -87,9 +93,9 @@ describe('_injectSkillsIntoRuns', () => {
   })
 
   it('does not mutate original messages array reference', () => {
-    const skills = new Map([['jira', 'Jira content']])
+    const skills = new Map([['a1', new Map([['jira', 'Jira content']])]])
     const originalMessages = [{ role: 'user', content: 'msg1' }]
-    const runs = [{ messages: originalMessages }]
+    const runs = [{ agentId: 'a1', enabledSkills: [{ id: 'jira' }], messages: originalMessages }]
 
     _injectSkillsIntoRuns(runs, skills)
 
@@ -182,7 +188,7 @@ describe('skill persistence integration', () => {
     // Simulate round 1: AgentLoop loads jira skill via load_skill handler
     // (we simulate the cache write that happens in runGroupRound results processing)
     if (!chatLoadedSkills.has(chatId)) chatLoadedSkills.set(chatId, new Map())
-    chatLoadedSkills.get(chatId).set('jira', 'Use Jira CLI to search issues')
+    chatLoadedSkills.get(chatId).set('agent-1', new Map([['jira', 'Use Jira CLI to search issues']]))
 
     // Simulate round 2: seed allLoadedSkills from cache
     const allLoadedSkills = new Map(chatLoadedSkills.get(chatId))
@@ -191,6 +197,7 @@ describe('skill persistence integration', () => {
     const agentRuns = [{
       agentId: 'agent-1',
       agentName: 'Henry',
+      enabledSkills: [{ id: 'jira' }],
       messages: [
         { role: 'user', content: 'get details of RNDDS-5065' },
       ],

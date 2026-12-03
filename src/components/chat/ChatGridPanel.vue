@@ -79,6 +79,7 @@
       @send-with-attachments="onSendWithAttachments"
       @stop="stopChat"
       @delete-message="deleteMessage"
+      @open-chat-settings="$emit('open-chat-settings', chatId)"
     >
       <template #input>
         <div class="gp-input-area">
@@ -203,7 +204,7 @@
           </div>
           <!-- Per-tile permission + Anthropic effort selectors -->
           <div class="gp-perm-row">
-            <div class="gp-perm-cell">
+            <div v-if="gpRuntimeMix !== 'all'" class="gp-perm-cell" v-tooltip="gpRuntimeMix === 'mixed' ? t('external.mixedPermissionNote') : ''">
               <label class="gp-perm-label">{{ t('chats.permissionMode') }}:</label>
               <select
                 :value="gpPermissionMode"
@@ -292,6 +293,7 @@
 
 <script setup>
 defineOptions({ inheritAttrs: false })
+import { runtimeMix, chatHasExternalAgent } from '../../utils/externalAgents'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted, inject } from 'vue'
 import { useChatsStore } from '../../stores/chats'
 import { useConfigStore } from '../../stores/config'
@@ -473,6 +475,12 @@ const GP_EFFORT_TIERS = [
   { id: 'xhigh',  tokens: '32,768' },
   { id: 'max',    tokens: 'adaptive' },
 ]
+const gpRuntimeMix = computed(() => {
+  const c = chat.value
+  if (!c) return 'none'
+  const ids = c.groupAgentIds?.length ? c.groupAgentIds : [c.systemAgentId || agentsStore.defaultSystemAgent?.id].filter(Boolean)
+  return runtimeMix(ids, id => agentsStore.getAgentById(id))
+})
 const gpPermissionMode = computed(() => chat.value?.permissionMode || 'inherit')
 function setGpPermissionMode(val) {
   if (!chat.value) return
@@ -814,7 +822,7 @@ async function onMentionSend(text) {
         singleCfg.modeTransitionPending = targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null
 
         const usrAgent = targetChat.userAgentId ? agentsStore.getAgentById(targetChat.userAgentId) : agentsStore.defaultUserAgent
-        const agentPrompts = { systemAgentId: agentId, userAgentId: usrAgent?.id || '__default_user__' }
+        const agentPrompts = { systemAgentId: agentId, systemAgentName: agent.name, systemAgentDescription: agent.description || '', userAgentId: usrAgent?.id || '__default_user__' }
         if (agent.prompt) agentPrompts.systemAgentPrompt = agent.prompt
         if (usrAgent?.prompt) agentPrompts.userAgentPrompt = usrAgent.prompt
 
@@ -911,6 +919,7 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   }
   const hasLongBlobs = longBlobs && Object.keys(longBlobs).length > 0
   await chatsStore.addMessage(chatId, { role: 'user', content: displayContent, ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}), ...(hasLongBlobs ? { longBlobs } : {}) })
+  const gridAgentId = targetChat.systemAgentId || agentsStore.defaultSystemAgent?.id
   if (targetChat.messages) for (const m of targetChat.messages) if (m.streaming) m.streaming = false
   const streamingMsgId = uuidv4()
   await chatsStore.addMessage(chatId, { id: streamingMsgId, role: 'assistant', content: '', streaming: true, streamingStartedAt: Date.now(), segments: [] })
@@ -933,6 +942,8 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   const sysAgent = targetChat.systemAgentId ? agentsStore.getAgentById(targetChat.systemAgentId) : agentsStore.defaultSystemAgent
   const usrAgent = targetChat.userAgentId ? agentsStore.getAgentById(targetChat.userAgentId) : agentsStore.defaultUserAgent
   const agentPrompts = {}
+  if (sysAgent?.name) agentPrompts.systemAgentName = sysAgent.name
+  if (sysAgent?.description) agentPrompts.systemAgentDescription = sysAgent.description
   if (sysAgent?.prompt) agentPrompts.systemAgentPrompt = sysAgent.prompt
   if (usrAgent?.prompt) agentPrompts.userAgentPrompt = usrAgent.prompt
   agentPrompts.systemAgentId = sysAgent?.id || '__default_system__'
@@ -980,6 +991,7 @@ function stopChat() {
 }
 
 function deleteMessage(msg) {
+  if (chatHasExternalAgent(chat.value, agentsStore)) return
   chatsStore.deleteMessage(props.chatId, msg.id)
 }
 </script>

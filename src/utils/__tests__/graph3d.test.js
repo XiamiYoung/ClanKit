@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it } from 'vitest'
+import { forceCenter, forceLink, forceManyBody, forceSimulation } from 'd3-force-3d'
 import {
   createContainmentForce, hubIds, LABEL_MAX_CHARS, NODE_FALLBACK, NODE_PLACEHOLDER,
   initialCameraDistance, labelText, nodeRadius, resolveNodeColor,
@@ -16,28 +17,45 @@ describe('graph3d hubs', () => {
 })
 
 describe('graph3d containment force', () => {
-  const at = (x, degree) => ({ x, y: 0, z: 0, vx: 5, vy: 0, vz: 0, degree })
+  function runLayout(withContainment, groups) {
+    const nodes = groups.flatMap((size, group) => Array.from({ length: size }, (_, i) => ({ id: `${group}-${i}`, group })))
+    const links = groups.flatMap((size, group) => Array.from({ length: Math.max(0, size - 1) }, (_, i) => ({ source: `${group}-${i}`, target: `${group}-${i + 1}` })))
+    const simulation = forceSimulation([], 3)
+      .force('link', forceLink().id(node => node.id).distance(70))
+      .force('charge', forceManyBody().strength(-120))
+      .force('center', forceCenter())
+      .stop()
+    if (withContainment) simulation.force('contain', createContainmentForce())
+    // Match three-forcegraph: register before graphData, then initialize dimensions,
+    // nodes, and real links before warmup and cooldown ticks.
+    simulation.numDimensions(3).nodes(nodes)
+    simulation.force('link').links(links)
+    simulation.alpha(1).tick(240)
+    return { nodes, links }
+  }
 
-  it('pulls far-away nodes back to the edge of the connected cluster', () => {
-    const linked = [at(-100, 1), at(100, 1), at(0, 2)]
-    const orphan = at(2000, 0)
-    const near = at(40, 0)
+  it.each([[[12, 4, 1, 1]], [[2, 2, 2, 2]], [[1, 1, 1, 1, 1, 1]]])(
+    'keeps disconnected groups compact after simulation: %s', (groups) => {
+      const baseline = runLayout(false, groups)
+      const compact = runLayout(true, groups)
+      const radius = nodes => Math.max(...nodes.map(node => Math.hypot(node.x, node.y, node.z)))
+      expect(radius(compact.nodes)).toBeLessThan(radius(baseline.nodes) * 0.8)
+      expect(compact.links).toHaveLength(groups.reduce((sum, size) => sum + Math.max(0, size - 1), 0))
+      for (const link of compact.links) {
+        expect(Math.hypot(link.source.x - link.target.x, link.source.y - link.target.y, link.source.z - link.target.z)).toBeLessThan(140)
+      }
+    }
+  )
+
+  it('reinitializes on graph replacement and does not alter positions or fixed coordinates', () => {
     const force = createContainmentForce()
-    force.initialize([...linked, orphan, near])
+    const old = { x: 100, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
+    const current = { x: 80, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 80 }
+    force.initialize([old])
+    force.initialize([current])
     force(1)
-
-    expect(orphan.x).toBeCloseTo(100 * 1.15 + 15)
-    expect(orphan.vx).toBe(0)
-    expect(near).toMatchObject({ x: 40, vx: 5 })
-    expect(linked.map(node => node.x)).toEqual([-100, 100, 0])
-  })
-
-  it('leaves a graph without any links alone', () => {
-    const nodes = [at(-900, 0), at(900, 0)]
-    const force = createContainmentForce()
-    force.initialize(nodes)
-    force(1)
-    expect(nodes.map(node => node.x)).toEqual([-900, 900])
+    expect(old.vx).toBe(0)
+    expect(current).toMatchObject({ x: 80, fx: 80, vx: -2 })
   })
 })
 

@@ -304,7 +304,7 @@
                 <input type="number" min="5" max="120" step="1"
                   class="field font-mono"
                   style="width:6rem; text-align:center; flex:0 0 auto;"
-                  :value="Math.round((configStore.config.notifications?.summaryTimeoutMs ?? 30000) / 1000)"
+                  :value="Math.round((configStore.config.notifications?.summaryTimeoutMs ?? defaultSummaryTimeoutMs) / 1000)"
                   :disabled="configStore.config.notifications?.enabled === false"
                   @change="(e) => {
                     const sec = Math.max(5, Math.min(120, Number(e.target.value) || 30))
@@ -413,7 +413,7 @@
               <div class="models-nav-header">
                 <span class="models-nav-section-label">{{ t('config.models') }}</span>
                 <AppTooltip :text="t('common.add', 'Add Provider')">
-                  <button class="models-add-btn" @click="showAddProviderModal = true">
+                  <button class="models-add-btn" @click="openAddProviderModal">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
                     </svg>
@@ -656,12 +656,15 @@
                       v-model="selectedProvider.alias"
                       type="text"
                       maxlength="20"
-                      :placeholder="selectedProvider.name"
+                      :placeholder="configStore.getProviderDisplayName({ ...selectedProvider, alias: '' })"
                       class="field"
                     />
                     <p class="hint">{{ t('config.providerAliasHint') }}</p>
                   </div>
 
+                  <ExternalProviderSettings v-if="isExternalProviderType(selectedProvider.type)" :key="selectedProvider.id" :provider="selectedProvider" />
+
+                  <template v-else>
                   <!-- Credentials -->
                   <div v-if="selectedProvider.type !== 'ollama'" class="form-section-subheader">
                     <div class="section-icon-sm" style="width: 1.25rem; height: 1.25rem;">
@@ -671,7 +674,8 @@
                     </div>
                     {{ t('config.credentials') }}
                   </div>
-                  <div v-if="selectedProvider.type !== 'ollama'" class="form-group">
+                  <ChatGptSignIn v-if="selectedProvider.type === 'openai_chatgpt'" :key="selectedProvider.id" :provider="selectedProvider" @signed-in="fetchProviderModels" />
+                  <div v-if="selectedProvider.type !== 'ollama' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
                     <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
                       <label class="form-label" style="margin:0;">{{ t('config.apiKey') }}</label>
                       <a
@@ -711,7 +715,7 @@
                     </select>
                     <p class="hint">Determines which API format is used when calling this provider.</p>
                   </div>
-                  <div v-if="selectedProvider.type !== 'google'" class="form-group">
+                  <div v-if="selectedProvider.type !== 'google' && selectedProvider.type !== 'openai_chatgpt'" class="form-group">
                     <label class="form-label">{{ t('config.baseURL') }}</label>
                     <input v-model="selectedProvider.baseURL" type="url" :placeholder="configStore.PROVIDER_PRESETS[selectedProvider.type]?.defaultBaseURL || 'https://...'" class="field" />
                   </div>
@@ -933,6 +937,7 @@
                   </template>
 
                   <!-- Advanced Settings (collapsed by default) -->
+                  </template>
                 </div>
               </template>
             </div>
@@ -949,6 +954,10 @@
                   </button>
                 </div>
                 <div class="modal-body">
+                  <div class="provider-kind-tabs" role="tablist" :aria-label="t('providerCategories.category')">
+                    <button v-for="kind in PROVIDER_CATEGORIES" :key="kind" type="button" role="tab" :aria-selected="addProviderCategory === kind" :class="{ active: addProviderCategory === kind }" @click="selectProviderCategory(kind)">{{ t('providerCategories.' + kind) }}</button>
+                  </div>
+                  <p class="provider-kind-hint">{{ t('providerCategories.' + addProviderCategory + 'Hint') }}</p>
                   <div class="ap-provider-list">
                     <button
                       v-for="opt in addProviderListOptions"
@@ -956,13 +965,14 @@
                       type="button"
                       class="ap-provider-item"
                       :class="{ selected: addProviderPreset === opt.value }"
-                      @click="addProviderPreset = opt.value"
+                      @click="selectAddProvider(opt.value)"
                     >
                       <div class="ap-provider-top">
                         <span class="ap-provider-name">{{ opt.label }}</span>
                         <span v-if="opt.freeInfo" class="ap-badge" :class="opt.freeInfo.badge">{{ t(opt.freeInfo.labelKey) }}</span>
                         <a v-if="opt.apiKeyUrl" href="#" class="ap-apikey-link" @click.stop.prevent="openUrl(opt.apiKeyUrl)">{{ t('onboarding.getApiKey') }} →</a>
                       </div>
+                      <p v-if="opt.note" class="ap-provider-note">{{ opt.note }}</p>
                     </button>
                   </div>
                   <div v-if="addProviderPreset === 'custom'" class="form-group" style="margin-top: 0.875rem;">
@@ -2887,13 +2897,18 @@ import { useToolsStore } from '../stores/tools'
 import AppButton from '../components/common/AppButton.vue'
 import AppTooltip from '../components/common/AppTooltip.vue'
 import ProviderModelPicker from '../components/common/ProviderModelPicker.vue'
+import ExternalProviderSettings from '../components/config/ExternalProviderSettings.vue'
+import { PROVIDER_CATEGORIES, providerCategory, providerDescriptionKey } from '../utils/providerCategories'
+import { isExternalProviderType } from '../utils/externalAgents'
 import ComboBox from '../components/common/ComboBox.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import PreviewLimitModal from '../components/common/PreviewLimitModal.vue'
+import ChatGptSignIn from '../components/config/ChatGptSignIn.vue'
 import { useI18n } from '../i18n/useI18n'
 import { useAuth } from '../composables/useAuth'
 import { useUpdater } from '../composables/useUpdater'
 import { buildDemoTooltipHtml } from '../utils/demoMode.js'
+import { platformsMissingAllowedUsers } from '../utils/imAccess'
 import { PREVIEW_LIMITS, isLimitEnforced } from '../utils/guestLimits'
 
 const configStore = useConfigStore()
@@ -3069,14 +3084,18 @@ function scrollUtilityActiveIntoView() {
   })
 }
 
-// Providers eligible as utility-model backend — anything with an apiKey.
-// Verification of a specific (provider, model) combo happens in the agent
-// editor via its Test button; we don't gate the picker on a global "active"
-// flag.
+// Matches the notifier: an external tool is given longer to write a summary.
+const defaultSummaryTimeoutMs = computed(() => {
+  const chosen = configStore.config.utilityModel?.provider
+  const provider = (configStore.config.providers || []).find(p => p.id === chosen || p.type === chosen)
+  return isExternalProviderType(provider?.type) ? 120000 : 30000
+})
+
+// CLI providers use instance IDs; existing API selections keep their type IDs.
 const utilityActiveProviderOptions = computed(() =>
   (configStore.config.providers || [])
-    .filter(p => p.apiKey)
-    .map(p => ({ id: p.type, name: p.alias || p.name }))
+    .filter(p => p.apiKey || isExternalProviderType(p.type))
+    .map(p => ({ id: isExternalProviderType(p.type) ? p.id : p.type, name: p.alias || p.name }))
 )
 
 const utilityModelsLoading = computed(() => {
@@ -3138,7 +3157,7 @@ const utilityModelsTotal = ref(0)
 const filteredUtilityModels = computed(() => {
   const providerType = form.utilityModel.provider
   if (!providerType) { utilityModelsTotal.value = 0; return [] }
-  const provider = (configStore.config.providers || []).find(p => p.type === providerType) || null
+  const provider = (configStore.config.providers || []).find(p => p.id === providerType) || (configStore.config.providers || []).find(p => p.type === providerType) || null
   const models = modelsStore.getModelsForProvider(provider?.id || providerType) || []
   const settings = provider?.modelSettings || {}
   const q = utilityModelFilter.value ? utilityModelFilter.value.toLowerCase() : ''
@@ -3222,7 +3241,7 @@ function onUtilityProviderChange(providerType) {
   testUtilityModelResult.value = null
   utilityModelFilter.value = ''
   // Lazy-load the provider's models on first selection (matches body-view behaviour)
-  const p = (configStore.config.providers || []).find(x => x.type === providerType)
+  const p = (configStore.config.providers || []).find(x => x.id === providerType) || (configStore.config.providers || []).find(x => x.type === providerType)
   if (p && !modelsStore.isCached(p.id) && !modelsStore.isLoading(p.id)) {
     modelsStore.fetchModelsForProvider(p.id)
   }
@@ -3604,7 +3623,21 @@ watch(() => route.query.tab, (tab) => {
 // Forward-declared here (before onboarding watcher) to avoid TDZ;
 // full watcher + related logic lives in the "Models Page" section below.
 const modelsLeftNav = ref('empty')  // 'empty' | providerId | 'global' | 'utility'
-const addProviderPreset = ref('anthropic')
+const addProviderPreset = ref('claude_code')
+const addProviderCategory = ref('subscription')
+const addProviderSelections = ref({ subscription: 'claude_code', api: 'anthropic' })
+function selectAddProvider(type) {
+  addProviderPreset.value = type
+  addProviderSelections.value[providerCategory(type)] = type
+}
+function selectProviderCategory(kind) {
+  addProviderCategory.value = kind
+  addProviderPreset.value = addProviderSelections.value[kind]
+}
+function openAddProviderModal() {
+  selectProviderCategory('subscription')
+  showAddProviderModal.value = true
+}
 const addProviderName = ref('')
 const addProviderProtocol = ref('openai')
 
@@ -3627,7 +3660,7 @@ function getSubTabStatus(subTab) {
     case 'security':  return 'configured'
     case 'email':     return form.smtp?.host ? 'configured' : 'empty'
     case 'im':        return (form.im?.telegram?.botToken || form.im?.whatsapp?.enabled || form.im?.feishu?.appId) ? 'configured' : 'empty'
-    case 'models':    return configStore.config.providers?.some(p => p.apiKey) ? 'configured' : 'empty'
+    case 'models':    return configStore.config.providers?.some(p => p.apiKey || configStore.PROVIDER_PRESETS[p.type]?.auth === 'local') ? 'configured' : 'empty'
     case 'voice':     return form.voiceCall?.whisperApiKey ? 'configured' : 'empty'
     case 'tts':       return 'configured' // Edge TTS always available
     case 'stt':       return (form.voiceCall?.mode && form.voiceCall.mode !== 'disabled') ? 'configured' : 'empty'
@@ -3767,6 +3800,12 @@ async function loadIMStatus() {
 async function saveIM() {
   savingIM.value = true
   savedIMMsg.value = null
+  const missing = platformsMissingAllowedUsers(form.im)
+  if (missing.length) {
+    savedIMMsg.value = { ok: false, text: t('config.imAllowedUsersRequired', { platforms: missing.join(', ') }) }
+    savingIM.value = false
+    return
+  }
   try {
     await configStore.saveConfig({ im: JSON.parse(JSON.stringify(form.im)) })
     // Restart Teams bridge if running so new config (allowedUsers etc.) takes effect
@@ -3852,9 +3891,9 @@ async function testUtilityModel() {
   testUtilityModelResult.value = null
   testUtilityModelToken++
   const providerType = form.utilityModel.provider
-  const providerCfg = configStore.config.providers?.find(p => p.type === providerType && p.apiKey) || {}
+  const providerCfg = configStore.config.providers?.find(p => p.id === providerType) || configStore.config.providers?.find(p => p.type === providerType && p.apiKey) || {}
   try {
-    const res = await window.electronAPI.testProvider({
+    const res = isExternalProviderType(providerCfg.type) ? await window.electronAPI.external.testTask(providerCfg.id, form.utilityModel.model) : await window.electronAPI.testProvider({
       provider: providerType,
       apiKey: providerCfg.apiKey,
       baseURL: providerCfg.baseURL,
@@ -4007,13 +4046,14 @@ const providerModelFilter = ref('')
 
 const providerPresetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai_official', label: 'OpenAI' },
+  { value: 'openai_official', label: 'OpenAI API' },
+  { value: 'claude_code', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'openai_chatgpt', label: 'ChatGPT subscription' },
   { value: 'openai', label: 'OpenAI Compatible' },
   { value: 'openrouter', label: 'OpenRouter' },
   { value: 'deepseek', label: 'DeepSeek（深度求索）' },
   { value: 'google', label: 'Google' },
-  { value: 'mistral', label: 'Mistral' },
-  { value: 'groq', label: 'Groq' },
   { value: 'xai', label: 'xAI (Grok)' },
   { value: 'ollama', label: 'Ollama (Local)' },
   { value: 'minimax', label: 'MiniMax（稀宇科技）' },
@@ -4024,10 +4064,12 @@ const providerPresetOptions = [
   { value: 'custom', label: 'Custom' },
 ]
 
-const addProviderListOptions = computed(() => providerPresetOptions.map(opt => {
+const addProviderListOptions = computed(() => providerPresetOptions.filter(opt => providerCategory(opt.value) === addProviderCategory.value).map(opt => {
   const preset = configStore.PROVIDER_PRESETS[opt.value] || {}
   return {
     ...opt,
+    label: preset.copyKey ? t(`${preset.copyKey}.name`) : opt.label,
+    note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : providerDescriptionKey(opt.value) ? t(providerDescriptionKey(opt.value)) : '',
     freeInfo: preset.freeInfo || null,
     apiKeyUrl: preset.apiKeyUrl || null,
   }
@@ -4043,7 +4085,7 @@ const PROVIDER_CHINESE_NAMES = {
 }
 
 function providerDisplayLabel(provider) {
-  const base = provider.alias || provider.name
+  const base = configStore.getProviderDisplayName(provider)
   const cn = PROVIDER_CHINESE_NAMES[provider.type]
   return cn ? `${base}（${cn}）` : base
 }
@@ -4317,6 +4359,7 @@ function openUrl(url) {
 }
 
 function openAddProvider(preset) {
+  addProviderCategory.value = providerCategory(preset)
   addProviderPreset.value = preset
   addProviderName.value = ''
   addProviderProtocol.value = 'openai'
@@ -4445,10 +4488,12 @@ async function fetchProviderModels() {
     providerModelsFetchError.value = 'Enter API key and Base URL first.'
     return
   }
+  const providerId = selectedProvider.value.id
   providerModelsFetching.value = true
   providerModelsFetchError.value = ''
   try {
-    const success = await modelsStore.fetchModelsForProvider(selectedProvider.value.id)
+    const success = await modelsStore.fetchModelsForProvider(providerId)
+    if (selectedProvider.value?.id !== providerId) return
     if (success) {
       modelsFetchedOnce.value = true
       // Auto-pick the first model if the user hasn't picked one yet — the
@@ -7918,6 +7963,13 @@ async function checkKnowledgeModelIfNeeded() {
   background: var(--accent-light);
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
+.ap-provider-note {
+  margin: 0.375rem 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  text-align: left;
+}
 .ap-provider-top {
   display: flex;
   align-items: center;
@@ -7949,4 +8001,12 @@ async function checkKnowledgeModelIfNeeded() {
   flex-shrink: 0;
 }
 .ap-apikey-link:hover { color: var(--accent-hover); text-decoration: underline; }
+</style>
+
+<style scoped>
+.ap-provider-note { display: block; margin-top: 0.25rem; color: var(--text-secondary); font-size: var(--fs-caption); text-align: left; }
+.provider-kind-tabs { display: flex; gap: 0.375rem; margin-bottom: 0.875rem; }
+.provider-kind-hint { margin: 0 0 0.875rem; color: var(--text-secondary); font-size: var(--fs-caption); line-height: 1.45; }
+.provider-kind-tabs button { flex: 1; padding: 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-primary); background: var(--bg-card); font-size: var(--fs-secondary); cursor: pointer; }
+.provider-kind-tabs button.active { background: linear-gradient(135deg, #0F0F0F, #1A1A1A, #374151); color: white; }
 </style>

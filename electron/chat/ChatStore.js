@@ -130,7 +130,9 @@ CREATE TABLE IF NOT EXISTS messages (
   text_for_search TEXT NOT NULL DEFAULT '',
   compaction          INTEGER NOT NULL DEFAULT 0,
   compaction_agent_id TEXT,
-  hidden              INTEGER NOT NULL DEFAULT 0
+  hidden              INTEGER NOT NULL DEFAULT 0,
+  attachments         TEXT,
+  steered             INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, ts);
 
@@ -195,7 +197,7 @@ function extractSearchText(segments) {
  *  (count-based watermark; messages at the assembler lack stable ids/timestamps). */
 function mergeRunningSummary(prevMap, agentKey, entry) {
   const map = prevMap && typeof prevMap === 'object' ? { ...prevMap } : {}
-  map[agentKey] = { text: entry.text || '', uptoCount: entry.uptoCount || 0 }
+  map[agentKey] = { text: entry.text || '', uptoCount: entry.uptoCount || 0, ...(entry.digest ? { digest: entry.digest } : {}) }
   return map
 }
 
@@ -310,6 +312,8 @@ function rowToMessage(row) {
     compaction: _01bool(row.compaction),
     _compactionAgentId: row.compaction_agent_id || null,
     hidden: _01bool(row.hidden),
+    ...(row.steered ? { steered: true } : {}),
+    ...(row.attachments ? { attachments: deserializeJsonField(row.attachments, []) } : {}),
   }
 }
 
@@ -341,6 +345,8 @@ function messageToRow(msg, chatId) {
     compaction: _bool01(msg.compaction),
     compaction_agent_id: msg._compactionAgentId || null,
     hidden: _bool01(msg.hidden),
+    attachments: msg.attachments?.length ? serializeJsonField(msg.attachments) : null,
+    steered: _bool01(msg.steered),
   }
 }
 
@@ -378,6 +384,12 @@ class ChatStore {
     }
     if (!cols.includes('hidden')) {
       db.exec('ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
+    }
+    if (!cols.includes('attachments')) {
+      db.exec('ALTER TABLE messages ADD COLUMN attachments TEXT')
+    }
+    if (!cols.includes('steered')) {
+      db.exec('ALTER TABLE messages ADD COLUMN steered INTEGER NOT NULL DEFAULT 0')
     }
     // Self-healing migration for chats table: add running-summary columns for
     // DBs created before context-management summarization was introduced.
@@ -656,12 +668,12 @@ class ChatStore {
         id, chat_id, role, content, segments, ts, created_at, duration_ms,
         user_agent_id, agent_id, agent_name, is_error, error_detail, error_code,
         plan_data, plan_state, token_usage, long_blobs, text_for_search,
-        compaction, compaction_agent_id, hidden
+        compaction, compaction_agent_id, hidden, attachments, steered
       ) VALUES (
         @id, @chat_id, @role, @content, @segments, @ts, @created_at, @duration_ms,
         @user_agent_id, @agent_id, @agent_name, @is_error, @error_detail, @error_code,
         @plan_data, @plan_state, @token_usage, @long_blobs, @text_for_search,
-        @compaction, @compaction_agent_id, @hidden
+        @compaction, @compaction_agent_id, @hidden, @attachments, @steered
       )
       ON CONFLICT(id) DO UPDATE SET
         role=excluded.role, content=excluded.content, segments=excluded.segments,
@@ -675,7 +687,9 @@ class ChatStore {
         text_for_search=excluded.text_for_search,
         compaction=excluded.compaction,
         compaction_agent_id=excluded.compaction_agent_id,
-        hidden=excluded.hidden
+        hidden=excluded.hidden,
+        attachments=COALESCE(excluded.attachments, messages.attachments),
+        steered=excluded.steered
     `).run(r)
     db.prepare('UPDATE chats SET last_message_at = ?, updated_at = ? WHERE id = ?')
       .run(r.ts, Date.now(), chatId)
@@ -693,12 +707,12 @@ class ChatStore {
         id, chat_id, role, content, segments, ts, created_at, duration_ms,
         user_agent_id, agent_id, agent_name, is_error, error_detail, error_code,
         plan_data, plan_state, token_usage, long_blobs, text_for_search,
-        compaction, compaction_agent_id, hidden
+        compaction, compaction_agent_id, hidden, attachments, steered
       ) VALUES (
         @id, @chat_id, @role, @content, @segments, @ts, @created_at, @duration_ms,
         @user_agent_id, @agent_id, @agent_name, @is_error, @error_detail, @error_code,
         @plan_data, @plan_state, @token_usage, @long_blobs, @text_for_search,
-        @compaction, @compaction_agent_id, @hidden
+        @compaction, @compaction_agent_id, @hidden, @attachments, @steered
       )
       ON CONFLICT(id) DO UPDATE SET
         role=excluded.role, content=excluded.content, segments=excluded.segments,
@@ -712,7 +726,9 @@ class ChatStore {
         text_for_search=excluded.text_for_search,
         compaction=excluded.compaction,
         compaction_agent_id=excluded.compaction_agent_id,
-        hidden=excluded.hidden
+        hidden=excluded.hidden,
+        attachments=COALESCE(excluded.attachments, messages.attachments),
+        steered=excluded.steered
     `)
     let maxTs = 0
     const tx = db.transaction(() => {

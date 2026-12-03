@@ -28,11 +28,11 @@ describe('resolveBudget priority chain', () => {
   })
 
   it('splits the window 50/25/15/10', () => {
-    const b = resolveBudget({ modelId: 'x', providerType: 'openai', modelContextWindow: 100000 })
-    expect(b.verbatimBudget).toBe(50000)
-    expect(b.summaryReserve).toBe(25000)
-    expect(b.retrievalReserve).toBe(15000)
-    expect(b.headroom).toBe(10000)
+    const b = resolveBudget({ modelId: 'x', providerType: 'openai', modelContextWindow: 50000 })
+    expect(b.verbatimBudget).toBe(25000)
+    expect(b.summaryReserve).toBe(12500)
+    expect(b.retrievalReserve).toBe(7500)
+    expect(b.headroom).toBe(5000)
   })
 })
 

@@ -135,6 +135,11 @@ function normalizeLoopConfig(cfg, systemAgentId = null) {
     try {
       const agentRecords = normalizeAgents(ds.readAgentsCompat())
       const agent = agentRecords.find(item => item.id === systemAgentId)
+      if (agent?.providerId && Array.isArray(normalized.providers) && !normalized.providers.some(p => p.id === agent.providerId || p.type === agent.providerId)) {
+        for (const field of ['apiKey', 'baseURL', 'openaiApiKey', 'openaiBaseURL', '_directAuth', '_resolvedProvider', 'defaultProvider', 'provider']) delete normalized[field]
+        normalized._providerResolutionError = `Provider "${agent.providerId}" not found`
+        return normalized
+      }
       if (agent?.providerId) resolvedProvider = agent.providerId
       if (agent?.modelId) resolvedModel = agent.modelId
     } catch (err) {
@@ -147,6 +152,8 @@ function normalizeLoopConfig(cfg, systemAgentId = null) {
   }
 
   if (resolvedProvider) {
+    const providerModel = resolveProviderCreds(normalized, resolvedProvider).model
+    if (!resolvedModel && providerModel) resolvedModel = providerModel
     applyProviderCredsToConfig(normalized, resolvedProvider)
   }
   if (resolvedModel) {
@@ -157,6 +164,7 @@ function normalizeLoopConfig(cfg, systemAgentId = null) {
 }
 
 function validateLoopConfig(cfg) {
+  if (cfg._providerResolutionError) return cfg._providerResolutionError
   const providerType = cfg.provider?.type
     || (cfg._directAuth && cfg.defaultProvider === 'openai' ? 'deepseek' : null)
     || cfg._resolvedProvider

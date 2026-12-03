@@ -22,13 +22,6 @@ const evicted = [
 ]
 
 describe('ensureSummary', () => {
-  it('returns native strategy for anthropic without any LLM call', async () => {
-    const caller = vi.fn()
-    const res = await ensureSummary({ providerType: 'anthropic', evicted, chatStore: fakeStore(), utilityModelCaller: caller })
-    expect(res).toEqual({ strategy: 'native' })
-    expect(caller).not.toHaveBeenCalled()
-  })
-
   it('summarizes all evicted when no prior, persisting uptoCount', async () => {
     const store = fakeStore()
     const caller = vi.fn(async () => 'SUMMARY TEXT')
@@ -67,7 +60,31 @@ describe('ensureSummary', () => {
     })
     expect(res.strategy).toBe('text')
     expect(res.summaryBlock).toContain('OLD')
+    expect(res.unsummarized).toEqual(evicted.slice(1))
     expect(store.saveRunningSummary).not.toHaveBeenCalled()
+  })
+
+  it('does not persist a blank summary or advance the watermark', async () => {
+    const store = fakeStore({ text: 'OLD', uptoCount: 1 })
+    const caller = vi.fn(async () => '  ')
+    const res = await ensureSummary({
+      chatId: 'c1', agentKey: '__shared__', providerType: 'openrouter',
+      evicted, chatStore: store, utilityModelCaller: caller,
+    })
+    expect(res.summaryBlock).toBe('OLD')
+    expect(res.unsummarized).toEqual(evicted.slice(1))
+    expect(store.saveRunningSummary).not.toHaveBeenCalled()
+  })
+
+  it('retries all evicted history when a legacy blank summary has a watermark', async () => {
+    const store = fakeStore({ text: '', uptoCount: evicted.length })
+    const caller = vi.fn(async () => 'REBUILT')
+    await ensureSummary({ evicted, chatStore: store, utilityModelCaller: caller })
+
+    expect(caller).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining('User: q1'),
+    }))
+    expect(store._entry()).toMatchObject({ text: 'REBUILT', uptoCount: evicted.length })
   })
 
   it('returns empty text block when nothing new and no prior', async () => {

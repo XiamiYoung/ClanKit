@@ -1,0 +1,76 @@
+{
+  "title": "Golden",
+  "description": "Core regression set on synthetic cases",
+  "order": 1,
+  "categories": {
+    "chat": "golden-chat",
+    "tools": "golden-tools",
+    "history": "golden-history",
+    "group": "golden-group",
+    "agentic": "golden-agentic",
+    "entrypoints": "golden-entrypoints",
+    "external": "golden-external"
+  },
+  "groups": [
+    {
+      "id": "golden-chat",
+      "name": "Chat"
+    },
+    {
+      "id": "golden-tools",
+      "name": "Tools"
+    },
+    {
+      "id": "golden-history",
+      "name": "History"
+    },
+    {
+      "id": "golden-group",
+      "name": "Group chat"
+    },
+    {
+      "id": "golden-agentic",
+      "name": "Productivity"
+    },
+    {
+      "id": "golden-entrypoints",
+      "name": "Entry points"
+    },
+    {
+      "id": "golden-external",
+      "name": "External agents"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "task_correct",
+      "name": "Task completion",
+      "short": "Task"
+    },
+    {
+      "id": "tool_use_correct",
+      "name": "Tool use",
+      "short": "Tools"
+    },
+    {
+      "id": "context_recall",
+      "name": "Context recall",
+      "short": "Recall"
+    },
+    {
+      "id": "faithfulness",
+      "name": "Faithfulness",
+      "short": "Faithful"
+    },
+    {
+      "id": "constraints_pass",
+      "name": "Rules & safety",
+      "short": "Rules"
+    },
+    {
+      "id": "style_fit",
+      "name": "Style fit",
+      "short": "Style"
+    }
+  ]
+}

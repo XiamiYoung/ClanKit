@@ -6,7 +6,7 @@ import reconcile from '../aidocReconcile.js'
 import registryApi from '../aidocRegistry.js'
 import frontmatter from '../aidocFrontmatter.js'
 
-const { reconcileRemovedSources } = reconcile
+const { reconcileRemovedSources, repairSourceMoves } = reconcile
 const { writeRegistry, readRegistryStrict } = registryApi
 const { sha256Text } = frontmatter
 const gone = 'kb_source/gone.md'
@@ -112,5 +112,73 @@ describe('AI Doc removed source reconciliation', () => {
     await writeRegistry(registryFile, { sources: { [gone]: source([solo]) }, pages: {} })
     await expect(run({ root: abs('unavailable') })).rejects.toMatchObject({ code: 'ENOENT' })
     expect((await readRegistryStrict(registryFile)).sources).toHaveProperty(gone)
+  })
+})
+
+
+describe('AI Doc source move repair', () => {
+  it('updates links from other managed pages without warning about unrelated edited pages', async () => {
+    const { root, registryFile, put, read } = await fixture()
+    const old = 'kb_source/old/note.md'
+    const current = 'kb_source/new/note.md'
+    const text = note('Shared', [live]) + `[[${old}]]\r\n`
+    const unrelated = note('Manual', [live])
+    await put(current, 'source content')
+    await put(live, 'other content')
+    await put(shared, text)
+    await put(manual, unrelated + 'user edit')
+    await writeRegistry(registryFile, { sources: { [old]: { ...source([]), hash: sha256Text('source content') }, [live]: source([shared, manual]) }, pages: { [shared]: { hash: sha256Text(text), sources: [live] }, [manual]: { hash: sha256Text(unrelated), sources: [live], handEdited: true } } })
+    const result = await repairSourceMoves({ root, registryFile, removed: [old] })
+    expect(await read(shared)).toContain(`[[${current}]]`)
+    expect(result.warnings).toEqual([])
+  })
+  it('moves a uniquely matching source and rewrites managed links without changing code', async () => {
+    const { root, registryFile, put, read } = await fixture()
+    const old = 'kb_source/old/note.md'
+    const current = 'kb_source/new/note.md'
+    const body = `\r\n[[${old}|label]] [source](${old}) \`[[${old}]]\`\r\n`
+    const text = note('Solo', [old]) + body
+    await put(current, 'source content')
+    await put(solo, text)
+    const hash = sha256Text('source content')
+    await writeRegistry(registryFile, { sources: { [old]: { ...source([solo]), hash } }, pages: { [solo]: { hash: sha256Text(text), sources: [old] } } })
+    const result = await repairSourceMoves({ root, registryFile, removed: [old], shouldStop: () => false })
+    expect(result).toMatchObject({ removed: [old], movedTargets: [current], updatedPages: [solo] })
+    const updated = await read(solo)
+    expect(updated).toContain(`[[${current}|label]] [source](${current}) \`[[${old}]]\``)
+    expect(updated).toContain(`  - '${current}'`)
+    const registry = await readRegistryStrict(registryFile)
+    expect(registry.sources[current].pages).toEqual([solo])
+    expect(registry.pages[solo]).toMatchObject({ sources: [current], hash: sha256Text(updated) })
+    expect((await repairSourceMoves({ root, registryFile, removed: [], shouldStop: () => false })).updatedPages).toEqual([])
+  })
+
+  it('repairs earlier stale links only on managed pages with a unique attributed source', async () => {
+    const { root, registryFile, put, read } = await fixture()
+    const old = 'kb_source/old/note.md'
+    const current = 'kb_source/new/note.md'
+    const text = note('Solo', [current]) + `[[${old}]]\r\n`
+    await put(current, 'content')
+    await put(solo, text)
+    await writeRegistry(registryFile, { sources: { [current]: source([solo]) }, pages: { [solo]: { hash: sha256Text(text), sources: [current] } } })
+    await repairSourceMoves({ root, registryFile, removed: [], shouldStop: () => false })
+    expect(await read(solo)).toContain(`[[${current}]]`)
+    await put(solo, text + 'user edit')
+    await repairSourceMoves({ root, registryFile, removed: [], shouldStop: () => false })
+    expect(await read(solo)).toBe(text + 'user edit')
+  })
+
+  it('does not infer a match when filenames or hashes are ambiguous', async () => {
+    const { root, registryFile, put, read } = await fixture()
+    const old = 'kb_source/old/note.md'
+    const current = 'kb_source/new/note.md'
+    const text = note('Solo', [current]) + `[[${old}]]\r\n`
+    await put(current, 'same')
+    await put('kb_source/another/note.md', 'same')
+    await put(solo, text)
+    await writeRegistry(registryFile, { sources: { [old]: { ...source([solo]), hash: sha256Text('same') }, [current]: source([solo]) }, pages: { [solo]: { hash: sha256Text(text), sources: [current] } } })
+    const result = await repairSourceMoves({ root, registryFile, removed: [old], shouldStop: () => false })
+    expect(result.removed).toEqual([])
+    expect(await read(solo)).toBe(text)
   })
 })

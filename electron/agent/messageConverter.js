@@ -5,6 +5,7 @@
  * thin wrapper methods.
  */
 const { logger } = require('../logger')
+const { attachmentBlocks, IMAGE_REPLAY_MESSAGES } = require('./historyAttachments')
 
 // ── Tool result helpers ──────────────────────────────────────────────────────
 
@@ -82,13 +83,21 @@ function sliceToLastNTurns(messages, n) {
  * @returns {Array} Messages with the last user message potentially multimodal
  */
 function buildConversationMessages(messages, currentAttachments) {
-  const msgs = [...messages]
-
-  // Find the last user message
+  // The last user message gets this turn's files; earlier ones get the files they were sent with.
   let lastUserIdx = -1
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].role === 'user') { lastUserIdx = i; break }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') { lastUserIdx = i; break }
   }
+  const userIndexes = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []))
+  const imagesFrom = userIndexes.at(-IMAGE_REPLAY_MESSAGES) ?? 0
+  const msgs = messages.map((message, index) => {
+    if (!message.attachments) return message
+    const { attachments, ...rest } = message
+    if (index === lastUserIdx && currentAttachments?.length) return rest
+    const blocks = typeof rest.content === 'string' ? attachmentBlocks(attachments, { images: index >= imagesFrom }) : []
+    if (!blocks.length) return rest
+    return { ...rest, content: [...blocks, { type: 'text', text: rest.content }] }
+  })
   if (lastUserIdx === -1) return msgs
 
   const userMsg = msgs[lastUserIdx]
@@ -103,27 +112,8 @@ function buildConversationMessages(messages, currentAttachments) {
 
   const contentBlocks = []
 
-  // Add attachment content blocks before the user's text
-  if (currentAttachments && currentAttachments.length > 0) {
-    for (const att of currentAttachments) {
-      if (att.type === 'image' && att.base64 && att.mediaType) {
-        contentBlocks.push({
-          type: 'image',
-          source: { type: 'base64', media_type: att.mediaType, data: att.base64 }
-        })
-      } else if (att.type === 'text' && att.content) {
-        contentBlocks.push({
-          type: 'text',
-          text: `--- Attached file: ${att.name} (${att.path}) ---\n${att.content}\n--- End of ${att.name} ---`
-        })
-      } else if (att.type === 'folder') {
-        contentBlocks.push({
-          type: 'text',
-          text: `[Attached folder: ${att.path}] The user attached this folder for context. ${att.preview || ''}`
-        })
-      }
-    }
-  }
+  // Add attachment content blocks before the user's text. A message already carrying blocks keeps them.
+  contentBlocks.push(...(Array.isArray(userMsg.content) ? userMsg.content : attachmentBlocks(currentAttachments)))
 
   // Add the original user text
   if (textContent) {
@@ -218,6 +208,7 @@ function toOpenAIMessages(systemPrompt, messages) {
         const entry = { role: 'assistant', content: msg.content || '' }
         if (msg.tool_calls) entry.tool_calls = msg.tool_calls
         if (msg.reasoning_content) entry.reasoning_content = msg.reasoning_content
+        if (msg.provider_items) entry.provider_items = msg.provider_items
         out.push(entry)
       }
     }
@@ -266,18 +257,30 @@ function toGeminiContents(systemPrompt, messages) {
  * checkpoint. This is what makes manual compaction actually reduce context
  * (Claude Code / Codex semantics).
  */
+const COMPACTION_REPLAY = '[The earlier conversation in this chat was compacted to save space. The next message is the app\'s summary of it. Treat that summary as the chat history: it records what was said and decided earlier.]'
+
 function sliceFromLastCompaction(messages, agentId) {
   if (!Array.isArray(messages) || messages.length === 0) return messages
   const relevant = (m) => !!(m && m.compaction && (m._compactionAgentId == null || m._compactionAgentId === agentId))
-  let end = -1
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (relevant(messages[i])) { end = i; break }
+    const message = messages[i]
+    if (!relevant(message) || message.role !== 'assistant' || typeof message.content !== 'string') continue
+    const text = message.content.trim()
+    if (!text || text === '[Context compacted]') continue
+
+    let start = i
+    for (let j = i - 1; j >= 0 && messages[j]?.compaction; j--) {
+      const previous = messages[j]
+      if ((previous._compactionAgentId ?? null) !== (message._compactionAgentId ?? null)) continue
+      if (previous.role === 'user') { start = j; break }
+      if (previous.role === 'assistant') break
+    }
+    const kept = messages.slice(start)
+    // The stored marker only records the request; the model needs to know what follows it.
+    if (kept[0].role === 'user') kept[0] = { ...kept[0], content: COMPACTION_REPLAY }
+    return kept
   }
-  if (end === -1) return messages
-  // Walk back to the first message of this contiguous checkpoint block.
-  let start = end
-  while (start > 0 && relevant(messages[start - 1])) start--
-  return messages.slice(start)
+  return messages
 }
 
 module.exports = { serializeToolResult, uiResult, sliceToLastNTurns, sliceFromLastCompaction, buildConversationMessages, toOpenAIMessages, toGeminiContents }

@@ -46,7 +46,7 @@ function makeFakeClient(script) {
           calls.push(params)
           const step = script[Math.min(calls.length - 1, script.length - 1)]
           const chunks = step.toolCall
-            ? [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: step.toolCall.name, arguments: JSON.stringify(step.toolCall.args || {}) } }] }, finish_reason: 'tool_calls' }] }]
+            ? [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: step.toolCall.name, arguments: JSON.stringify(step.toolCall.args || {}) } }] }, finish_reason: 'tool_calls' }], usage: step.usage }]
             : [{ choices: [{ delta: { content: step.text }, finish_reason: 'stop' }] }]
           return (async function* () { for (const c of chunks) yield c })()
         },
@@ -133,5 +133,26 @@ describe('AgentLoop extraTools / exclusiveTools', () => {
     expect(names).toContain('wiki')
     expect(names).toContain('dispatch_subagent')
     expect(names).toContain('execute_shell')
+  })
+
+  it.each([75000, 95000])('retains short history when local trimming is a no-op at %d input tokens', async (promptTokens) => {
+    const wiki = makeTool('wiki', () => 'WIKI-RESULT')
+    const { loop, client } = makeLoop(
+      { extraTools: { wiki }, exclusiveTools: true },
+      [
+        { toolCall: { name: 'wiki' }, usage: { prompt_tokens: promptTokens, completion_tokens: 1 } },
+        { text: 'done' },
+      ],
+    )
+    const chunks = await runLoop(loop)
+
+    expect(chunks.some(chunk => chunk.type === 'compaction_applied')).toBe(true)
+    expect(client.calls).toHaveLength(2)
+    const messages = client.calls[1].messages.filter(message => message.role !== 'system')
+    expect(messages).toMatchObject([
+      { role: 'user', content: 'go' },
+      { role: 'assistant', tool_calls: [{ id: 'call_1' }] },
+      { role: 'tool', tool_call_id: 'call_1', content: 'WIKI-RESULT' },
+    ])
   })
 })
