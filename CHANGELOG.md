@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0](https://github.com/XiamiYoung/ClanKit/compare/v1.1.1...v1.2.0) (2026-12-03)
+
+
+### Features
+
+* per-chat settings for external members, thinking effort and round cost ([#65](https://github.com/XiamiYoung/ClanKit/issues/65)) ([447f8dd](https://github.com/XiamiYoung/ClanKit/commit/447f8dd174ff1607698a30b8f6293e6a049d2e6e))
+
+
+### Bug Fixes
+
+* apply chat overrides of an agent on every send path, including group ([447f8dd](https://github.com/XiamiYoung/ClanKit/commit/447f8dd174ff1607698a30b8f6293e6a049d2e6e))
+* running an additional agent no longer fails on a missing sandbox default ([447f8dd](https://github.com/XiamiYoung/ClanKit/commit/447f8dd174ff1607698a30b8f6293e6a049d2e6e))
+
 ## [1.1.1](https://github.com/XiamiYoung/ClanKit/compare/v1.1.0...v1.1.1) (2026-12-03)
 
 
