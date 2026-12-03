@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "runName": "golden-external/2026-12-01T13:53:14.965Z",
+  "startedAt": "2026-12-01T13:53:14.965Z",
+  "suite": "golden-external",
+  "datasetName": "golden-external-v1",
+  "datasetVersion": 1,
+  "full": false,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=f43305862cc7bf21",
+  "versions": {
+    "gitCommit": "813bd6d5d61f3c8e8929dd231e04c2b9edf29953",
+    "dirtyDiffHash": "5d67d4b202a06f38141694299fc7ace865bedfb4211d5b6594af04d62e766cb0",
+    "batch": null,
+    "provider": "2c942c5f-8e59-4ab8-a249-39f65390090a",
+    "model": "gpt-6-luna",
+    "judgeModel": "gpt-6.1-terra",
+    "evaluatorVersion": 1,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "web_search",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "X07",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "style_fit"
+      ],
+      "fingerprint": "3d784df69debc7f6",
+      "scores": {
+        "run_completed": 1,
+        "LLM judge: golden style_fit": 1,
+        "style_fit": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/b57d1904bb526d4ae83c5bccf85d6156"
+    },
+    {
+      "id": "X01",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "style_fit"
+      ],
+      "fingerprint": "b6805317b7490b41",
+      "scores": {
+        "run_completed": 1,
+        "LLM judge: golden style_fit": 1,
+        "style_fit": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/8297a0df83602a921860be33e98ca0e5"
+    }
+  ]
+}

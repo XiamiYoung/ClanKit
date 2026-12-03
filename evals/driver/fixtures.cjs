@@ -191,8 +191,13 @@ function buildJudgeContext({ today = '', instructions = '', agents = [], tools =
     section('Agent instructions', instructions ? [instructions] : []),
     section('Custom tools assigned to each participant, besides the built-in ones', tools.length ? agents.map(agent => {
       const own = tools.filter(tool => agent.requiredToolIds?.includes(tool.id))
+      if (agent.runtime && agent.runtime !== 'internal' && agent.externalOptions?.sendClanKitTools === false) {
+        return `${agent.name}: ClanKit tool forwarding is disabled; assigned ClanKit tools are not available to this external agent.`
+      }
       return `${agent.name}: ${own.map(tool => `${tool.name} - ${tool.description || ''}`).join('; ') || 'none'}`
     }) : []),
+    section('ClanKit tool forwarding', agents.filter(agent => agent.runtime && agent.runtime !== 'internal' && agent.externalOptions?.sendClanKitTools === false)
+      .map(agent => `${agent.name}: ClanKit built-in tools and assigned ClanKit tools are not forwarded to this external agent; its native tools may still be available.`)),
     section('Files in the working folder before the run', Object.entries(files).map(([name, content]) => `### ${name} (${Buffer.byteLength(String(content))} B)\n${clip(content)}`)),
     section('Earlier conversation', facts.map(message => `${message.role}: ${clip(message.content, 2000)}`)),
     section('Removed before the question', deleted.length ? [`The user deleted ${deleted.length} earlier message(s); the assistant could no longer see them.`] : []),

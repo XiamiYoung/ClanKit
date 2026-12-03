@@ -251,7 +251,7 @@
               <label class="field-label">{{ t('agents.import.analyzeModel') }}</label>
               <div class="model-select-row">
                 <select v-model="analyzeProviderType" class="field-select" @change="onAnalyzeProviderChange">
-                  <option v-for="p in activeProviders" :key="p.type" :value="p.type">{{ p.label || p.type }}</option>
+                  <option v-for="p in activeProviders" :key="p.value" :value="p.value">{{ p.label }}</option>
                 </select>
                 <select v-model="analyzeModelId" class="field-select" style="flex:2;">
                   <option v-for="m in analyzeModelList" :key="m.id" :value="m.id">
@@ -580,6 +580,7 @@ import { useI18n } from '../../i18n/useI18n'
 import { useAgentsStore } from '../../stores/agents'
 import { useConfigStore } from '../../stores/config'
 import { useModelsStore } from '../../stores/models'
+import { isExternalProviderType } from '../../utils/externalAgents'
 import AppButton from '../common/AppButton.vue'
 import AvatarPicker from './AvatarPicker.vue'
 import { generateRandomBatch, getAvatarDataUri } from './agentAvatars'
@@ -984,16 +985,15 @@ const recommendedAgentModelId = ref('')
 const activeProviders = computed(() => {
   const cfg = configStore.config || {}
   const providers = Array.isArray(cfg.providers) ? cfg.providers : []
-  return providers.filter(p => p?.apiKey).map(p => ({
-    type: p.type,
-    label: p.label || p.type,
-    id: p.id || p.type,
-  }))
+  // External tools run analysis through their own program and are chosen by instance, not by type.
+  return providers.filter(p => p?.apiKey || isExternalProviderType(p?.type)).map(p => (isExternalProviderType(p.type)
+    ? { value: p.id, label: configStore.getProviderDisplayName(p) }
+    : { value: p.type, label: p.label || p.type }))
 })
 
 const agentProviders = computed(() => {
   const providers = configStore.config?.providers || []
-  return providers.filter(p => p?.apiKey || p?.type === 'claude_subscription').map(p => ({ type: p.type, label: configStore.getProviderDisplayName(p), id: p.id || p.type }))
+  return providers.filter(p => p?.apiKey).map(p => ({ type: p.type, label: configStore.getProviderDisplayName(p), id: p.id || p.type }))
 })
 
 function formatContextWindow(n) {
@@ -1034,7 +1034,15 @@ const analyzeModelList = computed(() => {
   return modelsStore.getModelsForProvider(analyzeProviderType.value) || []
 })
 
+const isToolProvider = id => (configStore.config?.providers || []).some(p => p.id === id && isExternalProviderType(p.type))
+
+// External tools report their own models; ask once when none are cached.
+async function loadToolModels(id) {
+  if (isToolProvider(id) && !analyzeModelList.value.length) await modelsStore.fetchModelsForProvider(id)
+}
+
 async function onAnalyzeProviderChange() {
+  await loadToolModels(analyzeProviderType.value)
   const models = analyzeModelList.value
   if (models.length === 0) { analyzeModelId.value = ''; recommendedAnalyzeModelId.value = ''; return }
   try {
@@ -1057,8 +1065,9 @@ function initAnalyzeModel() {
   if (um?.provider) {
     analyzeProviderType.value = um.provider
     analyzeModelId.value = um.model || ''
+    loadToolModels(um.provider)
   } else if (activeProviders.value.length > 0) {
-    analyzeProviderType.value = activeProviders.value[0].type
+    analyzeProviderType.value = activeProviders.value[0].value
     onAnalyzeProviderChange()
   }
 }
@@ -1134,7 +1143,8 @@ async function onAgentProviderChange() {
 // Initialize from utility model or first active provider
 function initAgentModel() {
   const um = configStore.config?.utilityModel
-  if (um?.provider) {
+  // A subscription tool is never filled in as a new agent's provider without being chosen.
+  if (um?.provider && !isToolProvider(um.provider)) {
     agentProviderType.value = um.provider
     agentModelId.value = um.model || ''
   } else if (agentProviders.value.length > 0) {

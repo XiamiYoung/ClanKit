@@ -51,6 +51,19 @@ describe('buildApiHistory', () => {
     for (const secret of ['SKILL-BODY', 'MEMORY', 'SAVED', 'PASSAGE']) expect(message._peerContent).not.toContain(secret)
   })
 
+  it('keeps namespaced ClanKit private tool results out of peer history', () => {
+    const [message] = buildApiHistory([{ role: 'assistant', content: 'done', segments: [
+      tool('mcp__clankit__load_skill', 'CLAUDE-PRIVATE'), tool('mcp.clankit_tools.load_skill', 'CODEX-PRIVATE'),
+      tool('mcp__clankit__read_skill_resource', 'RESOURCE-PRIVATE'), tool('mcp.clankit_tools.search_chat_history', 'HISTORY-PRIVATE'),
+      tool('mcp__other__load_skill', 'OTHER-SERVER'),
+    ] }])
+    for (const value of ['CLAUDE-PRIVATE', 'CODEX-PRIVATE', 'RESOURCE-PRIVATE', 'HISTORY-PRIVATE']) {
+      expect(message._peerContent).not.toContain(value)
+      expect(JSON.stringify(message.toolCalls)).toContain(value)
+    }
+    expect(message._peerContent).toContain('OTHER-SERVER')
+  })
+
   it('skips tool segments marked _fromLog', () => {
     const [message] = buildApiHistory([{ role: 'assistant', content: 'done', segments: [{ type: 'tool', name: 'x', _fromLog: true }] }])
     expect(message.content).toBe('done')

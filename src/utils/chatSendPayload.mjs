@@ -1,6 +1,11 @@
 // Pure builders for the agent send payload. Shared by the renderer and the
 // headless eval driver, so this module must not import anything.
 
+/** Put long pasted text back in place of its markers. */
+export function resolveLongBlobs(text, blobs) {
+  return Object.keys(blobs || {}).length ? text.replace(/\{\{BLOB:([a-z0-9-]+)\}\}/g, (_, id) => blobs[id] ?? '') : text
+}
+
 const TOOL_ERROR_RE = /Error|error|Traceback|ENOENT|not found|command not|fatal:|No such file|Invalid switch|ModuleNotFoundError|ImportError|No module named|exit.code[:\s]+[1-9]/i
 
 // Later turns see a tool result only through this excerpt; errors and totals tend to be at the end.
@@ -55,7 +60,8 @@ export function buildToolLog(toolSegs) {
 }
 
 // Results of these belong to the agent that ran them: its skills, memory and knowledge bases.
-const PRIVATE_TOOLS = new Set(['load_skill', 'read_memory', 'update_memory', 'knowledge_manage'])
+const PRIVATE_TOOLS = new Set(['load_skill', 'read_skill_resource', 'read_memory', 'update_memory', 'search_chat_history', 'knowledge_manage', 'clankit_knowledge'])
+const isPrivateTool = name => PRIVATE_TOOLS.has((name || '').replace(/^mcp__(?:clankit|clankit_tools)__/, '').replace(/^mcp\.(?:clankit|clankit_tools)\./, ''))
 
 /**
  * Project stored chat messages into the history sent to the main process.
@@ -77,7 +83,7 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
         content = content.replace(/\{\{BLOB:([a-z0-9-]+)\}\}/g, (_, id) => m.longBlobs[id] ?? '')
       }
       const toolSegs = (m.segments || []).filter(s => s.type === 'tool' && !s._fromLog)
-      const shared = toolSegs.filter(s => !PRIVATE_TOOLS.has(s.name))
+      const shared = toolSegs.filter(s => !isPrivateTool(s.name))
       // Other agents read the reply with the shareable part of its record; the author gets the calls as data.
       const tools = toolSegs.length ? { toolCalls: toToolCalls(toolSegs), _peerContent: content + buildToolLog(shared) } : {}
       return {

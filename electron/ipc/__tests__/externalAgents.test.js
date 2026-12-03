@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import os from 'node:os'
+import fs from 'node:fs'
 const require = createRequire(import.meta.url)
 const { createHandlers } = require('../externalAgents')
 const { getBackend } = require('../../agent/external/backends')
@@ -22,6 +23,14 @@ function handlers(record, over = {}) {
 }
 
 describe('external agent IPC', () => {
+  it('tests only a configured Claude Code provider with the restricted task runner', async () => {
+    const runTask = vi.fn().mockResolvedValue('OK')
+    const api = createHandlers({ config: () => ({ providers: [{ id: 'cc', type: 'claude_code' }] }), runTask })
+    const result = await api.testTask('cc', 'haiku')
+    expect(result.success).toBe(true)
+    expect(runTask).toHaveBeenCalledWith(expect.objectContaining({ model: 'haiku' }))
+    expect((await api.testTask('missing', 'haiku')).success).toBe(false)
+  })
   it('returns null when no session', async () => {
     await expect(handlers(null).api.session('c', 'a')).resolves.toEqual({ success: true, session: null })
   })
@@ -68,5 +77,56 @@ describe('external agent IPC', () => {
     await expect(handlers(null).api.probe('codex')).resolves.toEqual({ success: true, found: true, path: 'C:/tools/codex.exe', modes: [{ id: 'agent', name: 'Agent' }], models: [] })
     const failing = handlers(null, { probeBackend: async () => { throw new Error('Sign in first') } })
     await expect(failing.api.probe('codex')).resolves.toEqual({ success: false, found: true, path: 'C:/tools/codex.exe', modes: [], models: [], error: 'Sign in first' })
+  })
+
+  it('tests a real turn without overriding tool settings and disposes the runner', async () => {
+    let options
+    const runner = { open: vi.fn().mockResolvedValue({}), prompt: vi.fn(async () => { options.onChunk({ type: 'text', text: 'OK' }); return { stopReason: 'end_turn' } }), dispose: vi.fn().mockResolvedValue(), stop: vi.fn() }
+    const { api } = handlers(null, { backend: getBackend, createRunner: input => { options = input; return runner } })
+    await expect(api.test('codex', { executablePath: 'C:/codex.exe', mode: 'agent', sourceProviderId: 'source' })).resolves.toEqual({ success: true, text: 'OK' })
+    expect(options).toMatchObject({ backend: 'codex' })
+    expect(options.mode).toBeUndefined()
+    expect(options.providerId).toBeUndefined()
+    expect(options.config.providers[0].settings.executablePath).toBe('C:/codex.exe')
+    expect(runner.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('cancels a test that requests tool permission', async () => {
+    let options
+    const runner = { open: vi.fn().mockResolvedValue({}), prompt: vi.fn(async () => { options.onChunk({ type: 'permission_request', blockId: 'p' }); return { stopReason: 'cancelled' } }), dispose: vi.fn().mockResolvedValue(), stop: vi.fn() }
+    const { api } = handlers(null, { backend: getBackend, createRunner: input => { options = input; return runner } })
+    await expect(api.test('claude-code')).resolves.toMatchObject({ success: false, error: expect.stringContaining('permission') })
+    expect(runner.stop).toHaveBeenCalledOnce()
+    expect(runner.dispose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('external:native-sources', () => {
+  const make = discover => createHandlers({ config: () => ({ providers: [{ id: 'cx', type: 'codex' }, { id: 'p', type: 'anthropic' }] }), discover, createRunner: 'runner' })
+
+  it('reads the sources of an external provider in an empty folder and removes it afterwards', async () => {
+    const discover = vi.fn(async ({ cwd }) => { expect(fs.existsSync(cwd)).toBe(true); return { mcp: { state: 'off', servers: [] }, skills: { state: 'ok', names: [] } } })
+    const result = await make(discover).nativeSources('cx', { nativeMcp: false, nativeSkills: true })
+    expect(result).toMatchObject({ success: true, mcp: { state: 'off' } })
+    const [options] = discover.mock.calls[0]
+    expect(options).toMatchObject({ backend: 'codex', nativeMcp: false, nativeSkills: true, createRunner: 'runner' })
+    expect(fs.existsSync(options.cwd)).toBe(false)
+  })
+
+  it('reports why the sources could not be read and refuses other providers', async () => {
+    await expect(make(async () => { throw new Error('Sign in first') }).nativeSources('cx', {})).resolves.toEqual({ success: false, error: 'Sign in first' })
+    const discover = vi.fn()
+    await expect(make(discover).nativeSources('p', {})).resolves.toMatchObject({ success: false })
+    expect(discover).not.toHaveBeenCalled()
+  })
+})
+
+describe('external:locate', () => {
+  const make = located => createHandlers({ config: () => ({}), backend: () => ({ providerType: 'codex', locateExecutable: vi.fn(config => located(config.providers[0].settings.executablePath)) }) })
+
+  it('reports the program and its folder without starting it', async () => {
+    const api = make(chosen => (chosen ? null : 'C:/npm/bin/codex.exe'))
+    await expect(api.locate('codex')).resolves.toEqual({ success: true, found: true, path: 'C:/npm/bin/codex.exe', folder: 'C:/npm/bin' })
+    await expect(api.locate('codex', { executablePath: 'D:/empty' })).resolves.toEqual({ success: true, found: false, path: null, folder: null })
   })
 })

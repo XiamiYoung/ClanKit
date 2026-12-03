@@ -16,9 +16,7 @@ export const GLOW_OPACITY = 0.9
 const HUB_SHARE = 0.08
 const HUB_MIN_DEGREE = 8
 const GLOW_TEXTURE_SIZE = 64
-const CONTAIN_PERCENTILE = 0.95
-const CONTAIN_SCALE = 1.15
-const CONTAIN_MARGIN = 15
+const CENTER_STRENGTH = 0.025
 export const HOVER_SCALE = 1.3
 export const MATCH_SCALE = 1.15
 export const EMISSIVE_ACTIVE = 0.45
@@ -29,27 +27,13 @@ export const LINK_DISTANCE = 70
 export const LABEL_MAX_CHARS = 42
 export const DIMMED_LABEL_FACTOR = 0.24
 
-// Nodes with few or no links have nothing pulling them in, so repulsion flings them far away and
-// the camera zooms out to fit them. Keep every node near the edge of the connected cluster.
+// Unlike the default center force, this attraction pulls each disconnected node inward.
+// D3 initializes forces again when graphData supplies a new node array.
 export function createContainmentForce() {
   let nodes = []
-  function force() {
-    const core = nodes.filter(node => node.degree > 0)
-    if (!core.length) return
-    const center = { x: 0, y: 0, z: 0 }
-    for (const node of core) {
-      for (const axis of AXES) center[axis] += (node[axis] || 0) / core.length
-    }
-    const distance = node => Math.hypot(...AXES.map(axis => (node[axis] || 0) - center[axis]))
-    const radii = core.map(distance).sort((a, b) => a - b)
-    const limit = radii[Math.floor((radii.length - 1) * CONTAIN_PERCENTILE)] * CONTAIN_SCALE + CONTAIN_MARGIN
+  function force(alpha) {
     for (const node of nodes) {
-      const current = distance(node)
-      if (current <= limit) continue
-      for (const axis of AXES) {
-        node[axis] = center[axis] + ((node[axis] || 0) - center[axis]) * limit / current
-        node['v' + axis] = 0
-      }
+      for (const axis of AXES) node['v' + axis] -= node[axis] * CENTER_STRENGTH * alpha
     }
   }
   force.initialize = next => { nodes = next }

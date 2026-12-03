@@ -5,6 +5,7 @@
  */
 const fs = require('fs')
 const os = require('os')
+const path = require('path')
 const { spawn } = require('child_process')
 const { ipcMain, app } = require('electron')
 const { logger } = require('../logger')
@@ -48,13 +49,58 @@ function launchTerminal({ executable, args, cwd, platform = process.platform }) 
   })
 }
 
-function createHandlers({ store, config, backend, probeBackend, launch }) {
+function createHandlers({ store, config, backend, probeBackend, createRunner, launch, runTask, discover }) {
   function resumable(chatId, agentId) {
     const record = store().get(chatId, agentId)
     return record && SESSION_ID.test(record.sessionId || '') ? record : null
   }
 
   return {
+    async testTask(providerId, model) {
+      const settings = config()
+      const providers = settings.providers || []
+      const provider = providers.find(item => item.id === providerId && ['claude_code', 'codex'].includes(item.type))
+      if (!provider || typeof model !== 'string' || !model.trim() || model.length > 200) return { success: false, error: 'Invalid utility model selection.' }
+      const started = Date.now()
+      try {
+        const text = await runTask({ model, prompt: 'Reply exactly OK.', config: { ...settings, providers: [provider, ...providers.filter(item => item !== provider)] }, timeoutMs: 60000 })
+        if (!text.trim()) throw new Error('The tool returned an empty response.')
+        return { success: true, ms: Date.now() - started }
+      } catch (error) { return { success: false, error: error.message } }
+    },
+    /** The tool's own MCP servers and skills for a new session outside any project folder. */
+    async nativeSources(providerId, { nativeMcp = true, nativeSkills = true } = {}) {
+      const settings = config()
+      const providers = settings.providers || []
+      const provider = providers.find(item => item.id === providerId && ['claude_code', 'codex'].includes(item.type))
+      if (!provider) return { success: false, error: 'This provider has no external tool.' }
+      let cwd
+      try {
+        cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-native-'))
+        const sources = await discover({
+          backend: provider.type === 'codex' ? 'codex' : 'claude-code', cwd, nativeMcp: nativeMcp !== false, nativeSkills: nativeSkills !== false, createRunner,
+          config: { ...settings, providers: [provider, ...providers.filter(item => item !== provider)] },
+        })
+        return { success: true, ...sources }
+      } catch (error) {
+        return { success: false, error: error.message }
+      } finally {
+        // The tool may hold the folder briefly after it stops.
+        if (cwd) try { fs.rmSync(cwd, { recursive: true, force: true }) } catch {}
+      }
+    },
+    /** Where the program is, without starting it. An empty path searches the usual places. */
+    async locate(id, { executablePath = '' } = {}) {
+      try {
+        const tool = backend(id)
+        const settings = config()
+        const edited = { type: tool.providerType, settings: { executablePath } }
+        const found = tool.locateExecutable({ ...settings, providers: [edited, ...(settings.providers || [])] })
+        return { success: true, found: !!found, path: found || null, folder: found ? path.dirname(found) : null }
+      } catch (error) {
+        return { success: false, found: false, error: error.message }
+      }
+    },
     // `executablePath` is the value being edited in the settings page, which may not be saved yet.
     async probe(id, { executablePath } = {}) {
       let path = null
@@ -70,6 +116,38 @@ function createHandlers({ store, config, backend, probeBackend, launch }) {
         return { success: true, found: true, path, ...offered }
       } catch (error) {
         return { success: false, found: !!path, path, modes: [], models: [], error: error.message }
+      }
+    },
+    async test(id, { executablePath = '' } = {}) {
+      let runner
+      let timer
+      const settings = config()
+      try {
+        const tool = backend(id)
+        const edited = { type: tool.providerType, settings: { executablePath } }
+        const runnerConfig = { ...settings, providers: [edited, ...(settings.providers || [])] }
+        let response = ''
+        let permissionRequested = false
+        runner = createRunner({ backend: id, cwd: os.tmpdir(), config: runnerConfig, onChunk: chunk => {
+          if (chunk.type === 'text') response += chunk.text || ''
+          if (chunk.type === 'permission_request') { permissionRequested = true; runner.stop() }
+        } })
+        const turn = (async () => {
+          await runner.open()
+          const result = await runner.prompt('Reply with OK. Do not use tools.', [])
+          if (permissionRequested) throw new Error('The test requested permission. Check the tool settings and try again.')
+          if (result.stopReason !== 'end_turn' || !response.trim()) throw new Error('The tool did not return a reply.')
+          return { success: true, text: response.trim().slice(0, 300) }
+        })()
+        return await Promise.race([turn, new Promise((_, reject) => {
+          timer = setTimeout(() => { runner.stop(); reject(new Error('The test timed out.')) }, 60000)
+        })])
+      } catch (error) {
+        const message = String(error.message || 'Test failed.')
+        return { success: false, error: message }
+      } finally {
+        clearTimeout(timer)
+        await runner?.dispose().catch(() => {})
       }
     },
     async session(chatId, agentId) {
@@ -101,9 +179,16 @@ function register() {
     config: () => ds.readJSON(ds.paths().CONFIG_FILE, {}),
     backend: getBackend,
     probeBackend: external.probeBackend,
+    createRunner: external.createExternalRunner,
+    runTask: args => require('../agent/modelTasks/textTask').runExternalTextTask(args),
     launch: launchTerminal,
+    discover: require('../agent/external/nativeSources').discoverNativeSources,
   })
+  ipcMain.handle('external:locate', (_, id, options) => handlers.locate(id, options))
   ipcMain.handle('external:probe', (_, id, options) => handlers.probe(id, options))
+  ipcMain.handle('external:test', (_, id, options) => handlers.test(id, options))
+  ipcMain.handle('external:test-task', (_, providerId, model) => handlers.testTask(providerId, model))
+  ipcMain.handle('external:native-sources', (_, providerId, options) => handlers.nativeSources(providerId, options))
   ipcMain.handle('external:session', (_, chatId, agentId) => handlers.session(chatId, agentId))
   ipcMain.handle('external:open-terminal', (_, chatId, agentId) => handlers.openTerminal(chatId, agentId))
   app?.on?.('before-quit', () => {

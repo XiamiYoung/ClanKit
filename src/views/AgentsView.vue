@@ -226,6 +226,7 @@
       :agent-name="bodyViewerAgent.name"
       :agent-description="bodyViewerAgent.description"
       :agent-prompt="bodyViewerAgent.prompt"
+      :agent-external-options="bodyViewerAgent.externalOptions || {}"
       :agent-provider-id="bodyViewerAgent.providerId || null"
       :agent-model-id="bodyViewerAgent.modelId || null"
       :agent-voice-id="bodyViewerAgent.voiceId || null"
@@ -374,7 +375,7 @@ function onAgentImported() {
 function resolveDefaultProviderModel() {
   const cfg = configStore.config || {}
   const providers = Array.isArray(cfg.providers) ? cfg.providers : []
-  const active = providers.filter(p => p?.apiKey || p?.type === 'claude_subscription')
+  const active = providers.filter(p => p?.apiKey)
 
   const preferredProvider = cfg.utilityModel?.provider || ''
   const preferredModel = cfg.utilityModel?.model || ''

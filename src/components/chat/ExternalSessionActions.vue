@@ -1,8 +1,7 @@
 <template>
   <div v-if="session" class="xs-row">
-    <button type="button" class="xs-btn" data-test="open-terminal" v-tooltip="t('external.terminalHint')" @click="openTerminal">{{ t('external.openTerminal') }}</button>
-    <button type="button" class="xs-btn" data-test="copy-command" v-tooltip="session.command" @click="copyCommand">
-      {{ copied ? t('external.copied') : t('external.copyCommand') }}
+    <button type="button" class="xs-btn" data-test="open-terminal" v-tooltip="t('external.openTerminal')" :aria-label="t('external.openTerminal')" @click="openTerminal">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
     </button>
     <span v-if="error" class="xs-error" role="status">{{ error }}</span>
   </div>
@@ -19,7 +18,6 @@ const props = defineProps({
 
 const { t } = useI18n()
 const session = ref(null)
-const copied = ref(false)
 const error = ref('')
 
 watch(() => [props.chatId, props.agentId], async ([chatId, agentId]) => {
@@ -34,26 +32,25 @@ async function openTerminal() {
   if (!result?.success) error.value = result?.error || t('external.unavailable')
 }
 
-let copyToken = 0
-async function copyCommand() {
-  await navigator.clipboard.writeText(session.value.command)
-  const mine = ++copyToken
-  copied.value = true
-  setTimeout(() => { if (copyToken === mine) copied.value = false }, 2000)
-}
 </script>
 
 <style scoped>
-.xs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-top: 0.375rem; }
+.xs-row { display: flex; align-items: center; }
 .xs-btn {
-  padding: 0.2rem 0.5rem;
-  border: 1px solid #E5E5EA;
+  width: 1.75rem;
+  height: 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: #FFFFFF;
-  color: #374151;
-  font-size: var(--fs-small);
+  background: var(--text-primary);
+  color: var(--bg-card);
+  opacity: 0;
+  transition: background 0.15s, opacity 0.15s;
   cursor: pointer;
 }
 .xs-btn:hover { background: linear-gradient(135deg, #0F0F0F, #1A1A1A, #374151); color: #FFFFFF; }
-.xs-error { color: #DC2626; font-size: var(--fs-small); }
+.xs-error { position: absolute; right: 0; top: 2rem; width: max-content; max-width: 18rem; padding: 0.5rem; background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--fs-small); }
 </style>

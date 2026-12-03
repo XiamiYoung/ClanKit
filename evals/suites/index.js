@@ -27,6 +27,10 @@
       {
         "id": "golden-entrypoints",
         "name": "Entry points"
+      },
+      {
+        "id": "golden-external",
+        "name": "External agents"
       }
     ],
     "dimensions": [
@@ -77,7 +81,13 @@
       "../suites/golden/data/2026-11-30T10-55-14-136Z-luna-2.js",
       "../suites/golden/data/2026-11-30T12-57-57-147Z-terra-3.js",
       "../suites/golden/data/2026-11-30T13-48-00-972Z-terra-3-rerun.js",
-      "../suites/golden/data/2026-11-30T14-06-39-735Z-terra-3-rerun2.js"
+      "../suites/golden/data/2026-11-30T14-06-39-735Z-terra-3-rerun2.js",
+      "../suites/golden/data/2026-12-03T02-25-45-946Z-external-recovery-20261203.js",
+      "../suites/golden/data/2026-12-03T02-30-23-152Z-external-language-fixed-20261203.js",
+      "../suites/golden/data/2026-12-03T02-43-12-944Z-external-x37-judge-fix-20261203.js",
+      "../suites/golden/data/2026-12-03T02-55-25-498Z-external-recovery-independent-20261203.js",
+      "../suites/golden/data/2026-12-03T02-55-25-499Z-external-language-independent-20261203.js",
+      "../suites/golden/data/2026-12-03T02-55-25-500Z-external-x37-independent-20261203.js"
     ]
   },
   {

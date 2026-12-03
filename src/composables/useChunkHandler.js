@@ -15,18 +15,20 @@ import { useI18n } from '../i18n/useI18n'
  * @param {Function} deps.dbg                   - dbg(msg, level) debug logger
  * @param {Function} deps._fireGroupAgentsDirect - internal group-agent fire function
  */
+import { buildAttachmentMeta } from '../utils/chatSendPayload.mjs'
+
 export function useChunkHandler({
   scrollToBottom,
   dbg,
   _fireGroupAgentsDirect,
   stickyTarget,
   stopStreamingTimer,
+  getFollowUps,
 } = {}) {
   const chatsStore = useChatsStore()
   const agentsStore = useAgentsStore()
   const { t } = useI18n()
 
-  const overageWarnings = new Set()
   const perChatStreamingMsgId = new Map()    // chatId → string
   const perChatStreamingSegments = new Map() // chatId → segment[]
 
@@ -70,6 +72,16 @@ export function useChunkHandler({
     const seg = { type: 'text', content: '' }
     segments.push(seg)
     perChatStreamingSegments.set(chatId, segments)
+    return seg
+  }
+
+  // Thoughts are shown apart from the reply and never become part of its text.
+  function thinkingSeg(routeKey) {
+    const segments = perChatStreamingSegments.get(routeKey) || []
+    if (segments.at(-1)?.type === 'thinking') return segments.at(-1)
+    const seg = { type: 'thinking', content: '' }
+    segments.push(seg)
+    perChatStreamingSegments.set(routeKey, segments)
     return seg
   }
 
@@ -137,6 +149,55 @@ export function useChunkHandler({
     dbg(`waitForAgentEnd timed out after ${timeoutMs}ms — proceeding with potentially incomplete messages`, 'warn')
   }
 
+  /**
+   * A member read messages the user added. Its bubble ends here, the messages follow, and the rest
+   * of the reply goes into a new bubble below them. Unfinished tools and open permission requests
+   * continue in the new one, where their results will arrive.
+   */
+  function splitReply(chat, agentId, items) {
+    const key = `${chat.id}:${agentId}`
+    const msgId = perChatStreamingMsgId.get(key)
+    const msg = chat.messages.find(m => m.id === msgId)
+    let now = Date.now()
+    const added = items.map(item => ({
+      id: item.id, role: 'user', content: item.text, steered: true,
+      ...(chat.userAgentId ? { userAgentId: chat.userAgentId } : {}),
+      ...(item.attachments?.length ? { attachments: buildAttachmentMeta(item.attachments) } : {}),
+      ...(Object.keys(item.longBlobs || {}).length ? { longBlobs: item.longBlobs } : {}),
+    }))
+    const push = message => {
+      now += 1
+      chat.messages.push({ ...message, timestamp: now, createdAt: now })
+    }
+    if (!msg) return added.forEach(push)
+
+    // A permission request may already be answered on the bubble itself.
+    const answered = s => msg.segments?.find(live => live.type === 'permission' && live.blockId === s.blockId && live.status !== 'pending')
+    const segments = (perChatStreamingSegments.get(key) || [])
+      .map(s => (s.type === 'permission' && answered(s) ? Object.assign(s, { status: answered(s).status }) : s))
+    const open = s => (s.type === 'tool' && s.output === undefined) || (s.type === 'permission' && s.status === 'pending')
+    const done = segments.filter(s => !open(s))
+    const carried = segments.filter(open)
+    const said = done.some(s => !['agent_step', 'thinking'].includes(s.type) && (s.type !== 'text' || s.content?.trim()))
+    if (said) {
+      msg.segments = done.map(s => ({ ...s }))
+      msg.content = done.filter(s => s.type === 'text').map(s => s.content).join('')
+      msg.streaming = false
+      msg.timestamp = now
+      if (msg.streamingStartedAt) msg.durationMs = now - msg.streamingStartedAt
+    } else {
+      chat.messages.splice(chat.messages.indexOf(msg), 1)
+    }
+    added.forEach(push)
+    const id = said ? uuidv4() : msgId
+    push({
+      id, role: 'assistant', content: '', agentId, agentName: msg.agentName, streaming: true,
+      streamingStartedAt: said ? now : msg.streamingStartedAt, segments: carried.map(s => ({ ...s })),
+    })
+    perChatStreamingMsgId.set(key, id)
+    perChatStreamingSegments.set(key, carried)
+  }
+
   async function handleChunk(cId, chunk) {
     // Sub-agent chunks are tagged with `subagentId` by SubAgentManager so the
     // renderer can keep them OUT of the parent agent's msg.content. Dropping
@@ -178,11 +239,32 @@ export function useChunkHandler({
     const targetChat = chatsStore.chats.find(c => c.id === cId)
     if (!targetChat || !targetChat.messages) return
 
+    if (chunk.type === 'external_session_notice') {
+      const keys = { rebuilt: 'externalSessionRebuilt', retry: 'externalDeliveryRetry', unconfirmed: 'externalDeliveryUnconfirmed', missing: 'externalDeliveryMissing', summarized: 'externalHistorySummarized', summary_failed: 'externalHistorySummaryFailed' }
+      if (keys[chunk.kind]) {
+        const now = Date.now()
+        const content = t(`chats.${keys[chunk.kind]}`, { name: chunk.agentName })
+        targetChat.messages.push({ id: uuidv4(), role: 'system', content: chunk.detail ? `${content} (${chunk.detail})` : content, timestamp: now, createdAt: now })
+        scrollToBottom(false, cId)
+      }
+      return
+    }
+
     // An external member says whether a message can be added to the reply it is working on.
     if (chunk.type === 'steering_support') {
       const key = `${cId}:${chunk.agentId}`
       if (chunk.supported) steerableKeys.add(key)
       else steerableKeys.delete(key)
+      return
+    }
+
+    if (chunk.type === 'steer_applied') {
+      const taken = getFollowUps?.()?.takeApplied(cId, chunk.agentId, chunk.messageIds)
+      if (taken?.matched) {
+        splitReply(targetChat, chunk.agentId, taken.items)
+        chatsStore.persist?.()
+        scrollToBottom(false, cId)
+      }
       return
     }
 
@@ -229,21 +311,13 @@ export function useChunkHandler({
         createdAt: startedAt,
         streaming: true,
         streamingStartedAt: startedAt,
+        externalCompaction: !!chunk.externalCompaction,
         agentId: chunk.agentId,
         agentName: chunk.agentName,
         segments: []
       })
       dbg(`agent_start: ${chunk.agentName} (${chunk.agentId})`, 'info')
       scrollToBottom(false, cId)
-      return
-    }
-
-    if (chunk.type === 'subscription_overage') {
-      const key = `${cId}:${chunk.agentId || ''}`
-      if (!overageWarnings.has(key)) {
-        overageWarnings.add(key)
-        await chatsStore.addMessage(cId, { role: 'system', content: t('claudeSubscription.overage') })
-      }
       return
     }
 
@@ -329,7 +403,7 @@ export function useChunkHandler({
             (msg.segments || []).some(s => {
               if (s.type === 'text') return !!s.content?.trim()
               if (s.type === 'tool') return s.output !== undefined
-              if (s.type === 'agent_step') return false
+              if (s.type === 'agent_step' || s.type === 'thinking') return false
               return true
             })
           if (!hasActivity && !msg.errorDetail) {
@@ -424,6 +498,7 @@ export function useChunkHandler({
       perChatStreamingSegments.delete(agentKey)
       runningAgentKeys.delete(agentKey)
       dbg(`agent_end: ${chunk.agentName}`, 'info')
+      getFollowUps?.()?.onAgentEnd(cId, chunk.agentId)
       scrollToBottom(false, cId)
 
       // Check if ALL agents for this chat are now idle — if so, clear isRunning.
@@ -447,7 +522,22 @@ export function useChunkHandler({
     // For group chat chunks tagged with agentId, route to the right agent's streaming message
     const routeKey = chunk.agentId ? `${cId}:${chunk.agentId}` : cId
 
-    if (chunk.type === 'text') {
+    const statusMessage = targetChat.messages?.find(m => m.id === perChatStreamingMsgId.get(routeKey))
+    if (chunk.type === 'external_status' && statusMessage) {
+      statusMessage.externalStatus = { title: chunk.title, details: chunk.details }
+      return
+    }
+    if (statusMessage && ['text', 'thinking', 'tool_call', 'agent_end'].includes(chunk.type)) statusMessage.externalStatus = null
+
+    if (chunk.type === 'media') {
+      if (perChatStreamingMsgId.has(routeKey) && Array.isArray(chunk.files) && chunk.files.length) {
+        const segments = perChatStreamingSegments.get(routeKey) || []
+        segments.push({ type: 'media', files: chunk.files.map(file => ({ ...file })) })
+        perChatStreamingSegments.set(routeKey, segments)
+        flushSegments(routeKey)
+        scrollToBottom(false, cId)
+      }
+    } else if (chunk.type === 'text') {
       const hasMsgId = perChatStreamingMsgId.has(routeKey)
       if (!hasMsgId) {
       }
@@ -618,9 +708,16 @@ export function useChunkHandler({
       dbg(`context: ${chunk.metrics?.percentage ?? 0}% used (${chunk.metrics?.inputTokens ?? 0} in / ${chunk.metrics?.outputTokens ?? 0} out) compactions=${chunk.metrics?.compactionCount ?? 0}`, 'info')
     } else if (chunk.type === 'thinking_start') {
       targetChat.isThinking = true
+      // A further thought block starts its own paragraph.
+      const last = perChatStreamingSegments.get(routeKey)?.at(-1)
+      if (last?.type === 'thinking' && last.content) last.content += '\n\n'
       dbg('thinking started…', 'info')
     } else if (chunk.type === 'thinking') {
-      dbg(`thinking: ${chunk.text?.slice(0,60) ?? ''}…`, 'chunk')
+      if (chunk.text && perChatStreamingMsgId.has(routeKey)) {
+        thinkingSeg(routeKey).content += chunk.text
+        flushSegments(routeKey)
+        scrollToBottom(false, cId)
+      }
     } else if (chunk.type === 'compaction') {
       dbg(`compaction: ${chunk.message || 'context compacted'}`, 'warn')
     } else if (chunk.type === 'compaction_applied') {
@@ -850,7 +947,7 @@ export function useChunkHandler({
       scrollToBottom(false, cId)
       dbg(`send_message_complete for ${cId}`, 'info')
 
-      // (queue system removed — interrupt & steer replaces queuing)
+      getFollowUps?.()?.onTurnEnd(cId)
     }
   }
 

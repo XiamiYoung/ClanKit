@@ -15,7 +15,6 @@ export const PROVIDER_PRESETS = {
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
     freeInfo: { badge: 'paid', labelKey: 'onboarding.freeInfo.paid' },
   },
-  claude_subscription: { name: 'Claude subscription', copyKey: 'claudeSubscription', type: 'claude_subscription', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
   openai_chatgpt: { name: 'ChatGPT subscription', copyKey: 'chatgpt', type: 'openai_chatgpt', auth: 'oauth', defaultBaseURL: 'https://api.openai.com/v1', defaultAuthBaseURL: 'https://auth.openai.com', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
   // Programs on this computer that answer with their own sign-in, tools and permissions.
   claude_code: { name: 'Claude Code', type: 'claude_code', auth: 'local', defaultBaseURL: '', defaultModels: [], hardLimits: {}, apiKeyUrl: null, freeInfo: null },
@@ -263,7 +262,6 @@ export const useConfigStore = defineStore('config', () => {
   function createProvider(presetType, name = null) {
     const preset = PROVIDER_PRESETS[presetType] || PROVIDER_PRESETS.custom
     const settings = {}
-    if (presetType === 'claude_subscription') settings.executablePath = ''
     if (presetType === 'openai_chatgpt') settings.authBaseURL = preset.defaultAuthBaseURL
     if (presetType === 'anthropic') {
       settings.opusModel = ''
@@ -279,7 +277,7 @@ export const useConfigStore = defineStore('config', () => {
       name: name || preset.name,
       alias: '',
       type: preset.type,
-      ...(presetType === 'claude_subscription' ? {} : { apiKey: '', baseURL: preset.defaultBaseURL || '' }),
+      apiKey: '', baseURL: preset.defaultBaseURL || '',
       model: preset.defaultModels[0] || '',
       settings,
       modelSettings: {},

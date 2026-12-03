@@ -1,6 +1,6 @@
 /**
- * Turns ACP session updates into the chunks the chat window already renders. Thoughts, echoed user
- * messages and the text of the tool's own subagents are dropped.
+ * Turns ACP session updates into the chunks the chat window already renders. Echoed user messages
+ * and the text and thoughts of the tool's own subagents are dropped.
  */
 const MAX_RESULT_CHARS = 20000
 
@@ -17,7 +17,9 @@ function describeContent(content) {
 function resultText(call) {
   let text = describeContent(call.content)
   if (!text) text = call.output || ''
-  if (!text && call.rawOutput != null) text = typeof call.rawOutput === 'string' ? call.rawOutput : JSON.stringify(call.rawOutput, null, 2)
+  if (!text && call.rawOutput != null && !(call.content || []).some(item => item.type === 'content' && ['image', 'audio', 'video', 'resource', 'resource_link'].includes(item.content?.type))) {
+    text = typeof call.rawOutput === 'string' ? call.rawOutput : JSON.stringify(call.rawOutput, null, 2)
+  }
   if (text.length > MAX_RESULT_CHARS) text = `${text.slice(0, MAX_RESULT_CHARS)}\n[truncated: ${text.length - MAX_RESULT_CHARS} more chars omitted]`
   return call.status === 'failed' ? `Error: ${text || 'the tool failed'}` : text
 }
@@ -25,6 +27,7 @@ function resultText(call) {
 function createChunkMapper(emit) {
   const calls = new Map()
   let lastMessageId = null
+  let lastThoughtId = null
   let plan = null
   let plans = 0
 
@@ -37,6 +40,18 @@ function createChunkMapper(emit) {
     if (call.reported) return
     call.reported = true
     emit({ type: 'tool_result', toolCallId: call.toolCallId, name: call.name, input: call.input, result })
+    const files = (call.content || []).filter(item => item.type === 'content').map(item => mediaContent(item.content)).filter(Boolean)
+    if (files.length) emit({ type: 'media', files })
+  }
+
+  function mediaContent(content) {
+    if (!content || !['image', 'audio', 'video', 'resource_link', 'resource'].includes(content.type)) return null
+    const resource = content.type === 'resource' ? content.resource : content
+    if (!resource) return null
+    const path = resource.uri || resource.path || ''
+    const data = resource.data || resource.blob || ''
+    if (!path && !data) return null
+    return { path, data, mimeType: resource.mimeType || '', name: resource.name || '' }
   }
 
   function announce(call) {
@@ -50,10 +65,20 @@ function createChunkMapper(emit) {
   function map(update) {
     const kind = update?.sessionUpdate
     if (kind === 'agent_message_chunk') {
-      if (update._meta?.claudeCode?.parentToolUseId || update.content?.type !== 'text' || !update.content.text) return
+      if (update._meta?.claudeCode?.parentToolUseId) return
+      const media = mediaContent(update.content)
+      if (media) { emit({ type: 'media', files: [media] }); return }
+      if (update.content?.type !== 'text' || !update.content.text) return
       const separate = lastMessageId && update.messageId && update.messageId !== lastMessageId
       lastMessageId = update.messageId || lastMessageId
       emit({ type: 'text', text: `${separate ? '\n\n' : ''}${update.content.text}` })
+      return
+    }
+    if (kind === 'agent_thought_chunk') {
+      if (update._meta?.claudeCode?.parentToolUseId || update.content?.type !== 'text' || !update.content.text) return
+      const separate = lastThoughtId && update.messageId && update.messageId !== lastThoughtId
+      lastThoughtId = update.messageId || lastThoughtId
+      emit({ type: 'thinking', text: `${separate ? '\n\n' : ''}${update.content.text}` })
       return
     }
     if (kind === 'plan') {

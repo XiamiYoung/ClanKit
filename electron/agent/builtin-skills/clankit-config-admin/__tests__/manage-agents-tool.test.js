@@ -103,6 +103,12 @@ describe('normalizeCategoryInput', () => {
 })
 
 describe('autoFillProviderModel', () => {
+  it('does not use a local CLI utility model as the default for a new agent', () => {
+    for (const type of ['claude_code', 'codex']) {
+      const config = { providers: [{ id: 'cli', type }], utilityModel: { provider: 'cli', model: 'small' } }
+      expect(autoFillProviderModel({ type: 'system', name: 'x' }, config)).toEqual({ type: 'system', name: 'x' })
+    }
+  })
   const cfg = { utilityModel: { provider: 'qwen', model: 'qwen-plus-latest' } }
   it('fills both fields when missing for system agent', () => {
     const out = autoFillProviderModel({ type: 'system', name: 'x' }, cfg)

@@ -12,6 +12,23 @@ function makeExtractor() {
   return new MemoryExtractor({ model: 'x', apiKey: 'k', baseURL: '' })
 }
 
+it('uses an injected restricted task caller for memory extraction', async () => {
+  const textCaller = vi.fn().mockResolvedValue('{"memories":[{"target":"user","section":"Preferences","entry":"likes tea","confidence":0.9}]}')
+  const extractor = new MemoryExtractor({ model: 'haiku', textCaller })
+  const result = await extractor.extract({ lastUserMessage: 'I like tea', lastAssistantMessage: 'Noted', userAgentId: 'u', systemAgentId: 'a' })
+  expect(result).toEqual([expect.objectContaining({ agentId: 'u', entry: 'likes tea' })])
+  expect(textCaller).toHaveBeenCalledWith(expect.objectContaining({ system: expect.any(String), prompt: expect.any(String) }))
+})
+
+it('uses the restricted caller for collaboration memory extraction', async () => {
+  const textCaller = vi.fn().mockResolvedValue('{"memories":[{"target":"Alice","section":"Relationships","entry":"trusts Bob","confidence":0.9}]}')
+  const extractor = new MemoryExtractor({ model: 'haiku', textCaller })
+  const participants = [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob' }]
+  const result = await extractor.extractFromCollaboration({ transcript: '[Alice]: I trust Bob', participants, existingMemories: {} })
+  expect(result).toEqual([expect.objectContaining({ agentId: 'a', entry: 'trusts Bob' })])
+  expect(textCaller).toHaveBeenCalledOnce()
+})
+
 describe('MemoryExtractor._parseResponse', () => {
   it('parses a plain memories JSON response', () => {
     const text = `{"memories":[{"target":"user","section":"Preferences","entry":"likes coffee","confidence":0.9}]}`

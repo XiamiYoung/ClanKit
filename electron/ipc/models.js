@@ -28,8 +28,10 @@ function register() {
     if (!um?.provider || !um?.model) {
       return { success: false, error: 'Utility model not configured' }
     }
+    const { externalUtility, runExternalUtility } = require('../agent/modelTasks/utility')
+    const external = externalUtility(config)
     const provider = (config.providers || []).find(p => p.type === um.provider || p.id === um.provider)
-    if (!provider?.apiKey) {
+    if (!external && !provider?.apiKey) {
       return { success: false, error: 'Utility model provider missing API key' }
     }
 
@@ -53,6 +55,7 @@ ${modelIds.join('\n')}`
     }
 
     const callOnce = async (maxTokens) => {
+      if (external) return runExternalUtility(config, { prompt, jsonMode: true })
       const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
       if (isOpenAI) {
         const { OpenAIClient } = require('../agent/core/OpenAIClient')

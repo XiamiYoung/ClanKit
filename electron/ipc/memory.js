@@ -213,17 +213,18 @@ function register({ lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtracti
   // Force extraction for any remaining unprocessed messages, bypassing the N=10 threshold.
   ipcMain.handle('memory:extract-on-chat-switch', async (event, { chatId, messages, config, participants, agentPrompts }) => {
     try {
-      const sinceCount = lastExtractedMsgCount.get(chatId) || 0
-      lastExtractedMsgCount.set(chatId, messages.length)
-
-      await runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants, sinceCount)
+      if (config?.utilityModel?.provider && config?.utilityModel?.model) {
+        const sinceCount = lastExtractedMsgCount.get(chatId) || 0
+        lastExtractedMsgCount.set(chatId, messages.length)
+        await runMemoryExtraction(event, chatId, messages, config, agentPrompts, participants, sinceCount)
+      }
 
       // Index this chat for history search
-      const agentId = agentPrompts?.systemAgentId
-      if (agentId && messages && messages.length > 0) {
+      const agentIds = require('../memory/historyAgentIds').historyAgentIds({ participants, systemAgentId: agentPrompts?.systemAgentId })
+      if (agentIds.length && messages && messages.length > 0) {
         try {
           const idx = new HistoryIndex(ds.paths().AGENT_MEMORY_DIR)
-          idx.indexChat(chatId, messages, agentId)
+          for (const agentId of agentIds) idx.indexChat(chatId, messages, agentId)
         } catch (err) {
           logger.error('[HistoryIndex] indexing on switch failed', err.message)
         }
@@ -240,18 +241,21 @@ function register({ lastExtractedMsgCount, pendingMemoryFacts, runMemoryExtracti
     try {
       const um = config.utilityModel
       if (!um?.provider || !um?.model) return { success: true, count: 0 }
-      const providerCfg = (config.providers || []).find(p => p.type === um.provider && p.apiKey)
-      if (!providerCfg?.apiKey) return { success: true, count: 0 }
-      if (!providerCfg?.baseURL && um.provider !== 'google') return { success: true, count: 0 }
+      const providerCfg = (config.providers || []).find(p => p.id === um.provider) || (config.providers || []).find(p => p.type === um.provider && p.apiKey)
+      const providerType = providerCfg?.type || um.provider
+      const externalTask = require('../agent/modelTasks/textTask').isTaskProvider({ type: providerType })
+      if (!externalTask && !providerCfg?.apiKey) return { success: true, count: 0 }
+      if (!externalTask && !providerCfg?.baseURL && providerType !== 'google') return { success: true, count: 0 }
 
-      const isOpenAI = um.provider !== 'anthropic' && um.provider !== 'openrouter' && um.provider !== 'google'
+      const isOpenAI = providerType !== 'anthropic' && providerType !== 'openrouter' && providerType !== 'google'
       const extractor = new MemoryExtractor({
         model:        um.model,
         apiKey:       providerCfg.apiKey,
         baseURL:      providerCfg.baseURL,
         isOpenAI,
-        directAuth:   isOpenAI && um.provider !== 'openai',
-        providerType: um.provider,
+        directAuth:   isOpenAI && providerType !== 'openai',
+        providerType,
+        textCaller:   externalTask ? require('./agent')._organizingCaller(config, chatId) : null,
       })
 
       // Read existing memory blobs for each participant

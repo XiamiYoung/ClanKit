@@ -8,6 +8,47 @@
 
 ---
 
+## 1.1 新增——让 Claude Code 和 Codex 组成一个团队
+
+![Claude Code、Codex 和 ClanKit 内置数字人在同一个群聊里协作（示意图）](./docs/screenshots/zh/agent_team.png)
+
+*示意图，对话为模拟内容。*
+
+把 Claude Code 和 Codex 作为数字人接入 ClanKit，和内置数字人一起完成同一件事：
+
+- **一个群聊**——Claude Code、Codex 和 ClanKit 的数字人共享同一段对话，不用在多个窗口之间复制结果。
+- **用 `@` 分工和交接**——每个数字人领自己的部分，可以同时开工，也可以做完后交给另一个审查。
+- **文件夹和权限由你决定**——它们在你为对话选择的文件夹里工作，授权请求直接在对话里确认。
+
+需要在本机安装并登录 Claude Code 或 Codex。
+
+---
+
+<!-- evals:start -->
+## 评测
+
+Agent 行为的改动，用虚构数据的题目走应用真实链路来检验。最近一次结果（`gpt-6.1-terra`，2026-11-30，其中 4 道题是在早先结果上补跑的）：**85 / 85** 通过。
+
+[![各分类历次运行通过率](./evals/publish/trend.svg)](https://clankit.app/evals/dashboard/)
+
+虚线表示这一步的题目或评分规则有变化。
+
+| 分类 | 通过 |
+| --- | --- |
+| 对话 | 17 / 17 |
+| 工具 | 16 / 16 |
+| 历史记忆 | 15 / 15 |
+| 群聊 | 14 / 14 |
+| 长任务 | 18 / 18 |
+| 外部入口 | 5 / 5 |
+
+<a href="https://clankit.app/evals/dashboard/"><kbd>打开评测面板</kbd></a>
+
+[评测说明](./evals/README.md)
+<!-- evals:end -->
+
+---
+
 ## Demo
 
 <a href="https://www.bilibili.com/video/BV1cndPBDE6r/" title="在 Bilibili 观看 ClanKit 演示">
@@ -94,6 +135,7 @@
 - 多服务商、多模型——支持按对话和按 Agent 覆盖模型
 - 多 Agent 系统，每个 Agent 拥有独立人设、Skills 和工具
 - 群聊支持多 Agent 协作 + `@` 提及路由
+- Claude Code 和 Codex 可作为数字人，与内置数字人在同一对话中协作
 - 完全的 per-Agent 隔离：Prompt、Skills、MCP、HTTP 工具、RAG 上下文互不串扰
 
 **工具调用与自动化**
@@ -147,7 +189,7 @@ npm run dev
 ## 快速开始
 
 1. 启动 App。
-2. 进入 **Config** → **Providers**，至少添加一个服务商（Anthropic、OpenRouter、OpenAI 等）并填入 API Key。
+2. 进入 **Config** → **Providers**，至少添加一个服务商（Anthropic、OpenRouter、OpenAI 等）并填入 API Key。也可以选择订阅方式：Claude Code、Codex 或 ChatGPT，无需 API Key。
 3. 选一个默认模型。
 4. 进入 **Chats**，开聊。
 

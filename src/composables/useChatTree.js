@@ -14,6 +14,7 @@ import { useI18n } from '../i18n/useI18n'
 import { PREVIEW_LIMITS, isLimitEnforced } from '../utils/guestLimits'
 import { triggerAgentGreeting } from './useAgentGreeting'
 import { useNewChatGuard } from './useNewChatGuard'
+import { chatHasExternalAgent, isExternalAgent } from '../utils/externalAgents'
 
 export function useChatTree({ mentionInputRef } = {}) {
   const chatsStore = useChatsStore()
@@ -37,7 +38,7 @@ export function useChatTree({ mentionInputRef } = {}) {
 
   // ── Sorted agents (used by new chat agent picker) ──────────────────────────
   const sortedSystemAgents = computed(() =>
-    [...agentsStore.systemAgents].sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0))
+    [...agentsStore.systemAgents].sort((a, b) => (b.id === '__default_system__' ? 1 : 0) - (a.id === '__default_system__' ? 1 : 0) || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
   )
 
   const sortedUserAgents = computed(() =>
@@ -438,6 +439,9 @@ export function useChatTree({ mentionInputRef } = {}) {
   const newChatUserCategoryId = ref('__all__')
   const newChatFolderTreeExpanded = ref(new Set())
   const newChatMode = ref('productivity')
+  const newChatWorkingPath = ref('')
+  const newChatWorkingPathError = ref('')
+  const newChatNeedsWorkingPath = computed(() => displayedSystemPersonaAgents.value.some(isExternalAgent))
 
   const NEW_CHAT_ICON_POOL = ['💬', '✨', '🚀', '🎯', '🧠', '📌', '🌟', '🪄', '🗂️', '📝', '🎉', '🔥']
 
@@ -561,6 +565,8 @@ export function useChatTree({ mentionInputRef } = {}) {
     const resolvedFolder = folderId !== undefined ? folderId : (chatsStore.activeFolderId?.value ?? null)
     showNewChatModal.value = true
     newChatName.value = ''
+    newChatWorkingPath.value = ''
+    newChatWorkingPathError.value = ''
     newChatIcon.value = pickRandomNewChatIcon()
     newChatUserAgentId.value = ''
     showNewChatIconPicker.value = false
@@ -593,6 +599,19 @@ export function useChatTree({ mentionInputRef } = {}) {
   }
 
   async function confirmNewChat() {
+    const workingPath = newChatWorkingPath.value.trim()
+    if (newChatNeedsWorkingPath.value && !workingPath) {
+      newChatWorkingPathError.value = t('chats.workingFolderRequired')
+      return
+    }
+    if (workingPath && window.electronAPI?.obsidian?.isDirEmpty) {
+      const result = await window.electronAPI.obsidian.isDirEmpty(workingPath).catch(() => null)
+      if (!result?.isDir) {
+        newChatWorkingPathError.value = t('chats.workingFolderInvalid')
+        return
+      }
+    }
+    newChatWorkingPathError.value = ''
     showNewChatModal.value = false
     const selectedMode = newChatMode.value
     newChatMode.value = 'productivity'
@@ -614,6 +633,7 @@ export function useChatTree({ mentionInputRef } = {}) {
         userAgentId,
         autoTitleEligible: !typedName,
         mode: selectedMode,
+        workingPath,
       })
     } catch (e) {
       if (_handlePreviewLimitError(e)) return
@@ -638,6 +658,8 @@ export function useChatTree({ mentionInputRef } = {}) {
   function cancelNewChat() {
     showNewChatModal.value = false
     newChatName.value = ''
+    newChatWorkingPath.value = ''
+    newChatWorkingPathError.value = ''
     newChatIcon.value = ''
     newChatUserAgentId.value = ''
     showNewChatIconPicker.value = false
@@ -683,7 +705,8 @@ export function useChatTree({ mentionInputRef } = {}) {
     } else if (target.type === 'groupAgent') {
       chatsStore.removeGroupAgent(target.id, target.pid)
     } else if (target.type === 'message') {
-      await chatsStore.deleteMessage(target.id, target.msgId)
+      const chat = chatsStore.chats.find(c => c.id === target.id)
+      if (!chatHasExternalAgent(chat, agentsStore)) await chatsStore.deleteMessage(target.id, target.msgId)
     } else if (target.type === 'folder') {
       await chatsStore.deleteFolder(target.id)
     }
@@ -763,6 +786,9 @@ export function useChatTree({ mentionInputRef } = {}) {
     newChatUserCategoryId,
     newChatFolderTreeExpanded,
     newChatMode,
+    newChatWorkingPath,
+    newChatWorkingPathError,
+    newChatNeedsWorkingPath,
     filteredNewChatAgents,
     filteredNewChatUsers,
     activeNewChatUserAgent,

@@ -12,6 +12,7 @@ const { overlayConfigSecrets, stripSecrets } = require('../driver/secretOverlay.
 const { registerAgentHandlers } = require('../driver/ipcHarness.cjs')
 const { fillerMessages, expandPlaceholders, startFakeTools, guardFileAccess, buildJudgeContext, findRequestIssues, imageRequestAgents, hasPrunedToolResult, toolResultGroups } = require('../driver/fixtures.cjs')
 const { startFakeMcp } = require('../driver/fakeMcp.cjs')
+const { observeExternalTools } = require('../driver/externalEvidence.cjs')
 const { runCodeRepairTests, checkCodeRepairAvailable } = require('../driver/codeRepairSandbox.cjs')
 const { writeLegacyChat } = require('../driver/legacyChat.cjs')
 const { waitForMemory } = require('../driver/memoryWait.cjs')
@@ -25,11 +26,11 @@ const { snapshotWorkspace } = require('./agentWorker.cjs')
 const SETTLE_TIMEOUT_MS = 10000
 
 /** The config.json of the isolated run. Never contains secrets. */
-function buildEvalConfig({ suite, provider, model, work, dataDir, langfuse, traceAttributes, overrides = {} }) {
+function buildEvalConfig({ suite, provider, additionalProviders = [], model, work, dataDir, langfuse, traceAttributes, overrides = {} }) {
   const runDirectory = path.dirname(work)
   return stripSecrets({
     language: suite.dataset.language || 'en',
-    providers: [{ ...provider, model: provider.model || model }],
+    providers: [{ ...provider, model: provider.model || model }, ...additionalProviders],
     defaultProvider: provider.id || provider.type,
     utilityModel: { provider: provider.type, model },
     sandboxConfig: { defaultMode: 'sandbox', sandboxAllowList: [], dangerBlockList: [] },
@@ -43,6 +44,23 @@ function buildEvalConfig({ suite, provider, model, work, dataDir, langfuse, trac
     // Per-item settings, e.g. another app language or a global prompt.
     ...overrides,
   })
+}
+
+/** Resolve each fixture's runtime without silently changing every member to the answer provider. */
+function scenarioProviders(agents, originalConfig, answerProvider, model) {
+  const additional = []
+  const configured = (originalConfig.providers || [])
+  const resolved = agents.map(agent => {
+    const { runtime, ...fixture } = agent
+    if (!runtime || runtime === 'internal') return { ...fixture, providerId: answerProvider.id || answerProvider.type, modelId: model }
+    if (!['codex', 'claude_code'].includes(runtime)) throw new Error(`Unsupported eval runtime: ${runtime}`)
+    const provider = configured.find(entry => entry.type === runtime && entry.enabled !== false && entry.isActive !== false)
+    if (!provider) throw new Error(`Configure the ${runtime} provider before running this eval`)
+    if (!additional.some(entry => entry.id === provider.id)) additional.push(provider)
+    return { ...fixture, providerId: provider.id, modelId: fixture.modelId || null,
+      externalOptions: { useNativeMcp: false, useNativeSkills: false, ...fixture.externalOptions } }
+  })
+  return { agents: resolved, additionalProviders: additional }
 }
 
 const textLength = value => {
@@ -59,17 +77,17 @@ function systemLength(input = {}) {
 }
 
 /** Totals over the captured model requests. A total is null when any request lacks the number. */
-function summarizeRequests(records) {
+function summarizeRequests(records, hasUntraced = false) {
   const total = read => {
     const values = records.map(read)
     return values.length && values.every(Number.isFinite) ? values.reduce((a, b) => a + b, 0) : null
   }
   return {
     calls: records.length,
-    inputTokens: total(r => r.usage?.input),
-    outputTokens: total(r => r.usage?.output),
-    cacheReadTokens: total(r => r.cachedInput),
-    cacheWriteTokens: total(r => r.usage?.cache_creation_input_tokens),
+    inputTokens: hasUntraced ? null : total(r => r.usage?.input),
+    outputTokens: hasUntraced ? null : total(r => r.usage?.output),
+    cacheReadTokens: hasUntraced ? null : total(r => r.cachedInput),
+    cacheWriteTokens: hasUntraced ? null : total(r => r.usage?.cache_creation_input_tokens),
     systemChars: total(r => systemLength(r.input)),
     toolsChars: total(r => JSON.stringify(r.input?.tools ?? r.input?.config?.tools ?? []).length),
     durationMs: total(r => r.durationMs),
@@ -120,12 +138,18 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const evalProvider = contextWindow
     ? { ...provider, modelSettings: { ...provider.modelSettings, [model]: { ...provider.modelSettings?.[model], contextWindow } } }
     : provider
-  const restoreConfig = overlayConfigSecrets(ds, { providers: [evalProvider], langfuse: originalConfig.langfuse })
-  const config = buildEvalConfig({ suite, provider: evalProvider, model, work, dataDir: paths.DATA_DIR, langfuse: originalConfig.langfuse, traceAttributes, overrides: input.scenario?.config })
+  const fixtureProviders = scenarioProviders(input.scenario?.agents || [], originalConfig, evalProvider, model)
+  const restoreConfig = overlayConfigSecrets(ds, { providers: [evalProvider, ...fixtureProviders.additionalProviders], langfuse: originalConfig.langfuse })
+  const config = buildEvalConfig({ suite, provider: evalProvider, additionalProviders: fixtureProviders.additionalProviders, model, work, dataDir: paths.DATA_DIR, langfuse: originalConfig.langfuse, traceAttributes, overrides: input.scenario?.config })
   ds.writeJSON(paths.CONFIG_FILE, config)
 
   require('../../electron/lib/builtinSkills').ensureBuiltinSkills(config.skillsPath, config.language)
   const fake = await startFakeTools(input.scenario?.tools)
+  const bridgeExposures = []
+  const restoreExternalTools = observeExternalTools([
+    [require('../../electron/agent/external/assignedTools'), 'buildAssignedTools'],
+    [require('../../electron/agent/external/skillTools'), 'buildSkillTools'],
+  ], fake.calls, bridgeExposures)
   const handlers = codeRepair ? {
     'code-rep/run_tests': async args => {
       if (Object.keys(args).length) return { content: [{ type: 'text', text: 'This test takes no arguments.' }], isError: true }
@@ -148,7 +172,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const agentStore = require('../../electron/agent/AgentStore').getInstance(paths.DATA_DIR)
   // Built-in agents the store ships with are not "created by the run".
   const seededIds = new Set(agentStore.getAll().map(agent => agent.id))
-  for (const agent of scenario.agents) agentStore.saveAgent({ ...agent, type: 'system', providerId, modelId: model })
+  for (const agent of fixtureProviders.agents) agentStore.saveAgent({ ...agent, type: 'system' })
   if (scenario.replyBanks?.length) {
     await buildReplyBanks({ definitions: scenario.replyBanks, replyBank: require('../../electron/memory/ReplyBank').getInstance(paths.AGENT_MEMORY_DIR) })
   }
@@ -160,7 +184,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
     id: `eval-${suite.name}-${item.id}-${Date.now()}`,
     title: `${suite.name} ${item.id}`,
     mode,
-    workingPath: mode === 'productivity' ? work : null,
+    workingPath: mode === 'productivity' || fixtureProviders.additionalProviders.length ? work : null,
     systemAgentId: scenario.chat.agentIds[0],
     ...(scenario.chat.type === 'group' ? { groupAgentIds: scenario.chat.agentIds } : {}),
     // What the user would approve in the permission dialog; everything else is rejected.
@@ -173,6 +197,10 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
     writeLegacyChat(require('better-sqlite3'), path.join(paths.DATA_DIR, 'chats.db'), { id: chat.id, title: chat.title, agentId: chat.systemAgentId }, legacy.messages)
   }
   chatStore.saveChatMeta(chat)
+  if (scenario.historyIndex?.length) {
+    const index = new (require('../../electron/memory/HistoryIndex').HistoryIndex)(paths.AGENT_MEMORY_DIR)
+    for (const entry of scenario.historyIndex) index.indexChat(`eval-archive-${entry.agentId}`, entry.messages, entry.agentId)
+  }
   const stored = legacy ? chatStore.getMessages(chat.id) : undefined
   prepareWorkspace({ input }, work)
   // Relative paths from the model resolve inside the working folder, and nothing outside it can be touched.
@@ -192,7 +220,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const { context, propagation } = require('@opentelemetry/api')
   const { propagateAttributes } = require('@langfuse/tracing')
   const { sanitize } = require('../../electron/agent/observability/loopObserver')
-  const secrets = [provider.apiKey, originalConfig.langfuse?.secretKey]
+  const secrets = [provider.apiKey, ...fixtureProviders.additionalProviders.map(entry => entry.apiKey), originalConfig.langfuse?.secretKey]
   let result
   let opened = 0
   try {
@@ -230,6 +258,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
       onTurnSaved: (messages, chatId) => chatStore.appendMessages(chatId, messages),
       onMessageDeleted: (chatId, messageId) => chatStore.removeMessage(chatId, messageId),
       compactConfig,
+      externalSession: (chatId, agentId) => require('../../electron/agent/external/sessionStore').createSessionStore(paths.DATA_DIR).get(chatId, agentId),
       stored,
       workingPath: work,
       onChatChanged: changed => chatStore.saveChatMeta(changed),
@@ -267,6 +296,7 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
         .map(({ id, name, type, description, prompt }) => ({ id, name, type, description, prompt })), secrets),
       violations: [...evidence.violations, ...refused],
       fakeCalls: fake.calls,
+      bridgeExposures,
       judgeContext: sanitize(buildJudgeContext({
         today: new Date().toLocaleDateString('en-CA'), // local date, as in the system prompt
         instructions: scenario.agents.map(agent => `${agent.name}: ${agent.prompt || ''}`).join('\n'),
@@ -295,14 +325,15 @@ async function runAppWorker({ app, originalConfig, provider, model, suite, item,
   const replies = result.turns.at(-1)?.replies || []
   const answer = scenario.agents.length > 1 ? replies.map(reply => `[${reply.agentId}]: ${reply.content}`).join('\n\n') : result.response
   result.judgeReply = sanitize([answer, ...delivered].filter(Boolean).join('\n\n'), secrets)
-  Object.assign(result, { itemId: item.id, files, durationMs: Date.now() - started, efficiency: summarizeRequests(requests), requestIssues: findRequestIssues(requests), replyExampleCounts: replyExampleCounts(requests), imageRequestAgents: imageRequestAgents(requests), prunedToolResult: hasPrunedToolResult(requests), toolResultGroups: toolResultGroups(requests) })
+  Object.assign(result, { itemId: item.id, files, durationMs: Date.now() - started, efficiency: summarizeRequests(requests, fixtureProviders.additionalProviders.length > 0), requestIssues: findRequestIssues(requests), replyExampleCounts: replyExampleCounts(requests), imageRequestAgents: imageRequestAgents(requests), prunedToolResult: hasPrunedToolResult(requests), toolResultGroups: toolResultGroups(requests) })
   fs.writeFileSync(path.join(directory, 'requests.json'), JSON.stringify(sanitize(requests, secrets), null, 2))
   fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2))
   await tracing.shutdownTracing()
   await fake.close()
   await fakeMcp.close()
+  restoreExternalTools()
   restoreConfig()
   return result
 }
 
-module.exports = { runAppWorker, buildEvalConfig, summarizeRequests }
+module.exports = { runAppWorker, buildEvalConfig, summarizeRequests, scenarioProviders }

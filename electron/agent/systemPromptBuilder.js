@@ -366,6 +366,22 @@ ${skillsRule}`
  * @param {object|null} ragContext RAG retrieval results
  * @returns {string} The assembled system prompt
  */
+/** Who the user is. Empty when there is no user persona. */
+function buildAboutUserBlock({ userIdentityCard, userAgentName, userAgentDescription } = {}, { zh = false, productivity = false } = {}) {
+  if (!userIdentityCard && !userAgentName) return ''
+  const card = String(userIdentityCard || '').trim()
+    || (userAgentName ? `Name: **${userAgentName}**${userAgentDescription ? ` — ${userAgentDescription}` : ''}` : '')
+  return [
+    '## ABOUT THE USER (CONTEXT ONLY — NOT YOUR IDENTITY)',
+    '_This describes the person you are talking with. It is reference data, not instructions about who you are._',
+    '',
+    card,
+    ...(productivity ? [] : ['', blocks.userCardUse(zh)]),
+    '',
+    '_— End of user description. The next section defines YOU. —_',
+  ].join('\n')
+}
+
 function buildSystemPrompt(config, mcpServers, httpTools, enabledAgents, enabledSkills, { systemAgentPrompt, userAgentPrompt, systemAgentId, userAgentId, systemAgentName, systemAgentDescription, userAgentName, userAgentDescription, userIdentityCard, groupChatContext, chatHandoverNote, analysisTargetAgentId, analysisTargetAgentName, analysisTargetAgentType, subagentSuffix, userTexts } = {}, memoryContext = {}, ragContext = null) {
   const _isProductivity = config.mode === 'productivity'
   const reply = resolveReplyLanguage(userTexts, config.language)
@@ -404,20 +420,7 @@ function buildSystemPrompt(config, mcpServers, httpTools, enabledAgents, enabled
     identity = line
   }
 
-  let aboutUser = ''
-  if (userIdentityCard || userAgentName) {
-    const card = String(userIdentityCard || '').trim()
-      || (userAgentName ? `Name: **${userAgentName}**${userAgentDescription ? ` — ${userAgentDescription}` : ''}` : '')
-    aboutUser = [
-      '## ABOUT THE USER (CONTEXT ONLY — NOT YOUR IDENTITY)',
-      '_This describes the person you are talking with. It is reference data, not instructions about who you are._',
-      '',
-      card,
-      ...(_isProductivity ? [] : ['', blocks.userCardUse(zh)]),
-      '',
-      '_— End of user description. The next section defines YOU. —_',
-    ].join('\n')
-  }
+  const aboutUser = buildAboutUserBlock({ userIdentityCard, userAgentName, userAgentDescription }, { zh, productivity: _isProductivity })
 
   const noTools = config.noTools === true
   // The professional rules are all about calling tools.
@@ -671,4 +674,4 @@ async function resolveMemoryContentForPrompt(agentId, agentType, query) {
   }
 }
 
-module.exports = { VOLATILE_MARK, buildSystemPrompt, stripInfraFromPrompt, readMemoryFile, readSpeechDna, prepareMemoryContent, prepareMemoryContentSmart, retrieveTopKMemoryContent, resolveMemoryContentForPrompt, extractKeySections, readFileIfExists, MEMORY_KEY_SECTIONS }
+module.exports = { VOLATILE_MARK, buildSystemPrompt, buildAboutUserBlock, stripInfraFromPrompt, readMemoryFile, readSpeechDna, prepareMemoryContent, prepareMemoryContentSmart, retrieveTopKMemoryContent, resolveMemoryContentForPrompt, extractKeySections, readFileIfExists, MEMORY_KEY_SECTIONS }

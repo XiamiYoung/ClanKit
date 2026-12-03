@@ -11,20 +11,25 @@ const { computeSyncStatus } = require('../lib/aidocSyncStatus')
 const { resolveLink } = require('../lib/aidocLinkResolver')
 const { createCoalescingRunner } = require('../lib/aidocQueue')
 const { buildIngestPlan, runIngest } = require('../lib/aidocIngest')
-const { reconcileRemovedSources } = require('../lib/aidocReconcile')
+const { reconcileRemovedSources, repairSourceMoves } = require('../lib/aidocReconcile')
 const { registryPathFor, readRegistry, readRegistryStrict, updateRegistry, classifySources } = require('../lib/aidocRegistry')
 const { sha256File } = require('../lib/aidocFrontmatter')
 const { normalizeLoopConfig, validateLoopConfig, injectCachedModelMaxOutputTokens } = require('./agentRuntimeUtils')
 const { withIsolatedAgentLoop } = require('../agent/runIsolatedAgentLoop')
+const { createExternalToolTask } = require('../agent/modelTasks/toolTask')
+const { runExternalTextTask, isTaskProvider } = require('../agent/modelTasks/textTask')
 const { lookupModelCatalog, lookupModelMaxOutputTokens } = require('../agent/modelDefaults')
 const { listWikiPages, readWikiPage, readWikiTopicExcerpt } = require('../lib/aidocWikiReader')
 const { classifyWikiTopics } = require('../lib/aidocWikiTopics')
 const { WIKI_LANGUAGES, WIKI_LANGUAGE_NAMES, normalizeWikiLanguage, validateWikiLanguages, wikiLanguageOf } = require('../lib/aidocLanguages')
 
+const INGEST_REQUEST = 'Organize the specified source into the wiki.'
 const MAX_MODEL_ID_LENGTH = 200
 const MAX_MODELS_PER_PROVIDER = 200
 
+// External tools sign in by themselves, so they need no key or address here.
 function isUsableProvider(provider) {
+  if (isTaskProvider(provider)) return Boolean(provider.id)
   return Boolean(provider?.id && provider.baseURL?.trim()
     && (provider.apiKey?.trim() || provider.type === 'ollama'))
 }
@@ -94,10 +99,16 @@ const WIKI_TOPIC_START_TOKENS = 16384
 // The Anthropic SDK rejects much larger non-streaming requests.
 const WIKI_TOPIC_MAX_TOKENS = 20480
 const WIKI_TOPIC_TIMEOUT_MS = 180000
+const EXTERNAL_TOPIC_TIMEOUT_MS = 10 * 60 * 1000
 
-function createWikiTopicClassifier(config, paths, root, dataStore) {
-  const loop = ingestLoopConfig(config, paths, root, selectedIngestModel(config))
+function createWikiTopicClassifier(config, paths, root, dataStore, choice = selectedIngestModel(config)) {
+  const loop = ingestLoopConfig(config, paths, root, choice)
   if (!loop) return null
+  if (loop.externalTask) {
+    return ({ system, prompt, signal }) => runExternalTextTask({
+      system, prompt, model: loop.customModel, config: loop, signal, timeoutMs: EXTERNAL_TOPIC_TIMEOUT_MS,
+    })
+  }
   const { _retryWithAdaptiveMaxTokens, _makeTruncationError } = require('../agent/chatImport/personaBuilder')
   const resolved = normalizeLoopConfig(loop)
   resolved._scenario = 'aidoc-wiki-topics'
@@ -161,6 +172,16 @@ function ingestLoopConfig(config, paths, root, { providerId, model } = {}) {
     if (modelId.length > MAX_MODEL_ID_LENGTH) return null
   }
   if (!modelId || !isUsableProvider(provider)) return null
+  // Runs through the tool's own program, not through ClanKit's agent loop.
+  if (isTaskProvider(provider)) {
+    return {
+      externalTask: true,
+      providers: [{ ...provider, model: modelId }],
+      provider: { id: provider.id, type: provider.type, model: modelId },
+      customModel: modelId,
+      language: config.language,
+    }
+  }
 
   const loopConfig = {
     providers: [{ ...provider, model: modelId }],
@@ -208,6 +229,10 @@ async function runIngestAgent({ loopConfig, source, lang, wikiRoot, tool, previo
     'After the tools finish, summarize what changed in one or two sentences.',
   ].join('\n')
 
+  if (loopConfig.externalTask) {
+    return runExternalIngest({ key, loopConfig, system: systemAgentPrompt, tool, active, onAction })
+  }
+
   return withIsolatedAgentLoop({
     loopConfig: { ...loopConfig, language: lang, chatId: key, extraTools: { aidoc_wiki: tool } },
     registrationKey: key,
@@ -218,7 +243,7 @@ async function runIngestAgent({ loopConfig, source, lang, wikiRoot, tool, previo
     let summary = ''
     let truncated = false
     try {
-      await loop.run([{ role: 'user', content: 'Organize the specified source into the wiki.' }], [], [], chunk => {
+      await loop.run([{ role: 'user', content: INGEST_REQUEST }], [], [], chunk => {
         if (chunk.type === 'text') summary += chunk.text || ''
         if (chunk.type === 'tool_call') onAction(chunk.input?.operation || chunk.name)
         if (chunk.type === 'max_tokens_reached') truncated = true
@@ -231,6 +256,26 @@ async function runIngestAgent({ loopConfig, source, lang, wikiRoot, tool, previo
       active.loops.delete(loop)
     }
   })
+}
+
+async function runExternalIngest({ key, loopConfig, system, tool, active, onAction }) {
+  if (active.stopRequested) throw abortIngest()
+  const task = createExternalToolTask({
+    backend: loopConfig.provider.type === 'codex' ? 'codex' : 'claude-code',
+    system, prompt: INGEST_REQUEST, model: loopConfig.customModel, config: loopConfig, tool, onAction,
+  })
+  const { registerLoop, unregisterLoop } = require('./agent')
+  active.loops.add(task)
+  registerLoop(key, task, { chatId: key, agentId: null, agentName: null, isGroup: false, type: 'aidoc-ingest', external: true })
+  try {
+    return await task.run()
+  } catch (error) {
+    if (active.stopRequested || error.name === 'AbortError') throw abortIngest()
+    throw error
+  } finally {
+    unregisterLoop(key)
+    active.loops.delete(task)
+  }
 }
 
 function requestIngestStop(active) {
@@ -399,6 +444,7 @@ function registerHandlers(ipcMain, ds, { runAgent = runIngestAgent } = {}) {
     const modelCache = paths.PROVIDER_MODELS_FILE ? await ds.readJSONAsync(paths.PROVIDER_MODELS_FILE, {}) : {}
     return {
       sources: plan.sources.map(({ rel, size, state, langs }) => ({ rel, size, state, langs })),
+      allSources: plan.allSources,
       languages: { available: [...WIKI_LANGUAGES], selected: languages, otherWork },
       removed: only === undefined ? plan.removed : [],
       overflow: plan.overflow,
@@ -491,10 +537,10 @@ function registerHandlers(ipcMain, ds, { runAgent = runIngestAgent } = {}) {
       const removed = reconcileRemoved ? plan.removed : []
       const overflow = plan.overflow
       if (sources.length && !loopConfig) return { success: false, code: hasChoice ? 'invalid_model' : 'providerMissing' }
-      if (active.stopRequested || (!sources.length && !removed.length)) {
+      if (active.stopRequested || (!reconcileRemoved && !sources.length && !removed.length)) {
         return finish({ done: [], failed: [], stopped: active.stopRequested, overflow, remainingRemoved: removed.length })
       }
-      if (sources.length) {
+      if (sources.length && loopConfig) {
         loopConfig.modelContextWindow = ingestContextWindow(loopConfig.providers[0], loopConfig.customModel, paths, ds)
         injectCachedModelMaxOutputTokens(loopConfig, ds)
       }
@@ -514,9 +560,20 @@ function registerHandlers(ipcMain, ds, { runAgent = runIngestAgent } = {}) {
       })
       try {
         let cleanup
+        let repair
+        let completedMoves = []
+        if (reconcileRemoved && !active.stopRequested) {
+          progress({ type: 'reconciling' })
+          repair = await repairSourceMoves({ root, registryFile, removed, shouldStop: () => active.stopRequested })
+          if (repair.movedTargets.length) {
+            const updatedRegistry = await readRegistryStrict(registryFile)
+            sources = (await buildIngestPlan({ root, registry: updatedRegistry, only, includeIngested: options.force === true, languages })).sources
+            completedMoves = repair.movedTargets.filter(rel => !sources.some(source => source.rel === rel))
+          }
+        }
         if (removed.length && !active.stopRequested) {
           progress({ type: 'reconciling' })
-          cleanup = await reconcileRemovedSources({ root, registryFile, removed, shouldStop: () => active.stopRequested })
+          cleanup = await reconcileRemovedSources({ root, registryFile, removed: removed.filter(rel => !repair?.removed.includes(rel) && !repair?.deferred.includes(rel)), shouldStop: () => active.stopRequested })
         }
         result = sources.length && !active.stopRequested ? await runIngest({
           root, registryFile, sources, batchSize,
@@ -530,7 +587,7 @@ function registerHandlers(ipcMain, ds, { runAgent = runIngestAgent } = {}) {
             }),
           }),
         }) : { done: [], failed: [], stopped: active.stopRequested }
-        if (cleanup) result = { ...result, ...cleanup, warnings: [...(result.warnings || []), ...cleanup.warnings] }
+        if (cleanup || repair) result = { ...result, done: [...new Set([...result.done, ...completedMoves])], removed: [...(repair?.removed || []), ...(cleanup?.removed || [])], deletedPages: cleanup?.deletedPages || [], updatedPages: [...new Set([...(repair?.updatedPages || []), ...(cleanup?.updatedPages || [])])], warnings: [...(result.warnings || []), ...(repair?.warnings || []), ...(cleanup?.warnings || [])] }
       } catch (error) {
         if (error?.code === 'registry_unreadable') return { success: false, code: 'registry_unreadable', error: error.message }
         throw error
@@ -597,14 +654,23 @@ function registerHandlers(ipcMain, ds, { runAgent = runIngestAgent } = {}) {
 
   handle('wiki-categorize', async ({ root, cacheFile, config, paths, options, event }) => {
     if (activeIngest?.cacheFile === cacheFile || topicJobs.has(cacheFile)) return { success: false, code: 'busy' }
-    const classify = createWikiTopicClassifier(config, paths, root, ds)
-    if (!classify) return { success: false, code: 'providerMissing' }
+    const hasChoice = options.providerId !== undefined || options.model !== undefined
+    const choice = hasChoice
+      ? { providerId: options.providerId, model: typeof options.model === 'string' ? options.model.trim() : options.model }
+      : selectedIngestModel(config)
+    const classify = createWikiTopicClassifier(config, paths, root, ds, choice)
+    if (!classify) return { success: false, code: hasChoice ? 'invalid_model' : 'providerMissing' }
     const onProgress = options.requestId
       ? data => send(event.sender, 'aidoc:wiki-categorize-progress', { requestId: options.requestId, ...data })
       : undefined
     const controller = new AbortController()
     topicJobs.set(cacheFile, controller)
     try {
+      if (hasChoice) {
+        try {
+          await rememberIngestChoice(paths, { aidocIngestModel: { providerId: choice.providerId, model: choice.model } })
+        } catch { /* A failed preference write must not block the run. */ }
+      }
       return await wikiWithTopics(root, cacheFile, normalizeWikiLanguage(config.language),
         { classify, force: options.force === true, onProgress, signal: controller.signal })
     } finally {

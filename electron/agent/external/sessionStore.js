@@ -4,8 +4,27 @@
  */
 const fs = require('fs')
 const path = require('path')
+const crypto = require('crypto')
 
 const FILE = 'external-sessions.json'
+const KEY_FILE = '.external-mcp-fingerprint-key'
+
+function mcpFingerprint(dataDir, servers) {
+  if (!servers?.length) return null
+  fs.mkdirSync(dataDir, { recursive: true })
+  const file = path.join(dataDir, KEY_FILE)
+  let key
+  try { key = fs.readFileSync(file) } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    const temp = path.join(dataDir, `${KEY_FILE}.${crypto.randomUUID()}.tmp`)
+    fs.writeFileSync(temp, crypto.randomBytes(32), { flag: 'wx', mode: 0o600 })
+    try { fs.linkSync(temp, file) } catch (linkError) { if (linkError.code !== 'EEXIST') throw linkError }
+    finally { fs.unlinkSync(temp) }
+    key = fs.readFileSync(file)
+  }
+  if (key.length !== 32) throw new Error('Invalid external session fingerprint key')
+  return crypto.createHmac('sha256', key).update(JSON.stringify(servers)).digest('hex')
+}
 
 function createSessionStore(dataDir) {
   const file = path.join(dataDir, FILE)
@@ -38,4 +57,4 @@ function createSessionStore(dataDir) {
   }
 }
 
-module.exports = { createSessionStore }
+module.exports = { createSessionStore, mcpFingerprint }

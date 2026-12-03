@@ -7,6 +7,7 @@ vi.mock('uuid', () => ({ v4: () => 'mock-uuid' }))
 let mockChatsStore, mockAgentsStore
 vi.mock('../../stores/chats', () => ({ useChatsStore: () => mockChatsStore }))
 vi.mock('../../stores/agents', () => ({ useAgentsStore: () => mockAgentsStore }))
+vi.mock('../../stores/config', () => ({ useConfigStore: () => ({ config: { providers: [{ id: 'cx', type: 'codex' }] } }) }))
 vi.mock('../../i18n/useI18n', () => ({
   useI18n: () => ({ t: (key) => key, locale: ref('en') }),
 }))
@@ -83,6 +84,18 @@ describe('useMessageOps', () => {
       msgId: 'm1',
       label: 'Hello world',
     })
+  })
+
+  it('prevents deletion requests and oversize deletion in a mixed group', async () => {
+    const target = ref(null)
+    mockChatsStore.chats[0].groupAgentIds = ['sys1', 'external']
+    mockAgentsStore.getAgentById = vi.fn(id => ({ id, providerId: id === 'external' ? 'cx' : null }))
+    const ops = createOps({ confirmDeleteTarget: target })
+    mockStorageDeleteMessage.mockClear()
+    ops.requestDeleteMessage({ id: 'm1', content: 'Hello' })
+    expect(target.value).toBeNull()
+    expect(await ops.deleteOversizeMessage('c1', 'm1')).toEqual({ success: false })
+    expect(mockStorageDeleteMessage).not.toHaveBeenCalled()
   })
 
   it('quoteMessage sets quotedMessage ref', () => {

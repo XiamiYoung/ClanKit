@@ -441,6 +441,10 @@ async function main() {
           continue
         }
         entry.trace = verified.trace
+        if (suite.dataset.items.find(item => item.id === entry.itemId)?.metadata?.untracedModelCalls) {
+          entry.trace.inputTokens = null
+          entry.trace.outputTokens = null
+        }
         // Ask Langfuse for this trace's nodes filtered by OUR session id and user id; a hit means both were stored.
         entry.sessionId = sessionId
         entry.userId = EVAL_USER_ID

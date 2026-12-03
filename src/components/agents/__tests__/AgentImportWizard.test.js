@@ -14,10 +14,12 @@ vi.mock('../../../stores/agents', () => ({
   }),
 }))
 
+const { config } = vi.hoisted(() => ({ config: { providers: [], language: 'en' } }))
 vi.mock('../../../stores/config', () => ({
   useConfigStore: () => ({
-    config: { providers: [], language: 'en' },
+    config,
     language: 'en',
+    getProviderDisplayName: provider => provider.name || provider.type,
   }),
 }))
 
@@ -25,6 +27,8 @@ vi.mock('../../../stores/models', () => ({
   useModelsStore: () => ({
     models: [],
     loadModels: vi.fn(),
+    getModelsForProvider: () => [],
+    fetchModelsForProvider: vi.fn(async () => true),
   }),
 }))
 
@@ -103,6 +107,23 @@ describe('AgentImportWizard', () => {
     const wrapper = mountWizard()
     const tabs = wrapper.findAll('.source-tab')
     expect(tabs.length).toBe(4) // wechat, imessage, whatsapp, text
+  })
+
+  it('analyses with a Claude Code utility model without making it the new agent provider', () => {
+    config.providers = [
+      { id: 'cc', type: 'claude_code', name: 'My Claude' },
+      { id: 'p1', type: 'anthropic', name: 'Anthropic', apiKey: 'k' },
+    ]
+    config.utilityModel = { provider: 'cc', model: 'haiku' }
+    try {
+      const wrapper = mountWizard()
+      expect(wrapper.vm.activeProviders.map(provider => provider.value)).toEqual(['cc', 'anthropic'])
+      expect(wrapper.vm.analyzeProviderType).toBe('cc')
+      expect(wrapper.vm.agentProviderType).toBe('anthropic')
+    } finally {
+      config.providers = []
+      delete config.utilityModel
+    }
   })
 
   it('renders header with title and close button', () => {

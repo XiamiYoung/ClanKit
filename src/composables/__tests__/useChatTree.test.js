@@ -13,6 +13,7 @@ vi.stubGlobal('window', {
 let mockChatsStore, mockAgentsStore, mockVoiceStore
 vi.mock('../../stores/chats', () => ({ useChatsStore: () => mockChatsStore }))
 vi.mock('../../stores/agents', () => ({ useAgentsStore: () => mockAgentsStore }))
+vi.mock('../../stores/config', () => ({ useConfigStore: () => ({ config: { providers: [{ id: 'cx', type: 'codex' }] } }) }))
 vi.mock('../../stores/voice', () => ({ useVoiceStore: () => mockVoiceStore }))
 vi.mock('../../i18n/useI18n', () => ({
   useI18n: () => ({ t: (key) => key, locale: ref('en') }),
@@ -72,6 +73,48 @@ beforeEach(() => {
 })
 
 describe('useChatTree', () => {
+  it('requires a valid working folder before creating an external chat', async () => {
+    mockAgentsStore.getAgentById = vi.fn(id => ({ id, name: id, providerId: id === 'external' ? 'cx' : null }))
+    const tree = createTree()
+    tree.newChatAgentIds.value = ['external']
+    tree.showNewChatModal.value = true
+    await tree.confirmNewChat()
+    expect(mockChatsStore.createChat).not.toHaveBeenCalled()
+    expect(tree.newChatWorkingPathError.value).toBe('chats.workingFolderRequired')
+    window.electronAPI = { obsidian: { isDirEmpty: vi.fn().mockResolvedValue({ isDir: false }) } }
+    tree.newChatWorkingPath.value = 'missing'
+    await tree.confirmNewChat()
+    expect(tree.newChatWorkingPathError.value).toBe('chats.workingFolderInvalid')
+    expect(mockChatsStore.createChat).not.toHaveBeenCalled()
+    window.electronAPI.obsidian.isDirEmpty.mockResolvedValue({ isDir: true })
+    tree.newChatWorkingPath.value = 'D:/project'
+    await tree.confirmNewChat()
+    expect(mockChatsStore.createChat).toHaveBeenCalledWith(expect.anything(), ['external'], null, expect.objectContaining({ workingPath: 'D:/project' }))
+  })
+
+  it('keeps the default system agent first and sorts others by creation time', () => {
+    mockAgentsStore.systemAgents = [{ id: 'old', createdAt: 1 }, { id: '__default_system__', createdAt: 0 }, { id: 'new', isDefault: true, createdAt: 3 }]
+    expect(createTree().sortedSystemAgents.value.map(a => a.id)).toEqual(['__default_system__', 'new', 'old'])
+  })
+  it('allows an ordinary chat without a working folder', async () => {
+    const tree = createTree()
+    tree.newChatAgentIds.value = ['sys1']
+    await tree.confirmNewChat()
+    expect(mockChatsStore.createChat).toHaveBeenCalledWith(expect.anything(), ['sys1'], null, expect.objectContaining({ workingPath: '' }))
+  })
+  it('allows deleting a whole external chat while blocking message confirmation', async () => {
+    mockChatsStore.chats[0].groupAgentIds = ['sys1', 'external']
+    mockAgentsStore.getAgentById = vi.fn(id => ({ id, providerId: id === 'external' ? 'cx' : null }))
+    mockChatsStore.deleteMessage = vi.fn()
+    mockChatsStore.removeChat = vi.fn()
+    const tree = createTree()
+    tree.confirmDeleteTarget.value = { type: 'message', id: 'c1', msgId: 'm1' }
+    await tree.executeConfirmedDelete()
+    expect(mockChatsStore.deleteMessage).not.toHaveBeenCalled()
+    tree.requestDeleteChat('c1')
+    await tree.executeConfirmedDelete()
+    expect(mockChatsStore.removeChat).toHaveBeenCalledWith('c1')
+  })
   // ── Search/Filter ──
   describe('chat filter', () => {
     it('returns all chats when query is empty', () => {

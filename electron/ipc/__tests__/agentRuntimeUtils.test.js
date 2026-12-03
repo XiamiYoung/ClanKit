@@ -134,27 +134,7 @@ describe('agentRuntimeUtils regressions', () => {
   })
 })
 
-describe('Claude subscription provider', () => {
-  it('normalizes the provider without credentials and validates a model', () => {
-    const cfg = {
-      providers: [{ id: 'cs', type: 'claude_subscription', settings: { executablePath: '/x' }, model: 'm' }],
-      provider: { id: 'cs' },
-      apiKey: 'stale', baseURL: 'stale', openaiApiKey: 'stale', openaiBaseURL: 'stale', _directAuth: true,
-    }
-    const result = normalizeLoopConfig(cfg)
-    expect(result.provider).toEqual({ type: 'claude_subscription', executablePath: '/x' })
-    expect(result.customModel).toBe('m')
-    for (const field of ['apiKey', 'baseURL', 'openaiApiKey', 'openaiBaseURL', '_directAuth']) expect(result[field]).toBeUndefined()
-    expect(validateLoopConfig(result)).toBeNull()
-    expect(validateLoopConfig({ ...result, customModel: '' })).toBeTruthy()
-  })
-
-  it('is active for chat and is not OpenAI compatible', () => {
-    const cfg = { providers: [{ id: 'cs', type: 'claude_subscription' }] }
-    expect(isProviderActive(cfg, 'cs')).toBe(true)
-    expect(isOpenAICompatibleProvider('claude_subscription')).toBe(false)
-  })
-
+describe('provider resolution', () => {
   it('rejects a deleted explicit provider without falling back to Anthropic', () => {
     mockReadAgentsCompat.mockReturnValue({ agents: { items: [{ id: 'missing-agent', providerId: 'deleted-subscription', modelId: 'claude-x' }] } })
     const cfg = { providers: [{ id: 'a', type: 'anthropic', apiKey: 'paid-key', baseURL: 'https://example.test' }], apiKey: 'paid-key' }

@@ -224,7 +224,7 @@ async function routeMessage({ chatId, userText, displayName, imageAttachment, se
 
     let activeLoop = null
     try {
-      require('../ipc/externalTurn').assertBuiltinRuntime(agent)
+      require('../ipc/externalTurn').assertBuiltinRuntime(agent, config)
       await withIsolatedAgentLoop({
         loopConfig,
         registrationKey:  loopKey,

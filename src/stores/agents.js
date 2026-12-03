@@ -11,6 +11,7 @@ import { useKnowledgeStore } from './knowledge'
 import { getDefaultVoiceForLocale } from '../utils/edgeVoices'
 import { isLimitEnforced, PREVIEW_LIMITS } from '../utils/guestLimits'
 import { triggerPreviewLimit } from '../composables/usePreviewLimit'
+import { isExternalProviderType } from '../utils/externalAgents'
 
 // ── Built-in agents (non-deletable) ─────────────────────────────────────
 export const BUILTIN_SYSTEM_AGENT_ID = '__default_system__'
@@ -341,6 +342,10 @@ export const useAgentsStore = defineStore('agents', () => {
       ...agent,
       type,
     }
+    const provider = (configStore.config.providers || []).find(p => p.id === newAgent.providerId || p.type === newAgent.providerId)
+    if (type === 'system' && isExternalProviderType(provider?.type)) {
+      newAgent.externalOptions = { sendAgentDefinition: false, sendKnowledge: false, sendMemory: true, sendClanKitSkills: false, sendClanKitMcp: false, sendClanKitTools: false, ...(newAgent.externalOptions || {}) }
+    }
     if (!newAgent.voiceId) newAgent.voiceId = getDefaultVoiceForLocale(configStore.language)
     // Auto-set as default when it's the first agent of its type
     if (type === 'user' && !_userAgents.value.some(p => p.isDefault)) {
@@ -492,8 +497,8 @@ export const useAgentsStore = defineStore('agents', () => {
   async function applyWizardCapabilitiesToBuiltins({ providerId, modelId } = {}) {
     const caps = collectBuiltinCapabilities()
     const locale = configStore.language || 'en'
-    const utility = (providerId && modelId)
-      ? { provider: providerId, model: modelId }
+    const utility = providerId
+      ? { provider: providerId, model: modelId || '' }
       : (configStore.config.utilityModel || {})
 
     const sysFresh     = buildBuiltinSystemCopy(locale, utility, caps)
@@ -515,7 +520,8 @@ export const useAgentsStore = defineStore('agents', () => {
         prompt:      fresh.prompt,
         voiceId:     fresh.voiceId,
         providerId:  fresh.providerId || existing.providerId || null,
-        modelId:     fresh.modelId    || existing.modelId    || null,
+        // A chosen provider without a model means "its default", so no earlier model carries over.
+        modelId:     fresh.modelId    || (providerId ? null : existing.modelId) || null,
         updatedAt:   Date.now(),
       }
       if (withCaps) {

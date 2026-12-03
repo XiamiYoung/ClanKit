@@ -27,8 +27,6 @@ const { TaskManager }      = require('./managers/TaskManager')
 const { mcpManager }       = require('./mcp/McpManager')
 const { PermissionGate }   = require('./tools/PermissionGate')
 const { runCodeTool, buildCodeToolDescription } = require('./tools/CodeToolRunner')
-const { PROVIDER_TYPE: CLAUDE_SUBSCRIPTION, GRANTS, ERROR_CODES } = require('./claudeSubscription/constants')
-const { ClaudeSubscriptionError } = require('./claudeSubscription/errors')
 
 // Extracted modules
 const spb = require('./systemPromptBuilder')
@@ -36,6 +34,7 @@ const { ADMIN_SKILL_ID, visibleTools, skillLoadedEarlier } = require('./deferred
 const { recentUserTexts } = require('./replyLanguage')
 const { measureContext } = require('./contextBreakdown')
 const mc  = require('./messageConverter')
+const { attachmentBlocks } = require('./historyAttachments')
 const { NATIVE_PROVIDERS, RETRY_PROMPT, expandToolHistory, hasToolRecord } = require('./toolHistory')
 const te  = require('./toolExecutor')
 const { STREAM_OUTPUT_CAP_BYTES, RUNAWAY_TRUNCATE_TAIL_BYTES, shouldAbortRunaway, buildAbortedMessageText } = require('./runawayCap')
@@ -214,12 +213,10 @@ class AgentLoop {
   constructor(config) {
     this.config = config
     this.stopped = false
+    this._steers = []
+    this._acceptsSteer = false
     this._abortController = new AbortController()
     this._cachedAbortPromise = null // Cache abort promise to avoid listener accumulation
-    this.isClaudeSubscription = config.provider?.type === CLAUDE_SUBSCRIPTION
-    // Set by withIsolatedAgentLoop from its own parameter, never from the config.
-    this.subscriptionGrant = null
-    this._runSubscriptionTurn = args => require('./claudeSubscription/runTurn').runTurn(args)
 
     // Core components — choose client based on provider
     // Support new config.provider structure or fall back to legacy
@@ -228,7 +225,7 @@ class AgentLoop {
     // If using new provider config structure
     if (config.provider && config.provider.type) {
       const pType = config.provider.type
-      isOpenAIProvider = pType !== 'anthropic' && pType !== 'google' && pType !== CLAUDE_SUBSCRIPTION
+      isOpenAIProvider = pType !== 'anthropic' && pType !== 'google'
 
       // Normalize config for clients
       if (isOpenAIProvider) {
@@ -237,7 +234,7 @@ class AgentLoop {
         if (!config.customModel) config.customModel = config.provider.model
         // _directAuth: standard Bearer auth for all direct providers (not proxy-based openai)
         config._directAuth = pType !== 'openai'
-      } else if (!this.isClaudeSubscription) {
+      } else {
         config.apiKey = config.provider.apiKey
         config.baseURL = config.provider.baseURL
         if (!config.customModel) config.customModel = config.provider.model
@@ -252,18 +249,6 @@ class AgentLoop {
       // this.anthropicClient.resolveModel() (e.g. contextManager) doesn't crash.
       this.anthropicClient = {
         resolveModel: () => this.geminiClient.resolveModel(),
-        resolveThinkingConfig: () => ({ thinking: null }),
-        markThinkingDowngrade: () => ({ thinking: null }),
-        markUseAdaptiveEffort: () => ({ thinking: null }),
-        getClient: () => null,
-        countTokens: async () => 0,
-      }
-    } else if (this.isClaudeSubscription) {
-      // The Claude program holds the login and sends the requests, so there is no API client.
-      this.isGoogle = false
-      this.isOpenAI = false
-      this.anthropicClient = {
-        resolveModel: () => config.customModel,
         resolveThinkingConfig: () => ({ thinking: null }),
         markThinkingDowngrade: () => ({ thinking: null }),
         markUseAdaptiveEffort: () => ({ thinking: null }),
@@ -347,6 +332,28 @@ class AgentLoop {
     if (this._toolChoiceForceUnsupported) return this.toolChoice
     if (this._mode === 'productivity' && iteration === 1 && !this._hasEarlierReply) return 'required'
     return this.toolChoice
+  }
+
+  /** Add a message from the user to the running reply. It is read before the next model request. */
+  steer(text, attachments, messageId) {
+    if (!this._acceptsSteer || this.stopped) return { outcome: 'no_turn' }
+    this._steers.push({ id: messageId, text, attachments: attachments || [] })
+    return { outcome: 'injected' }
+  }
+
+  _readSteers(conversationMessages, onChunk) {
+    for (const message of this._steers.splice(0)) {
+      const blocks = [{ type: 'text', text: message.text }, ...attachmentBlocks(message.attachments)]
+      const content = blocks.length > 1 ? blocks : message.text
+      const last = conversationMessages[conversationMessages.length - 1]
+      // Tool results in this format already form a user message, which the new text joins.
+      if (last?.role === 'user' && Array.isArray(last.content)) {
+        conversationMessages[conversationMessages.length - 1] = { ...last, content: [...last.content, ...blocks] }
+      } else {
+        conversationMessages.push({ role: 'user', content })
+      }
+      onChunk({ type: 'steer_applied', messageIds: [message.id], messages: [message] })
+    }
   }
 
   stop() {
@@ -439,10 +446,11 @@ class AgentLoop {
     const RESTRICTED_KNOWLEDGE_OPS = ['create_knowledge_base', 'upload_file', 'add_text', 'delete_document']
     const isMcp = toolName.startsWith('mcp_')
 
-    // Only check: execute_shell, file_operation (write/append/edit/delete/mkdir/move), knowledge_manage (write ops), mcp_*, code_*
+    // Gate disk and knowledge writes, MCP calls and user-defined code.
     const needsCheck = toolName === 'execute_shell'
       || (toolName === 'file_operation' && RESTRICTED_FILE_OPS.includes(toolInput.operation))
       || (toolName === 'knowledge_manage' && RESTRICTED_KNOWLEDGE_OPS.includes(toolInput.operation))
+      || (toolName === 'manage_knowledge' && ['create_kb', 'update_kb', 'delete_kb'].includes(toolInput.action))
       || isMcp
       || toolName.startsWith('code_') // user-defined code tools run real JavaScript, so they are gated like execute_shell
 
@@ -515,10 +523,6 @@ class AgentLoop {
    * For OpenAI-compat providers: falls back to local message trimming.
    */
   async compactStandalone(messages, enabledAgents, enabledSkills, onChunk, agentPrompts) {
-    if (this.isClaudeSubscription) {
-      throw new ClaudeSubscriptionError(ERROR_CODES.COMPACTION_UNSUPPORTED, 'Compaction is not available with a Claude subscription yet.')
-    }
-
     this.toolRegistry.loadForAgents(enabledAgents || [], this.config.excludedToolNames || [])
 
     this.skillPrompts = new Map()
@@ -597,48 +601,7 @@ class AgentLoop {
    *        Either plain skill IDs (legacy) or full skill objects with systemPrompt
    */
   buildSystemPrompt(enabledAgents, enabledSkills, agentContext = {}, memoryContext = {}, ragContext = null) {
-    const config = this.isClaudeSubscription ? { ...this.config, noTools: true } : this.config
-    return spb.buildSystemPrompt(config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, memoryContext, ragContext)
-  }
-
-  /**
-   * One turn on the user's Claude subscription. The Claude program talks to the model, so ClanKit's
-   * tool loop, retries and compaction do not apply.
-   */
-  async _runClaudeSubscription({ systemPrompt, messages, onChunk }) {
-    const dataPath = this.config.dataPath || require('../lib/dataStore').paths().DATA_DIR
-    // An empty folder, so the program finds no project instructions or files.
-    const cwd = path.join(dataPath, 'claude-subscription', 'cwd')
-    fs.mkdirSync(cwd, { recursive: true })
-
-    const { text, usage, contextWindow } = await this._runSubscriptionTurn({
-      executablePath: this.config.provider.executablePath,
-      model: this.config.customModel,
-      cwd,
-      systemPrompt,
-      messages,
-      onChunk,
-      signal: this._abortController.signal,
-    })
-
-    const context = this.contextManager
-    // The program knows the window of the plan and model in use; the app can only guess it.
-    if (contextWindow) {
-      context.hasKnownContext = true
-      context.maxContextTokens = contextWindow
-    }
-    const used = Object.values(usage).some(value => typeof value === 'number' && value > 0)
-    if (used) {
-      context.updateUsage({ usage: {
-        input_tokens: usage.inputTokens,
-        output_tokens: usage.outputTokens,
-        cache_read_input_tokens: usage.cacheReadInputTokens,
-        cache_creation_input_tokens: usage.cacheCreationInputTokens,
-      } })
-      onChunk({ type: 'context_update', metrics: context.getMetrics() })
-    }
-    this.contextSnapshot.metrics = context.getMetrics()
-    return text
+    return spb.buildSystemPrompt(this.config, this.mcpServers, this.httpTools, enabledAgents, enabledSkills, agentContext, memoryContext, ragContext)
   }
 
   /** What the context inspector shows for the request about to be sent. */
@@ -726,17 +689,6 @@ class AgentLoop {
    * @returns {string} Final text output
    */
   async run(messages, enabledAgents, enabledSkills, onChunk, currentAttachments, agentPrompts, mcpServers, httpTools, ragContext) {
-    if (this.isClaudeSubscription) {
-      if (this.subscriptionGrant !== GRANTS.INTERACTIVE_CHAT) {
-        throw new ClaudeSubscriptionError(ERROR_CODES.NOT_PERMITTED,
-          'The Claude subscription is only available in a single-agent chat that you send yourself.')
-      }
-      // Text chat only: no tools, skills or integrations are loaded or described.
-      enabledAgents = []
-      enabledSkills = []
-      mcpServers = []
-      httpTools = []
-    }
     // Stash agentPrompts for the dispatch_subagent tool sites — sub-agent
     // inherits parent's persona/memory/language via parentAgentPrompts.
     this._lastAgentPrompts = agentPrompts || null
@@ -753,8 +705,8 @@ class AgentLoop {
     // these tools (see _isToolAllowed / the final filter on allToolsAnthropic).
     const _exclusiveTools = this.config.exclusiveTools === true
     this._exclusiveToolNames = _exclusiveTools ? new Set(Object.keys(this.config.extraTools || {})) : null
-    const _skipAgentTools = _exclusiveTools || this.isClaudeSubscription
-    if (this.config.extraTools && !this.isClaudeSubscription) {
+    const _skipAgentTools = _exclusiveTools
+    if (this.config.extraTools) {
       if (_exclusiveTools) this.toolRegistry.useOnly(this.config.extraTools)
       else this.toolRegistry.addTools(this.config.extraTools)
     }
@@ -1015,13 +967,6 @@ class AgentLoop {
     let conversationMessages = this._buildConversationMessages(_assembled.messages, currentAttachments)
     const historyProvider = this.anthropicClient.isChatgptPlan ? 'openai_chatgpt' : _providerType
     conversationMessages = expandToolHistory(conversationMessages, { native: NATIVE_PROVIDERS.has(historyProvider) })
-    if (this.isClaudeSubscription) {
-      this.contextSnapshot = this._snapshotContext({
-        systemPrompt, messages: conversationMessages, tools: [], memorySections: [], agentPrompts,
-        model: this.config.customModel,
-      })
-      return this._runClaudeSubscription({ systemPrompt, messages: conversationMessages, onChunk })
-    }
     // Notes on the current task's earlier steps, filled in when room runs short.
     let taskNotes = { task: conversationMessages.findLast(startsUserTurn) }
     let toolsRan = false
@@ -1307,8 +1252,15 @@ class AgentLoop {
       let stuckLastKey = null
       let stuckStrikes = 0
 
+      // Gemini and image models run their own request loops, which take no added messages.
+      if (this.config.steerable && !this.isGoogle) {
+        this._acceptsSteer = true
+        onChunk({ type: 'steering_support', supported: true })
+      }
+
       while (!this.stopped && iteration < MAX_ITERATIONS) {
         iteration++
+        this._readSteers(conversationMessages, onChunk)
 
         // ── Build request params ──
         // allTools is rebuilt each iteration so dynamically-added MCP tools are included
@@ -2099,6 +2051,7 @@ class AgentLoop {
             // Capture DeepSeek reasoning_content (thinking mode)
             if (delta.reasoning_content) {
               streamedReasoningContent += delta.reasoning_content
+              onChunk({ type: 'thinking', text: delta.reasoning_content })
               streamedBytes += delta.reasoning_content.length
             }
 
@@ -2462,6 +2415,7 @@ class AgentLoop {
             } else if (stopReason !== 'runaway_aborted' && retryWrittenRecord(currentTextBlock || finalText)) {
               continue
             }
+            if (stopReason !== 'runaway_aborted' && this._steers.length) continue
             break
           }
 
@@ -3064,10 +3018,13 @@ class AgentLoop {
             } else if (retryWrittenRecord(assistantContent.filter(b => b.type === 'text').map(b => b.text).join(''))) {
               continue
             }
+            if (stopReason !== 'runaway_aborted' && this._steers.length) continue
             break
           }
         }
       }
+
+      this._acceptsSteer = false
 
       if (iteration >= MAX_ITERATIONS) {
         logger.warn('AgentLoop hit max iterations', { MAX_ITERATIONS })

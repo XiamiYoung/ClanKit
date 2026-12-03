@@ -411,16 +411,16 @@
                     />
                   </div>
                 </div>
-                <template v-for="cat in agentsStore.systemCategories" :key="cat.id">
-                  <div class="np-cat-group" v-if="agentsInSysCatLocal(cat.id).length > 0">
+                <template v-for="cat in systemGroups" :key="cat.id">
+                  <div class="np-cat-group">
                     <div class="np-cat-group-header">
                       <span v-if="cat.emoji" class="np-cat-group-emoji">{{ cat.emoji }}</span>
                       <span class="np-cat-group-name">{{ cat.name }}</span>
-                      <span class="np-cat-group-count">{{ agentsInSysCatLocal(cat.id).length }}</span>
+                      <span class="np-cat-group-count">{{ cat.agents.length }}</span>
                     </div>
                     <div class="np-agent-grid np-agent-grid--in-group">
                       <AgentCardItem
-                        v-for="p in agentsInSysCatLocal(cat.id)" :key="p.id"
+                        v-for="p in cat.agents" :key="p.id"
                         :agent="p" :selected="activeSystemAgentIds.includes(p.id)"
                         :show-default="p.id === defaultSystemAgentId" kind="system"
                         @click="toggleSystemAgent(p.id)"
@@ -428,20 +428,6 @@
                     </div>
                   </div>
                 </template>
-                <div class="np-cat-group" v-if="uncatSystemAgents.length > 0">
-                  <div class="np-cat-group-header">
-                    <span class="np-cat-group-name">{{ t('agents.uncategorized') }}</span>
-                    <span class="np-cat-group-count">{{ uncatSystemAgents.length }}</span>
-                  </div>
-                  <div class="np-agent-grid np-agent-grid--in-group">
-                    <AgentCardItem
-                      v-for="p in uncatSystemAgents" :key="p.id"
-                      :agent="p" :selected="activeSystemAgentIds.includes(p.id)"
-                      :show-default="p.id === defaultSystemAgentId" kind="system"
-                      @click="toggleSystemAgent(p.id)"
-                    />
-                  </div>
-                </div>
               </div>
               <div v-else class="np-empty">{{ t('agents.noSystemAgents', 'No system agents yet') }}</div>
             </template>
@@ -771,18 +757,13 @@ const filteredSystemAgents = computed(() => {
 // ── Agent grouping helpers (for picker modals) ──
 const defaultUserAgentId = computed(() => agentsStore.defaultUserAgent?.id || null)
 const defaultSystemAgentId = computed(() => agentsStore.defaultSystemAgent?.id || null)
+const pinnedSystemAgentId = computed(() => sortedSystemAgents.value.some(a => a.id === '__default_system__') ? '__default_system__' : defaultSystemAgentId.value)
 const defaultUserAgentObj = computed(() => agentsStore.defaultUserAgent || null)
-const defaultSystemAgentObj = computed(() => agentsStore.defaultSystemAgent || null)
+const defaultSystemAgentObj = computed(() => sortedSystemAgents.value.find(a => a.id === pinnedSystemAgentId.value) || null)
 
 function agentsInUserCatLocal(catId) {
   return sortedUserAgents.value.filter(a =>
     a.id !== defaultUserAgentId.value &&
-    Array.isArray(a.categoryIds) && a.categoryIds.includes(catId)
-  )
-}
-function agentsInSysCatLocal(catId) {
-  return sortedSystemAgents.value.filter(a =>
-    a.id !== defaultSystemAgentId.value &&
     Array.isArray(a.categoryIds) && a.categoryIds.includes(catId)
   )
 }
@@ -794,10 +775,16 @@ const uncatUserAgents = computed(() =>
 )
 const uncatSystemAgents = computed(() =>
   sortedSystemAgents.value.filter(a =>
-    a.id !== defaultSystemAgentId.value &&
+    a.id !== pinnedSystemAgentId.value &&
     (!Array.isArray(a.categoryIds) || a.categoryIds.length === 0)
   )
 )
+const systemGroups = computed(() => {
+  const sortAgents = agents => [...agents].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+  const groups = (agentsStore.systemCategories || []).map(cat => ({ ...cat, agents: sortAgents(sortedSystemAgents.value.filter(a => a.id !== pinnedSystemAgentId.value && a.categoryIds?.includes(cat.id))) }))
+  groups.push({ id: '__uncategorized__', name: t('agents.uncategorized'), agents: sortAgents(uncatSystemAgents.value) })
+  return groups.filter(group => group.agents.length).sort((a, b) => (Number(b.agents[0].createdAt) || 0) - (Number(a.agents[0].createdAt) || 0))
+})
 const filteredUserAgents = computed(() => {
   const q = userSearchQuery.value.toLowerCase().trim()
   if (!q) return sortedUserAgents.value

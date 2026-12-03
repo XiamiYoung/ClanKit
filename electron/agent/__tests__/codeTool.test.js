@@ -15,6 +15,20 @@ function makeLoop(sandboxConfig = {}, extra = {}) {
 const echoTool = { id: 'echo', name: 'Echo', description: 'Echo the input', type: 'code', language: 'javascript', code: 'return input + "!"' }
 
 describe('AgentLoop code tools', () => {
+  it.each(['create_kb', 'update_kb', 'delete_kb'])('checks permission for knowledge base %s', async action => {
+    const loop = makeLoop()
+    const decision = await loop._checkPermission('manage_knowledge', { action }, chunk => {
+      if (chunk.type === 'permission_request') loop._pendingPermissions.get(chunk.blockId)('reject')
+    })
+    expect(decision.decision).toBe('reject')
+  })
+
+  it.each(['list_kbs', 'get_kb'])('allows knowledge base %s without a prompt', async action => {
+    const loop = makeLoop()
+    const chunks = []
+    expect((await loop._checkPermission('manage_knowledge', { action }, chunk => chunks.push(chunk))).decision).toBe('allow')
+    expect(chunks).toEqual([])
+  })
   it('_executeCodeTool returns the code result', async () => {
     const loop = makeLoop()
     const result = await loop._executeCodeTool(echoTool, { input: 'hi' })

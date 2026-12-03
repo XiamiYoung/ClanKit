@@ -59,6 +59,7 @@
       "node_modules/better-sqlite3/**/*",
       "node_modules/koffi/**/*",
       "electron/agent/external/runAsNodePreload.js",
+      "electron/agent/external/bridgeProxy.js",
       "node_modules/@agentclientprotocol/claude-agent-acp/**/*",
       "node_modules/@agentclientprotocol/codex-acp/**/*",
       "node_modules/@agentclientprotocol/sdk/**/*",
@@ -303,7 +304,6 @@
     "turndown-plugin-gfm": "^1.0.2",
     "uuid": "^9.0.0",
     "vectra": "^0.14.0",
-    "@clankit/claude-subscription-sdk": "file:packages/claude-subscription-sdk",
     "zod": "^3.25.0"
   },
   "devDependencies": {

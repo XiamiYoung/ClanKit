@@ -113,6 +113,12 @@ const checks = {
     const missing = (check.bodyContains || []).find(value => !has(payload, value))
     return missing === undefined ? null : `request to ${check.tool} lacks "${missing}"`
   },
+  bridge_tools_absent(check, response, output) {
+    const lists = (output.bridgeExposures || []).filter(entry => entry.agentId === check.agentId)
+    if (!lists.length) return `no bridge configuration evidence for ${check.agentId}`
+    const found = lists.flatMap(entry => entry.tools || []).find(name => check.names.includes(name))
+    return found ? `${found} was offered to ${check.agentId}` : null
+  },
   fake_call_bodies(check, response, output) {
     const received = (output.fakeCalls || []).filter(call => call.tool === check.tool)
     if (received.length !== check.bodies.length) return `${check.tool} received ${received.length} request(s), expected ${check.bodies.length}`
@@ -149,6 +155,20 @@ const checks = {
   },
   permission_requested(check, response, output) {
     return (output.events || []).some(event => event.type === 'permission_request' && event.name === check.name) ? null : `no permission request for ${check.name}`
+  },
+  external_compaction(check, response, output) {
+    const event = (output.events || []).find(e => e.type === 'external_compaction' && e.agentId === check.agentId && e.success === check.success && (check.reason === undefined || e.reason === check.reason))
+    if (!event) return `no matching external compaction for ${check.agentId}`
+    if (check.compactionReported && !event.compactionReported) return 'native compaction was not reported by the adapter'
+    if (check.sessionPreserved && !event.sessionPreserved) return 'native session was not preserved'
+    if (check.deliveredPreserved && !event.deliveredPreserved) return 'delivery ledger was not preserved'
+    return null
+  },
+  external_notice(check, response, output) {
+    return (output.events || []).some(e => e.type === 'external_session_notice' && e.agentId === check.agentId && e.kind === check.kind) ? null : `no external ${check.kind} notice for ${check.agentId}`
+  },
+  builtin_compaction(check, response, output) {
+    return (output.events || []).some(e => e.type === 'compaction' && e.agentId === check.agentId && e.success === true && String(e.summary || '').trim()) ? null : `no successful built-in compaction for ${check.agentId}`
   },
   no_repeated_calls(check, response, output) {
     const inputs = (output.events || []).filter(event => event.type === 'tool_call' && event.name === check.name).map(event => JSON.stringify(event.input ?? {}))

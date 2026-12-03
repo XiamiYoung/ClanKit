@@ -4,6 +4,7 @@ import { useAgentsStore } from '../stores/agents'
 import { useI18n } from '../i18n/useI18n'
 import { v4 as uuidv4 } from 'uuid'
 import { storage } from '../services/storage'
+import { chatHasExternalAgent } from '../utils/externalAgents'
 
 /**
  * Message-level operations: copy, delete, quote, resend, retry, format helpers.
@@ -46,7 +47,7 @@ export function useMessageOps({
   }
 
   function requestDeleteMessage(msg) {
-    if (!chatsStore.activeChatId) return
+    if (!chatsStore.activeChatId || chatHasExternalAgent(chatsStore.chats.find(c => c.id === chatsStore.activeChatId), agentsStore)) return
     confirmDeleteTarget.value = {
       type: 'message',
       id: chatsStore.activeChatId,
@@ -223,6 +224,7 @@ export function useMessageOps({
    */
   async function deleteOversizeMessage(chatId, msgId) {
     if (!chatId || !msgId) return { success: false }
+    if (chatHasExternalAgent(chatsStore.chats.find(c => c.id === chatId), agentsStore)) return { success: false }
     const result = await storage.deleteMessage(chatId, msgId)
     if (result?.success) {
       const chat = chatsStore.chats.find(c => c.id === chatId)

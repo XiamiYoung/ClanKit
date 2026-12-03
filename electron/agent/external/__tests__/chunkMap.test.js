@@ -13,9 +13,30 @@ function map(...updates) {
 const message = (text, extra = {}) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...extra })
 
 describe('chunk map', () => {
-  it('drops subagent and thought text', () => {
+  it('forwards structured media from tool results and agent messages', () => {
+    const chunks = map(
+      { sessionUpdate: 'tool_call', toolCallId: 'i', title: 'Image generation', status: 'completed', content: [
+        { type: 'content', content: { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png', uri: 'C:\\images\\dog.png' } },
+      ] },
+      { sessionUpdate: 'agent_message_chunk', content: { type: 'resource_link', uri: '/tmp/song.mp3', mimeType: 'audio/mpeg', name: 'song.mp3' } },
+    )
+    expect(chunks.filter(chunk => chunk.type === 'media')).toEqual([
+      { type: 'media', files: [{ path: 'C:\\images\\dog.png', data: 'aW1hZ2U=', mimeType: 'image/png', name: '' }] },
+      { type: 'media', files: [{ path: '/tmp/song.mp3', data: '', mimeType: 'audio/mpeg', name: 'song.mp3' }] },
+    ])
+  })
+  it('reports thoughts apart from the reply, one paragraph per thought', () => {
+    const thought = (text, extra = {}) => ({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text }, ...extra })
     expect(map(
-      { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } },
+      thought('look', { messageId: 'r1' }), thought(' first', { messageId: 'r1' }), thought('then act', { messageId: 'r2' }),
+      thought('inner', { _meta: { claudeCode: { parentToolUseId: 'p1' } } }),
+    )).toEqual([
+      { type: 'thinking', text: 'look' }, { type: 'thinking', text: ' first' }, { type: 'thinking', text: '\n\nthen act' },
+    ])
+  })
+
+  it('drops subagent and echoed user text', () => {
+    expect(map(
       message('inner', { _meta: { claudeCode: { parentToolUseId: 'p1' } } }),
       { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'echo' } },
       message('outer'),

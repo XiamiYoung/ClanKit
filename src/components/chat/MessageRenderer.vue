@@ -79,29 +79,30 @@
     <!-- ── Segments loop ────────────────────────────────────────────────────── -->
     <template v-for="(seg, i) in message.segments" :key="i">
 
-      <!-- Text segment: final response shown normally; intermediate shown collapsed -->
-      <template v-if="seg.type === 'text' && seg.content">
-        <!-- Intermediate text: collapsed by default, expandable -->
-        <div v-if="isIntermediateText(i)" style="margin:2px 0;">
-          <div @click="expandedThinking[i] = !expandedThinking[i]"
-               style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; color:#6b7280; font-size:0.72rem; user-select:none;">
-            <span>{{ expandedThinking[i] ? '▼' : '▶' }}</span>
-            <span>{{ expandedThinking[i] ? $t('chats.hideThinking') : $t('chats.showThinking') }}</span>
-          </div>
-          <div v-if="expandedThinking[i]"
-               class="prose-clankit"
-               style="max-width:none; opacity:0.6; font-size:0.88em; margin-top:4px;"
-               v-html="renderMarkdown(seg.content)"
-               @click="handleContentClick" />
+      <template v-if="isThinkingPart(i)">
+        <div v-if="i === thinkingParts[0]?.index" class="msg-thinking">
+          <button type="button" class="msg-thinking-toggle" :aria-expanded="thinkingExpanded" @click="thinkingExpanded = !thinkingExpanded">
+            <span>{{ thinkingExpanded ? '▼' : '▶' }}</span>
+            <span v-if="message.streaming && thinkingParts[thinkingParts.length - 1]?.index === message.segments.length - 1" class="steps-thinking-label">{{ t('chats.thinking') }}</span>
+            <span v-else>{{ thinkingExpanded ? t('chats.hideThinking') : t('chats.showThinking') }}</span>
+          </button>
+          <template v-if="thinkingExpanded">
+            <div v-for="part in thinkingParts" :key="part.index" class="prose-clankit msg-thinking-body" v-html="renderMarkdown(part.content)" @click="handleContentClick" />
+          </template>
         </div>
+      </template>
+
+      <!-- Text segment: final response shown normally; intermediate shown collapsed -->
+      <template v-else-if="seg.type === 'text' && seg.content">
         <!-- Final response text: always shown normally -->
-        <div v-else
+        <div
              class="prose-clankit"
              style="max-width:none;"
-             v-html="renderMarkdown(seg.content)"
+             v-html="renderMarkdown(extractLocalMedia(seg.content).text)"
              @click="handleContentClick"
              :data-segment-index="i"
              :data-content-length="seg.content.length" />
+        <GeneratedMedia v-if="!isIntermediateText(i) && extractLocalMedia(seg.content).files.length" :files="extractLocalMedia(seg.content).files" />
       </template><div v-else-if="seg.type === 'tool' && isMemoryTool(seg)" class="my-1.5 rounded-xl overflow-hidden" style="border:1px solid #E5E5EA; background:#FFFFFF;">
         <div class="flex items-center gap-2 px-3 py-2 cursor-pointer select-none"
           :class="seg.output === undefined ? 'tool-header-running' : 'tool-header-done'"
@@ -316,6 +317,7 @@
       </template>
 
       <!-- Inline images — always visible -->
+      <GeneratedMedia v-if="seg.type === 'media' && seg.files?.length" :files="seg.files" />
       <div v-if="seg.type === 'image' && seg.images && seg.images.length > 0" class="my-2 rounded-xl overflow-hidden" style="border:1px solid #E5E5EA; background:#FFFFFF;">
         <div class="px-3 py-2" style="background:#F5F5F5; border-bottom:1px solid #E5E5EA;">
           <span style="font-size:0.75rem; font-weight:600; color:#6B7280;">{{ t('chats.image') }}{{ seg.images.length > 1 ? 's' : '' }}</span>
@@ -437,8 +439,11 @@
       </div>
     </div> -->
 
-    <ExternalSessionActions v-if="externalSession" :chat-id="externalSession.chatId" :agent-id="externalSession.agentId" />
-
+    <div v-if="message.streaming && message.externalStatus" class="external-status" role="status">
+      <strong>{{ t('chats.externalStatus') }}</strong>
+      <span>{{ message.externalStatus.title }}</span>
+      <span v-if="message.externalStatus.details">{{ message.externalStatus.details }}</span>
+    </div>
     <!-- Duration label: live while streaming, final when done -->
     <div v-if="message.streaming && message.streamingStartedAt && !hasPendingPermission" class="flex items-center gap-2 mt-1.5" style="color:#A09890; font-size:var(--fs-small);">
       <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -453,17 +458,30 @@
       </template>
     </div>
     </template>
+    <Teleport to="body">
+      <dialog v-if="diagramPreview" ref="diagramDialog" class="diagram-dialog" :aria-label="t('chats.diagramAlt')"
+        aria-modal="true" @cancel.prevent="diagramPreview = null">
+        <div class="diagram-dialog-bar">
+          <span>{{ t('chats.diagramAlt') }}</span>
+          <button type="button" class="diagram-dialog-close" :aria-label="t('common.close')" @click="diagramPreview = null">×</button>
+        </div>
+        <div class="diagram-dialog-body">
+          <div class="diagram-dialog-img" v-html="diagramPreview" />
+        </div>
+      </dialog>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { isExternalAgent } from '../../utils/externalAgents'
-import ExternalSessionActions from './ExternalSessionActions.vue'
 import { ref, computed, reactive, watch, watchEffect, onUpdated, onBeforeUnmount, toRaw, nextTick, defineAsyncComponent } from 'vue'
 import { marked } from 'marked'
+import { replaceChatDiagrams } from '../../utils/mermaidDiagrams'
 import DOMPurify from 'dompurify'
 import PermissionPrompt from './PermissionPrompt.vue'
 import PlanCard from './PlanCard.vue'
+import GeneratedMedia from './GeneratedMedia.vue'
+import { extractLocalMedia } from '../../utils/chatLocalMedia'
 import AppButton from '../common/AppButton.vue'
 import { useRouter } from 'vue-router'
 import { useChatsStore } from '../../stores/chats'
@@ -488,6 +506,7 @@ const BabylonViewer = defineAsyncComponent(() =>
 
 const props = defineProps({
   message:      { type: Object,   required: true },
+  chatId:       { type: String,   default: '' },
   planData:     { type: Object,   default: null },
   planState:    { type: String,   default: 'pending' },
   onApprovePlan:{ type: Function, default: null },
@@ -746,7 +765,7 @@ const _P_FILE  = '\\w\\u00C0-\\u024F\\u4E00-\\u9FFF\\u3400-\\u4DBF.\\-\\u{1F000}
 const _P_DIR   = _P_FILE + ' '   // directory segments may contain spaces
 const _P_DIR_S = _P_FILE         // Unix/posix segments (no spaces)
 const FILE_PATH_RE = new RegExp(
-  `(?:(?:~\\/[${_P_DIR_S}\\/]+|\\/(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\)*[${_P_DIR_S}]+|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+)\\.(?:md|txt|json|jsx|tsx|toml|yaml|yml|html|scss|sass|bash|conf|java|svelte|vue|ts|js|py|rb|go|rs|cpp|hpp|css|xml|ini|cfg|log|csv|sql|zsh|env|sh|c|h)|(?:~\\/(?:[${_P_DIR_S}]+\\/)+|\\/(?:[${_P_DIR_S}]+\\/){2,}|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\){2,}|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+\\\\)(?=[\\s.,;:!?)'"\\]}]|$))`,
+  `(?:(?:~\\/[${_P_DIR_S}\\/]+|(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|\\/(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\)*[${_P_DIR_S}]+|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+)\\.(?:md|txt|json|jsx|tsx|toml|yaml|yml|html|scss|sass|bash|conf|java|svelte|vue|ts|js|py|rb|go|rs|cpp|hpp|css|xml|ini|cfg|log|csv|sql|zsh|env|sh|c|h)|(?:~\\/(?:[${_P_DIR_S}]+\\/)+|\\/(?:[${_P_DIR_S}]+\\/){2,}|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\){2,}|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+\\\\)(?=[\\s.,;:!?)'"\\]}]|$))`,
   'gu'
 )
 
@@ -791,7 +810,12 @@ function injectFilePathChips(html) {
     if (insidePre > 0 || insideA > 0) continue
     // Replace file paths with chips containing open buttons (use data-* for event delegation)
     parts[i] = p.replace(FILE_PATH_RE, (path) => {
-      const escaped = path.replace(/"/g, '&quot;')
+      const workingPath = chatsStore.chats.find(chat => chat.id === props.chatId)?.workingPath
+      if (!/^(?:~\/|\/|[a-z]:[\\/]|\\\\)/i.test(path) && !workingPath) return path
+      const resolved = !/^(?:~\/|\/|[a-z]:[\\/]|\\\\)/i.test(path) && workingPath
+        ? `${workingPath.replace(/[\\/]+$/, '')}/${path}` : path
+      const nativePath = /^[a-z]:[\\/]/i.test(resolved) ? resolved.replace(/\//g, '\\') : resolved
+      const escaped = nativePath.replace(/"/g, '&quot;')
       const showAidoc = _shouldShowAidocButton(path)
       const aidocBtn = showAidoc
         ? `<button class="file-path-btn file-path-aidoc" data-action="open-in-aidoc" data-path="${escaped}" data-app-tooltip title="${t('common.openInAiDoc')}">📝</button>`
@@ -803,6 +827,50 @@ function injectFilePathChips(html) {
     })
   }
   return parts.join('')
+}
+
+function convertLocalLinks(html) {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const workingPath = chatsStore.chats.find(chat => chat.id === props.chatId)?.workingPath
+  for (const link of template.content.querySelectorAll('a[href]')) {
+    const href = link.getAttribute('href')
+    if (!href || /^(?:https?:|mailto:|#)/i.test(href)) continue
+    let path
+    try { path = decodeURIComponent(href) } catch { continue }
+    // Codex may format Windows paths as /C:/... in Markdown links.
+    if (/^\/[a-z]:[\\/]/i.test(path)) path = path.slice(1)
+    if (/^[a-z]:[\\/]/i.test(path)) path = path.replace(/\//g, '\\')
+    if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) continue
+    if (!/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path)) {
+      if (!workingPath) continue
+      path = `${workingPath.replace(/[\\/]+$/, '')}/${path}`
+    }
+    if (/^[a-z]:[\\/]/i.test(path)) path = path.replace(/\//g, '\\')
+    const label = document.createElement('span')
+    label.className = 'file-link-chip'
+    const name = document.createElement('button')
+    name.type = 'button'
+    name.className = 'file-link-name'
+    name.dataset.action = 'open-file'
+    name.dataset.path = path
+    name.title = t('common.openFile')
+    name.append(...link.childNodes)
+    label.append(name)
+    for (const [action, icon, title] of [['open-file', '📄', 'common.openFile'], ['open-folder', '📁', 'common.openFolder']]) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = `file-path-btn file-path-${action === 'open-file' ? 'open' : 'folder'}`
+      button.dataset.action = action
+      button.dataset.path = path
+      button.setAttribute('data-app-tooltip', '')
+      button.title = t(title)
+      button.textContent = icon
+      label.append(button)
+    }
+    link.replaceWith(label)
+  }
+  return template.innerHTML
 }
 
 // Replace <recommend-agent id="..." reason="..."/> tags in the raw text with
@@ -845,6 +913,15 @@ function expandRecommendAgentTags(text) {
     return button + reasonHtml
   })
 }
+
+const diagramTick = ref(0)
+const diagramPreview = ref(null)
+const diagramDialog = ref(null)
+watch(diagramPreview, async src => {
+  if (!src) return
+  await nextTick()
+  diagramDialog.value?.showModal()
+})
 
 function renderMarkdown(text) {
   if (!text) return ''
@@ -891,20 +968,45 @@ function renderMarkdown(text) {
         '<span class="mention">@$1</span>'
       )
     }
+    // Show finished ```mermaid blocks as diagrams (queued only once streaming ends,
+    // so half-written diagrams are never rendered). `diagramTick` re-runs this on completion.
+    void diagramTick.value
+    const withDiagrams = replaceChatDiagrams(withMentions, {
+      alt: t('chats.diagramAlt'),
+      enlargeLabel: t('chats.enlargeDiagram'),
+      render: !props.message.streaming,
+      onRendered: () => { diagramTick.value++ },
+    })
     // Wrap <pre><code> blocks with a header bar containing a copy button
-    const withCodeBlocks = withMentions
+    const withCodeBlocks = withDiagrams
       .replace(/<pre><code(?:\s+class="language-(\w+)")?>/g, (m, lang) => {
         const label = lang ? `<span class="code-lang">${lang}</span>` : ''
         return `<div class="code-block-wrap">${label}<span class="code-copy-btn">${t('common.copy')}</span><pre><code${lang ? ` class="language-${lang}"` : ''}>`
       })
       .replace(/<\/code><\/pre>/g, '</code></pre></div>')
     // Inject file-path chips (skipping paths inside code/pre/a)
-    return injectFilePathChips(withCodeBlocks)
+    return convertLocalLinks(injectFilePathChips(withCodeBlocks))
   } catch { return String(text) }
 }
 
 // ── Click handler for code-copy + file-path buttons (event delegation) ───────
 async function handleContentClick(e) {
+  const link = e.target.closest('a[href]')
+  if (link) {
+    e.preventDefault()
+    e.stopPropagation()
+    const href = link.getAttribute('href') || ''
+    if (/^https?:\/\//i.test(href)) window.electronAPI?.openExternal?.(href)
+    return
+  }
+  // Diagram: only the enlarge button opens the preview, so the diagram text stays selectable.
+  const zoomBtn = e.target.closest('[data-action="enlarge-diagram"]')
+  if (zoomBtn) {
+    e.stopPropagation()
+    e.preventDefault()
+    diagramPreview.value = zoomBtn.closest('.chat-diagram')?.querySelector('svg')?.outerHTML || null
+    return
+  }
   // Recommend-agent button: jump to existing single-agent chat with this agent,
   // or create a fresh one (mirrors the AgentCard "open chat" flow).
   const recBtn = e.target.closest('[data-action="recommend-agent"]')
@@ -1043,15 +1145,6 @@ async function handlePermissionChoice(seg, option) {
   chatsStore.clearPermissionPending(seg.chatId)
   await window.electronAPI?.permissionResponse?.(seg.chatId, { blockId: seg.blockId, decision: option.optionId })
 }
-
-// ── External member session ──────────────────────────────────────────────────
-const externalSession = computed(() => {
-  const { role, agentId, id, streaming } = props.message
-  if (role !== 'assistant' || streaming || !agentId) return null
-  if (!isExternalAgent(agentsStore.getAgentById?.(agentId))) return null
-  const chat = chatsStore.chats?.find(c => c.messages?.some(m => m.id === id))
-  return chat ? { chatId: chat.id, agentId } : null
-})
 
 // ── Todo panel state ─────────────────────────────────────────────────────────
 const todoCollapsed = ref(false)
@@ -1201,7 +1294,7 @@ function parseOutput(seg) {
 
 // ── Tool expand/collapse state ───────────────────────────────────────────────
 const expandedTools    = reactive({})   // manually toggled
-const expandedThinking = reactive({})   // intermediate text expand/collapse
+const thinkingExpanded = ref(false)
 const expandedInputs  = reactive({})
 const expandedOutputs = reactive({})
 const expandedDiffs   = reactive({})
@@ -1304,6 +1397,15 @@ function isIntermediateText(i) {
 
   return false
 }
+
+function isThinkingPart(i) {
+  const segment = props.message.segments?.[i]
+  return Boolean(segment?.content && (segment.type === 'thinking' || (segment.type === 'text' && isIntermediateText(i))))
+}
+
+const thinkingParts = computed(() => (props.message.segments || [])
+  .map((segment, index) => ({ index, content: segment?.content }))
+  .filter(part => isThinkingPart(part.index)))
 
 // A tool is expanded if:
 //  - output is undefined (still running) => always expanded
@@ -1560,6 +1662,52 @@ function diffMarker(type) {
   font-size: var(--fs-caption);
   overflow-wrap: anywhere;
 }
+/* ── Mermaid diagrams ──────────────────────────────────────────────────────── */
+:deep(.chat-diagram) {
+  position: relative;
+  user-select: text;
+  margin: 0.5rem 0;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border, #E5E5EA);
+  background: #ffffff;
+  overflow-x: auto;
+}
+:deep(.chat-diagram > svg) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+:deep(.chat-diagram-zoom) {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: #ffffff;
+  background: linear-gradient(135deg, #0F0F0F, #1A1A1A, #374151);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+:deep(.chat-diagram:hover .chat-diagram-zoom),
+:deep(.chat-diagram-zoom:focus-visible) { opacity: 1; }
+@media (hover: none) { :deep(.chat-diagram-zoom) { opacity: 1; } }
+.diagram-dialog { position: fixed; inset: 0; z-index: 10000; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 1rem; border: 0; background: rgb(0 0 0 / 92%); color: white; }
+.diagram-dialog-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; height: 2.5rem; }
+.diagram-dialog-close { padding: 0.25rem 0.75rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: white; font-size: var(--fs-section); cursor: pointer; }
+.diagram-dialog-body { display: flex; height: calc(100% - 2.5rem); overflow: auto; }
+.diagram-dialog-img { margin: auto; width: 100%; max-height: 100%; padding: 1rem; border-radius: var(--radius-md); background: #ffffff; user-select: text; }
+/* The vector diagram scales up to fill the dialog. */
+.diagram-dialog-img :deep(svg) { display: block; width: 100% !important; max-width: none !important; height: auto; max-height: calc(100vh - 6.5rem); }
 /* ── Code block copy button ────────────────────────────────────────────────── */
 :deep(.code-block-wrap) {
   position: relative;
@@ -1700,6 +1848,38 @@ function diffMarker(type) {
 }
 
 /* File path action buttons */
+.external-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.5rem;
+  font-size: var(--fs-small);
+}
+:deep(.file-link-chip) {
+  display: inline;
+  background: var(--accent-light);
+  color: var(--accent);
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-sm);
+}
+
+:deep(.file-link-name) {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+:deep(.file-link-name:hover) {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
 :deep(.file-path-btn) {
   border: none;
   background: transparent;
@@ -1918,6 +2098,30 @@ function diffMarker(type) {
   from { background-position: 140% center; }
   to { background-position: -40% center; }
 }
+.msg-thinking { margin: 0.125rem 0; }
+.msg-thinking-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #6B7280;
+  font-size: var(--fs-small);
+  cursor: pointer;
+  user-select: none;
+}
+.msg-thinking-body {
+  max-width: none;
+  max-height: 20rem;
+  overflow-y: auto;
+  margin-top: 0.25rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border, #E5E5EA);
+  opacity: 0.7;
+  font-size: var(--fs-secondary);
+}
+
 .steps-thinking-label {
   font-weight: 500;
   font-style: italic;

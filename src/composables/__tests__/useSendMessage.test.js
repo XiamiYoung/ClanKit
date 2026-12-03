@@ -72,6 +72,7 @@ const mockElectronAPI = {
   runAgent: vi.fn().mockResolvedValue({ success: true }),
   compactContext: vi.fn().mockResolvedValue({}),
   compactContextStandalone: vi.fn().mockResolvedValue({ success: true, metrics: {} }),
+  compactExternalMember: vi.fn().mockResolvedValue({ success: true }),
   claude: { loadContext: vi.fn().mockResolvedValue(null) },
 }
 vi.stubGlobal('window', { electronAPI: mockElectronAPI })
@@ -196,24 +197,71 @@ describe('useSendMessage', () => {
     expect(indicators[0].streaming).toBe(true)
   })
 
-  // ─── 3. Shows interrupt confirmation when busy ─────────────────────────────
+  // ─── 3. Hands the message over while a reply is running ───────────────────
 
-  it('shows interrupt confirmation instead of sending when chat.isRunning is true', async () => {
+  it('hands the message to the follow-up queue while the chat is running', async () => {
     mockChat.isRunning = true
-    const inputText = ref('New message')
-    const activeRunning = computed(() => mockChat.isRunning)
-    const { sendMessage, pendingInterrupt } = createSendMessage({ inputText, activeRunning })
+    const inputText = ref('See {{BLOB:ab-1}}')
+    const inputLongBlobs = ref({ 'ab-1': 'long paste' })
+    const attachments = ref([{ id: 'a1', name: 'file.png' }])
+    const quotedMessage = ref({ content: 'Earlier', role: 'assistant' })
+    const followUps = { submit: vi.fn() }
+    const { sendMessage } = createSendMessage({ inputText, inputLongBlobs, attachments, quotedMessage, followUps })
 
     await sendMessage()
 
-    // Should NOT call IPC
     expect(mockElectronAPI.sendMessage).not.toHaveBeenCalled()
-    // Should show interrupt confirmation
-    expect(pendingInterrupt.visible).toBe(true)
-    expect(pendingInterrupt.text).toBe('New message')
-    expect(pendingInterrupt.countdown).toBe(3)
-    // Input should be cleared
+    expect(mockElectronAPI.stopAgent).not.toHaveBeenCalled()
+    expect(followUps.submit).toHaveBeenCalledWith('chat-1', {
+      text: '> **User:** Earlier\n\nSee {{BLOB:ab-1}}',
+      attachments: [{ id: 'a1', name: 'file.png' }],
+      longBlobs: { 'ab-1': 'long paste' },
+    })
     expect(inputText.value).toBe('')
+    expect(attachments.value).toEqual([])
+    expect(quotedMessage.value).toBeNull()
+  })
+
+  it('sends a queued message to its own chat without touching the input', async () => {
+    const other = reactive({ ...mockChat, id: 'chat-2', messages: [], isRunning: false })
+    mockChatsStore.chats = [mockChat, other]
+    const inputText = ref('draft')
+    const sendContext = vi.fn(() => ({ agentIds: ['agent2'], enabledSkills: [], stickyTargetIds: [] }))
+    const { sendQueued } = createSendMessage({ inputText, sendContext })
+
+    await sendQueued({ chatId: 'chat-2', text: 'queued one', attachments: [], longBlobs: {} })
+
+    expect(mockElectronAPI.sendMessage.mock.calls[0][0]).toMatchObject({ chatId: 'chat-2', text: 'queued one', groupIds: ['agent2'] })
+    expect(sendContext).toHaveBeenCalledWith('chat-2')
+    expect(other.messages.find(m => m.role === 'user').content).toBe('queued one')
+    expect(mockChat.messages).toEqual([])
+    expect(inputText.value).toBe('draft')
+  })
+
+  it('returns a queued message that can no longer be sent', async () => {
+    const original = mockAgentsStore.isAgentDeleted
+    mockAgentsStore.isAgentDeleted = vi.fn(() => true)
+    const inputText = ref('')
+    const { sendQueued } = createSendMessage({ inputText })
+    await sendQueued({ chatId: 'chat-1', text: 'keep me', attachments: [], longBlobs: {} })
+    expect(mockElectronAPI.sendMessage).not.toHaveBeenCalled()
+    expect(inputText.value).toBe('keep me')
+    mockAgentsStore.isAgentDeleted = original
+  })
+
+  it('returns messages to the input, or to the draft of another chat', () => {
+    const inputText = ref('typed')
+    const attachments = ref([])
+    const inputLongBlobs = ref({})
+    const { appendDraft, _restoreDraftForChat } = createSendMessage({ inputText, attachments, inputLongBlobs })
+    appendDraft('chat-1', [{ text: 'one', attachments: [{ id: 'f' }], longBlobs: { k: 'v' } }, { text: 'two', attachments: [], longBlobs: {} }])
+    expect(inputText.value).toBe('typed\none\ntwo')
+    expect(attachments.value).toEqual([{ id: 'f' }])
+    expect(inputLongBlobs.value).toEqual({ k: 'v' })
+    appendDraft('chat-2', [{ text: 'elsewhere', attachments: [], longBlobs: {} }])
+    expect(inputText.value).toBe('typed\none\ntwo')
+    _restoreDraftForChat('chat-2')
+    expect(inputText.value).toBe('elsewhere')
   })
 
   // ─── 4. interrupt clears collaboration state and calls IPC ───────────────
@@ -313,31 +361,6 @@ describe('useSendMessage', () => {
     expect(quotedMessage.value).toBeNull()
   })
 
-  // ─── 7. cancelInterrupt restores text to input ────────────────────────────
-
-  it('cancelInterrupt puts message back in input box', async () => {
-    mockChat.isRunning = true
-    const inputText = ref('Interrupt me')
-    const attachments = ref([{ id: 'a1', name: 'file.png' }])
-    const activeRunning = computed(() => mockChat.isRunning)
-    const { sendMessage, pendingInterrupt, cancelInterrupt } = createSendMessage({ inputText, attachments, activeRunning })
-
-    await sendMessage()
-
-    // Interrupt bar should be visible
-    expect(pendingInterrupt.visible).toBe(true)
-    expect(pendingInterrupt.text).toBe('Interrupt me')
-    expect(pendingInterrupt.attachments).toHaveLength(1)
-
-    // Cancel interrupt
-    cancelInterrupt()
-
-    // Text and attachments should be restored to input
-    expect(inputText.value).toBe('Interrupt me')
-    expect(attachments.value).toHaveLength(1)
-    expect(pendingInterrupt.visible).toBe(false)
-  })
-
   // ─── 8. interrupt does nothing when no streaming/waiting msg ─────────────
 
   it('interrupt does nothing when no streaming/waiting assistant msg exists', async () => {
@@ -434,6 +457,17 @@ describe('useSendMessage', () => {
   // ─── 13. chat.mode flows through to loopConfig ───────────────────────────
 
   describe('standalone compaction', () => {
+    it('requests native compaction for an external member', async () => {
+      mockChat.messages = [{ role: 'user', content: 'Hello' }]
+      mockConfigStore.config.providers = [{ id: 'cx', type: 'codex' }]
+      mockAgentsStore.getAgentById.mockImplementationOnce(() => ({ id: 'agent1', name: 'Agent One', providerId: 'cx' }))
+      try {
+        await createSendMessage().compactContext()
+        expect(mockElectronAPI.compactExternalMember).toHaveBeenCalledWith({ chatId: 'chat-1', agentId: 'agent1' })
+        expect(mockElectronAPI.compactContextStandalone).not.toHaveBeenCalled()
+        expect(mockChat.messages.at(-1)).toMatchObject({ role: 'system', content: 'chats.compactExternalDone' })
+      } finally { delete mockConfigStore.config.providers }
+    })
     it('reports failure and retains the original messages when the provider returns an empty summary', async () => {
       const prior = { role: 'user', content: 'Keep case number K-42' }
       mockChat.messages = [prior]
@@ -696,15 +730,4 @@ describe('buildToolLog', () => {
     const log = buildToolLog(segs)
     expect(log).toContain('1. ✗ tool') // no output = error
   })
-})
-
-it('does not request compaction for a subscription agent', async () => {
-  mockConfigStore.config.providers = [{ id: 'sub', type: 'claude_subscription' }]
-  mockAgentsStore.getAgentById.mockReturnValueOnce({ id: 'agent1', providerId: 'sub' })
-  mockChat.messages = [{ role: 'user', content: 'hello' }]
-  mockChat.isRunning = false
-  mockElectronAPI.compactContextStandalone.mockClear()
-  const { compactContext } = createSendMessage()
-  await compactContext()
-  expect(mockElectronAPI.compactContextStandalone).not.toHaveBeenCalled()
 })

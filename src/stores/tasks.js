@@ -284,8 +284,6 @@ export const useTasksStore = defineStore('tasks', () => {
   // ── Run a single agent for a step ──────────────────────────────────────
 
   async function _runAgentForStep(agent, promptText, chatId, permissionMode = 'all_permissions', allowList = []) {
-    const providerId = agent.providerId || configStore.config.defaultProvider
-    if (configStore.config.providers?.some(p => (p.id === providerId || p.type === providerId) && p.type === 'claude_subscription')) throw new Error(t('claudeSubscription.errors.not_permitted'))
     const agentCfg = buildAgentConfig(agent)
 
     const agentPrompts = {

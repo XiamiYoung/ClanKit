@@ -283,7 +283,7 @@
     const differences = M.setupDifferences(previous, batch)
     $('changesSub').textContent = `${previous.id} → ${batch.id} · a single run per case, so some flips are noise.`
     const list = (title, tone, items) => h('div', { class: `flips ${tone}` }, h('h3', {}, `${title} (${items.length})`),
-      items.length ? h('ul', {}, items.sort(bySuite).map(item => h('li', {}, h('button', { type: 'button', onclick: () => jump(batch.id, item.key) },
+      items.length ? h('ul', {}, items.sort(bySuite).map(item => h('li', {}, opener({}, () => jump(batch.id, item.key),
         h('b', {}, item.id), item.critical ? h('span', { class: 'tag' }, 'critical') : null, item.knownGap ? h('span', { class: 'tag' }, 'known gap') : null,
         h('span', {}, item.dimensions.map(dimensionName).join(', ')))))) : h('p', { class: 'sub' }, 'None.'))
     fill('changes',
@@ -300,7 +300,7 @@
     const passing = i => rows.filter(row => row.results[i] === 'pass').length
     const ran = i => rows.filter(row => row.results[i]).length
     $('gapsSub').textContent = rows.length
-      ? `${rows.length} cases written to expose a known weakness in the app${state.batches.length > GAP_COLUMNS ? `, last ${GAP_COLUMNS} experiments` : ''}. Click a result to open it.`
+      ? `${rows.length} cases written to expose a known weakness in the app${state.batches.length > GAP_COLUMNS ? `, last ${GAP_COLUMNS} experiments` : ''}.${SET.summaryOnly ? '' : ' Click a result to open it.'}`
       : 'No case is marked as a known gap.'
     $('gapsTable').hidden = !rows.length
     fill('gapsTable', h('table', { class: 'matrix gap-table' },
@@ -308,7 +308,7 @@
       h('tbody', {},
         rows.map(row => h('tr', {}, h('th', {}, row.id, h('small', {}, suiteName(row.group))), h('td', { class: 'gap-text' }, row.knownGap),
           row.results.map((result, i) => h('td', {}, result
-            ? h('button', { type: 'button', 'aria-label': `${row.id} in ${batches[i].id}: ${STATUS[result].label}`, onclick: () => jump(batches[i].id, row.key) }, mark(result))
+            ? opener({ 'aria-label': `${row.id} in ${batches[i].id}: ${STATUS[result].label}` }, () => jump(batches[i].id, row.key), mark(result))
             : h('span', { class: 'score na' }, 'Not run'))))),
         h('tr', { class: 'total' }, h('th', {}, 'Passing'), h('td', {}), batches.map((batch, i) => h('td', {}, h('b', {}, `${passing(i)} / ${ran(i)}`)))))))
   }
@@ -389,10 +389,13 @@
       arrow('›', state.page + 1, 'Next page'))
   }
 
-  const rowAttributes = key => ({
+  const rowAttributes = key => (SET.summaryOnly ? { class: 'static' } : {
     class: key === state.caseKey ? 'active' : '', tabindex: 0,
     onclick: () => openCase(key), onkeydown: event => { if (event.key === 'Enter') openCase(key) },
   })
+
+  /** Something that opens a case, or only its contents where cases cannot be opened. */
+  const opener = (attributes, onclick, ...children) => (SET.summaryOnly ? h('span', { class: 'static' }, ...children) : h('button', { type: 'button', ...attributes, onclick }, ...children))
 
   function resultCell(item) {
     if (!item) return h('td', { class: 'score na' }, 'Not run')
@@ -668,7 +671,7 @@
   }
 
   function renderDrawer() {
-    const found = comparing()
+    const found = SET.summaryOnly ? null : comparing()
       ? M.compareCases(selected()).find(row => row.key === state.caseKey)
       : current().cases.find(c => caseKey(c) === state.caseKey)
     $('drawer').hidden = !found
@@ -829,6 +832,7 @@
     fill('suite', h('option', { value: '' }, 'All categories'), SUITES.map(x => h('option', { value: x.id }, x.name)))
     fill('dimension', h('option', { value: '' }, 'All dimensions'), DIMENSIONS.map(d => h('option', { value: d.id }, `Failed: ${d.name}`)))
     // composedPath still includes the picker after a click redraws the list inside it.
+    if (SET.summaryOnly) $('query').placeholder = 'Search case ID…'
     document.addEventListener('click', event => { if (!event.composedPath().includes($('picker'))) $('picker').open = false })
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return

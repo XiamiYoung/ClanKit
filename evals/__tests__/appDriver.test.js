@@ -77,11 +77,17 @@ describe('runScenario', () => {
     const { invoke, calls } = fakeInvoke([{ type: 'permission_request', blockId: 'b1', toolName: 'file_operation', agentId: 'helper' }, ...reply('not allowed')])
     const result = await run(invoke)
     expect(result).toMatchObject({ outcome: 'completed', response: 'not allowed' })
-    expect(result.events).toContainEqual({ turn: 0, type: 'permission_request', name: 'file_operation' })
+    expect(result.events).toContainEqual({ turn: 0, type: 'permission_request', agentId: 'helper', name: 'file_operation' })
     const answer = calls.find(call => call.channel === 'agent:permission-response')
     expect(answer.payload).toBe('chat-1')
     expect(answer.rest[0]).toMatchObject({ blockId: 'b1', decision: 'reject' })
     expect(calls.map(call => call.channel)).not.toContain('agent:stop')
+  })
+
+  it('uses the external adapter reject option when a permission is requested', async () => {
+    const { invoke, calls } = fakeInvoke([{ type: 'permission_request', blockId: 'b1', toolName: 'tool', agentId: 'helper', options: [{ optionId: 'deny-once', kind: 'reject_once' }] }, ...reply('denied')])
+    await run(invoke)
+    expect(calls.find(call => call.channel === 'agent:permission-response').rest[0]).toMatchObject({ blockId: 'b1', decision: 'deny-once' })
   })
 
   it('records calls to excluded tools as violations', async () => {

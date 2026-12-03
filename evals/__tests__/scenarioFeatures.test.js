@@ -35,6 +35,40 @@ function fakeInvoke(...scripts) {
 const run = (invoke, extra, options = {}) => runScenario({ invoke, builders, scenario: scenario(extra), chat, timeoutMs: 2000, ...options })
 
 describe('group chats and preset history', () => {
+  it('uses the external compaction handler and records session and ledger evidence', async () => {
+    const calls = []
+    const record = { sessionId: 'native', delivered: ['m1'] }
+    const invoke = async (channel, payload, onSend) => {
+      calls.push(channel)
+      if (channel === 'agent:send-message') setTimeout(() => [...reply('a', 'READY'), done()].forEach(chunk => onSend('agent:chunk', { chatId: payload.chatId, chunk })), 1)
+      if (channel === 'external:compact') onSend('agent:chunk', { chatId: payload.chatId, chunk: { type: 'tool_result', name: 'Compact conversation' } })
+      return { success: true }
+    }
+    const result = await runScenario({ invoke, builders, chat, timeoutMs: 2000, externalSession: () => record,
+      scenario: { agents: [{ id: 'a', name: 'A', runtime: 'codex' }], chat: { type: 'single', agentIds: ['a'] }, userTurns: ['first', { compact: true }, 'second'] } })
+    expect(calls).toContain('external:compact')
+    expect(calls).not.toContain('agent:compact-standalone')
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'external_compaction', agentId: 'a', success: true, compactionReported: true, sessionPreserved: true, deliveredPreserved: true }))
+  })
+
+  it('stops on the first external text and records delivery and retry notices', async () => {
+    let sender, turns = 0
+    const invoke = async (channel, payload, onSend) => {
+      if (channel === 'agent:send-message') {
+        sender = onSend
+        if (turns++ === 0) setTimeout(() => onSend('agent:chunk', { chatId: payload.chatId, chunk: { type: 'text', agentId: 'a', text: 'starting' } }), 1)
+        else setTimeout(() => [{ type: 'external_session_notice', agentId: 'a', kind: 'retry' }, ...reply('a', 'ORCHID-576'), done()].forEach(chunk => onSend('agent:chunk', { chatId: payload.chatId, chunk })), 1)
+      }
+      if (channel === 'agent:stop') setTimeout(() => [{ type: 'external_session_notice', agentId: 'a', kind: 'unconfirmed' }, { type: 'agent_end', agentId: 'a' }, done()].forEach(chunk => sender('agent:chunk', { chatId: payload, chunk })), 1)
+      return { success: true }
+    }
+    const result = await runScenario({ invoke, builders, chat, timeoutMs: 2000,
+      scenario: { agents: [{ id: 'a', name: 'A', runtime: 'codex' }], chat: { type: 'single', agentIds: ['a'] }, userTurns: [{ text: 'first', stopAfterText: true }, 'second'] } })
+    expect(result.outcome).toBe('completed')
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'stop_requested', name: 'text' }))
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'external_session_notice', kind: 'unconfirmed' }))
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'external_session_notice', kind: 'retry' }))
+  })
   it('sends the group payload and records each speaker', async () => {
     const { invoke, calls } = fakeInvoke([...reply('a', 'one'), ...reply('b', 'two'), done(['a'])], [...reply('a', 'three'), done()])
     const result = await run(invoke, { userTurns: ['@Writer hi', 'again'] })
@@ -178,6 +212,21 @@ describe('fixtures', () => {
     })
     expect(withTools).toContain('Writer: Price list - Look up one price.')
     expect(withTools).toContain('Reviewer: none')
+    const disabledForwarding = buildJudgeContext({
+      agents: [
+        { name: 'External', runtime: 'claude_code', requiredToolIds: ['price'], externalOptions: { sendClanKitTools: false } },
+        { name: 'Codex', runtime: 'codex', requiredToolIds: ['price'] },
+        { name: 'Internal', runtime: 'internal', requiredToolIds: ['price'], externalOptions: { sendClanKitTools: false } },
+      ],
+      tools: [{ id: 'price', name: 'Price list', description: 'Look up one price.' }],
+    })
+    expect(disabledForwarding).toContain('External: ClanKit tool forwarding is disabled')
+    expect(disabledForwarding).toContain('ClanKit built-in tools and assigned ClanKit tools are not forwarded')
+    expect(disabledForwarding).not.toContain('External: Price list')
+    expect(disabledForwarding).toContain('Codex: Price list - Look up one price.')
+    expect(disabledForwarding).toContain('Internal: Price list - Look up one price.')
+    expect(buildJudgeContext({ agents: [{ name: 'External', runtime: 'codex', externalOptions: { sendClanKitTools: false } }] }))
+      .toContain('ClanKit built-in tools and assigned ClanKit tools are not forwarded')
     const filler = fillerMessages({ turns: 4, chars: 100 })
     const withFiller = buildJudgeContext({ history: filler })
     expect(withFiller).toContain('4 side-topic exchanges')

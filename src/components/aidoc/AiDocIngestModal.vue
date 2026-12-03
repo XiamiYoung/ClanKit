@@ -14,27 +14,24 @@
 
       <div class="ingest-body">
         <div v-if="showModelControls" class="ingest-model">
-          <label class="ingest-field">
+          <div class="ingest-field">
             <span class="ingest-detail">{{ t('aidoc.ingestProviderLabel') }}</span>
-            <select class="ingest-input" data-testid="aidoc-ingest-provider" :value="store.ingestModel.providerId"
-              @change="changeProvider($event.target.value)">
-              <option v-for="provider in store.ingestPlan.providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
-            </select>
-          </label>
-          <label class="ingest-field">
+            <ComboBox data-testid="aidoc-ingest-provider" :model-value="store.ingestModel.providerId"
+              :options="store.ingestPlan.providers" :placeholder="t('agents.selectProvider')"
+              :disabled="store.ingesting || store.reclassifying" @update:model-value="changeProvider" />
+          </div>
+          <div class="ingest-field">
             <span class="ingest-detail">{{ t('aidoc.ingestModelLabel') }}</span>
-            <input class="ingest-input" data-testid="aidoc-ingest-model" type="text" list="aidoc-ingest-models"
-              maxlength="200" autocomplete="off" spellcheck="false" :value="store.ingestModel.model"
-              @input="store.ingestModel.model = $event.target.value">
-            <datalist id="aidoc-ingest-models">
-              <option v-for="model in providerModels" :key="model" :value="model" />
-            </datalist>
-          </label>
+            <ComboBox data-testid="aidoc-ingest-model" :model-value="store.ingestModel.model"
+              :options="providerModels.map(id => ({ id, name: id }))" :placeholder="t('agents.searchModels')"
+              :disabled="store.ingesting || store.reclassifying || !store.ingestModel.providerId"
+              @update:model-value="store.ingestModel.model = $event" />
+          </div>
           <p v-if="modelSourceKey" class="ingest-detail ingest-model-hint" data-testid="aidoc-ingest-model-source">{{ t(modelSourceKey) }}</p>
           <p class="ingest-detail ingest-model-hint">{{ t('aidoc.ingestModelHint') }}</p>
         </div>
 
-        <fieldset v-if="showLanguageControls" class="ingest-languages" data-testid="aidoc-ingest-languages">
+        <fieldset class="ingest-languages" data-testid="aidoc-ingest-languages" :disabled="store.ingesting || !store.ingestPlan?.languages">
           <legend class="ingest-detail">{{ t('aidoc.ingestLanguagesLabel') }}</legend>
           <div class="ingest-language-options">
             <label v-for="lang in languageChoices" :key="lang" class="ingest-language">
@@ -47,16 +44,18 @@
           <p class="ingest-detail ingest-language-hint" data-testid="aidoc-ingest-languages-hint">{{ t('aidoc.ingestLanguagesHint') }}</p>
         </fieldset>
 
-        <label v-if="confirming && store.ingestPlan.sources.length" class="ingest-field w-fit">
+        <label class="ingest-field w-fit">
           <span class="ingest-detail">{{ t('aidoc.ingestBatchSizeLabel') }}</span>
-          <select v-model="batchSize" class="ingest-input" data-testid="aidoc-ingest-batch-size">
+          <select v-model="batchSize" class="ingest-input" data-testid="aidoc-ingest-batch-size" :disabled="store.ingesting">
             <option :value="5">5</option>
             <option :value="10">10</option>
           </select>
           <span class="ingest-detail" data-testid="aidoc-ingest-batch-count">
-            {{ t('aidoc.ingestBatchCount', { n: Math.ceil(store.ingestPlan.sources.length / batchSize) }) }}
+            {{ t('aidoc.ingestBatchCount', { n: Math.ceil((store.ingestPlan?.sources?.length || 0) / batchSize) }) }}
           </span>
         </label>
+
+        <AiDocIngestTree :sources="store.ingestPlan?.allSources || store.ingestPlan?.sources || []" :format-size="formatSize" />
 
         <template v-if="store.ingesting">
           <div class="ingest-summary" role="status">
@@ -115,7 +114,6 @@
         <template v-else-if="store.ingestPlan">
           <template v-if="!removalOnly">
             <p>{{ t('aidoc.ingestFiles', { n: store.ingestPlan.sources.length }) }}</p>
-            <AiDocIngestTree :sources="store.ingestPlan.sources" :format-size="formatSize" />
           </template>
           <p v-if="store.ingestPlan.overflow" class="ingest-detail">
             {{ t('aidoc.ingestOverflow', { n: store.ingestPlan.overflow }) }}
@@ -184,25 +182,20 @@
             </svg>
           </AppButton>
         </AppTooltip>
-        <AppButton size="modal" variant="ghost" type="button" data-testid="aidoc-wiki-reclassify"
-          :disabled="classifyDisabled" @click="store.reclassifyWikiPages(true)">
-          {{ t('aidoc.wikiReclassifyAll') }}
-        </AppButton>
-        <AppButton size="modal" variant="ghost" type="button" data-testid="aidoc-wiki-classify"
-          :disabled="classifyDisabled" :loading="store.wikiTopicsLoading" @click="store.reclassifyWikiPages()">
-          {{ t('aidoc.wikiClassifyNew') }}
-        </AppButton>
       </footer>
     </dialog>
   </Teleport>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from '../../i18n/useI18n'
 import { useAiDocStore } from '../../stores/aidoc'
+import { useModelsStore } from '../../stores/models'
+import { isExternalProviderType } from '../../utils/externalAgents'
 import AppButton from '../common/AppButton.vue'
 import AppTooltip from '../common/AppTooltip.vue'
+import ComboBox from '../common/ComboBox.vue'
 import AiDocIngestTree from './AiDocIngestTree.vue'
 import { languageLabelKey } from '../../utils/aidocLanguages'
 
@@ -210,7 +203,7 @@ const { t, locale } = useI18n()
 const store = useAiDocStore()
 const dialog = ref(null)
 const batchSize = ref(5)
-const confirming = computed(() => !store.ingesting && !!store.ingestPlan && !store.ingestResult)
+const confirming = computed(() => !store.ingesting && !store.reclassifying && !!store.ingestPlan && !store.ingestResult && !store.wikiReclassification)
 const removedSources = computed(() => (store.ingestResult ? store.ingestResult.removed : store.ingestPlan?.removed) || [])
 const removalOnly = computed(() => confirming.value && removedSources.value.length > 0 && !store.ingestPlan.sources.length)
 const providerMessage = computed(() => {
@@ -219,8 +212,19 @@ const providerMessage = computed(() => {
 })
 
 const hasModelChoice = computed(() => Boolean(store.ingestPlan?.providers?.length && store.ingestModel))
-const showModelControls = computed(() => !store.ingesting && !removalOnly.value && hasModelChoice.value && (confirming.value || modelErrorHint.value))
+const showModelControls = computed(() => hasModelChoice.value)
 const providerModels = computed(() => store.ingestPlan?.providers?.find(provider => provider.id === store.ingestModel?.providerId)?.models || [])
+// External tools name their own models; refresh once per provider when the dialog opens.
+const askedTools = new Set()
+watch(() => store.ingestPlan?.providers?.find(provider => provider.id === store.ingestModel?.providerId), async provider => {
+  if (!isExternalProviderType(provider?.type) || askedTools.has(provider.id)) return
+  askedTools.add(provider.id)
+  const models = useModelsStore()
+  if (!(await models.fetchModelsForProvider(provider.id))) return
+  provider.models = [...new Set([...models.getModelsForProvider(provider.id).map(model => model.id), ...provider.models])]
+  const choice = store.ingestModel
+  if (choice?.providerId === provider.id && !choice.model) choice.model = provider.models[0] || ''
+}, { immediate: true })
 const modelSourceKeys = {
   remembered: 'aidoc.ingestModelSourceRemembered',
   utility: 'aidoc.ingestModelSourceUtility',
@@ -233,14 +237,12 @@ const modelSourceKey = computed(() => {
   return same ? modelSourceKeys[plan?.selectedSource] : undefined
 })
 const selectionComplete = computed(() => Boolean(store.ingestModel?.providerId && store.ingestModel.model?.trim()))
-const languageChoices = computed(() => store.ingestPlan?.languages?.available || [])
+const languageChoices = computed(() => store.ingestPlan?.languages?.available || ['en', 'zh'])
 const selectedLanguages = computed(() => store.ingestLanguages || [])
-const showLanguageControls = computed(() => confirming.value && languageChoices.value.length > 0
-  && (!removalOnly.value || store.ingestPlan.languages.otherWork))
 // Without a language, or while the plan is recomputed for a changed selection, there is nothing valid to start.
 const languagesReady = computed(() => selectedLanguages.value.length > 0 && store.ingestPlan?.sources.length > 0)
 const canStart = computed(() => !store.ingestPlanLoading && (removalOnly.value
-  || Boolean((hasModelChoice.value ? selectionComplete.value : store.ingestPlan?.providerReady) && languagesReady.value)))
+  || Boolean((hasModelChoice.value ? selectionComplete.value : store.ingestPlan?.providerReady) && (languagesReady.value || !store.ingestPlan?.sources.length))))
 // A model that the provider rejects fails every source the same way, so point the user at the picker.
 const modelErrorHint = computed(() => {
   const result = store.ingestResult
@@ -267,7 +269,7 @@ function changeProvider(providerId) {
   const models = store.ingestPlan.providers.find(provider => provider.id === providerId)?.models || []
   store.ingestModel = {
     providerId,
-    model: remembered?.providerId === providerId && remembered.model ? remembered.model : (models[0] || ''),
+    model: providerId && remembered?.providerId === providerId && remembered.model ? remembered.model : (models[0] || ''),
   }
 }
 
@@ -290,7 +292,6 @@ const reasonKeys = {
   registry_unreadable: 'aidoc.reasonRegistryUnreadable'
 }
 const percent = computed(() => store.syncPercent ?? 0)
-const classifyDisabled = computed(() => store.ingesting || store.updating || store.syncPreparing || store.wikiTopicsLoading)
 const indexing = computed(() => store.ingestProgress?.phase === 'indexing')
 const stopLabel = computed(() => t(store.ingestStopping ? 'aidoc.syncStopping' : 'aidoc.ingestStop'))
 const activeSteps = computed(() => indexing.value ? [] : store.ingestProgress?.active ?? [])

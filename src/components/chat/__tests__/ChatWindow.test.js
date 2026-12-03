@@ -40,12 +40,13 @@ vi.mock('../../../stores/agents', () => ({
     agents: [],
     defaultSystemAgent: { id: 'sys1', name: 'Assistant', avatar: null },
     defaultUserAgent: { id: 'usr1', name: 'User', avatar: null },
-    getAgentById: vi.fn(() => ({ id: 'sys1', name: 'Assistant', avatar: null })),
+    getAgentById: vi.fn(id => id === 'external' ? ({ id, name: 'Codex', providerId: 'cx' }) : ({ id: 'sys1', name: 'Assistant', avatar: null })),
   }),
 }))
 vi.mock('../../../stores/config', () => ({
   useConfigStore: () => ({
     language: 'en',
+    config: { providers: [{ id: 'cx', type: 'codex' }] },
   }),
 }))
 vi.mock('../../../i18n/useI18n', () => ({
@@ -97,6 +98,25 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('ChatWindow', () => {
+  it('opens chat settings from a missing working folder error', async () => {
+    const wrapper = mountWindow([{ id: 'm1', role: 'assistant', isError: true, errorCode: 'no_working_folder', content: 'Missing folder' }])
+    wrapper.find('.cw-error-hint-btn').element.click()
+    expect(wrapper.emitted('open-chat-settings')).toHaveLength(1)
+  })
+  it.each([
+    ['single external agent', 'external', []],
+    ['mixed group', null, ['sys1', 'external']],
+  ])('disables message deletion for a %s', (_label, systemAgentId, groupAgentIds) => {
+    mockChat.systemAgentId = systemAgentId
+    mockChat.groupAgentIds = groupAgentIds
+    const wrapper = mountWindow([{ id: 'm1', role: 'user', content: 'Hello' }], { showDelete: true })
+    expect(wrapper.find('.cw-msg-action-btn-delete').attributes('disabled')).toBeDefined()
+  })
+
+  it('allows deleting messages in a chat without external members', () => {
+    const wrapper = mountWindow([{ id: 'm1', role: 'user', content: 'Hello' }], { showDelete: true })
+    expect(wrapper.find('.cw-msg-action-btn-delete').attributes('disabled')).toBeUndefined()
+  })
 
   // 1. Waiting indicator — centered with wave animation
   it('renders waiting indicator as centered row with wavebar', () => {
@@ -153,6 +173,23 @@ describe('ChatWindow', () => {
       { id: 'e1', role: 'assistant', content: 'Error occurred', isError: true, streaming: false },
     ])
     expect(wrapper.find('.cw-msg-bubble-error').exists()).toBe(true)
+  })
+
+  it('places external session actions alongside message controls after the reply finishes', () => {
+    const wrapper = mountWindow([{ id: 'm1', role: 'assistant', agentId: 'external', content: 'Done', streaming: false }], { showDelete: true })
+    const actions = wrapper.findComponent({ name: 'ExternalSessionActions' })
+    expect(actions.exists()).toBe(true)
+    expect(actions.props()).toMatchObject({ chatId: 'c1', agentId: 'external' })
+    expect(actions.element.parentElement.querySelector('.cw-msg-action-btn-delete')).not.toBeNull()
+    const streaming = mountWindow([{ id: 'm2', role: 'assistant', agentId: 'external', content: 'Working', streaming: true }])
+    expect(streaming.findComponent({ name: 'ExternalSessionActions' }).exists()).toBe(false)
+  })
+
+  it('shows error details instead of a missing translation key', () => {
+    const wrapper = mountWindow()
+    expect(wrapper.vm.formatErrorLabel({ errorCode: 'no_working_folder', errorDetail: 'Set a working folder.' })).toBe('Set a working folder.')
+    expect(wrapper.vm.formatErrorLabel({ errorCode: 'adapter_crashed', errorDetail: 'Adapter exited.' })).toBe('Adapter exited.')
+    expect(wrapper.vm.formatErrorLabel({ errorCode: 'claude_subscription.unrecognized', errorDetail: 'Subscription failed.' })).toBe('Subscription failed.')
   })
 
   // 7. Mode-transition dividers

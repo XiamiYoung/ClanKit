@@ -7,8 +7,9 @@ const readline = require('readline')
 
 const STDERR_TAIL = 2000
 
-function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit }) {
+function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit, hideStderr = false }) {
   const pending = new Map()
+  const incoming = new Map()
   let nextId = 0
   let stderr = ''
   let exited = null
@@ -24,8 +25,10 @@ function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit 
 
   function finish(detail) {
     if (exited) return
-    exited = Object.assign(new Error(`The external agent process stopped unexpectedly (${detail}).${stderr ? ` ${stderr.trim().slice(-500)}` : ''}`), { code: 'adapter_crashed' })
+    exited = Object.assign(new Error(`The external agent process stopped unexpectedly (${detail}).${stderr && !hideStderr ? ` ${stderr.trim().slice(-500)}` : ''}`), { code: 'adapter_crashed' })
     for (const request of pending.values()) request.reject(exited)
+    for (const controller of incoming.values()) controller.abort()
+    incoming.clear()
     pending.clear()
     resolveExit()
     onExit?.(exited)
@@ -41,11 +44,17 @@ function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit 
   }
 
   async function answer(message) {
+    const controller = new AbortController()
+    incoming.set(message.id, controller)
     try {
       if (!onRequest) throw new Error('Not supported')
-      send({ id: message.id, result: await onRequest(message.method, message.params) })
+      const result = await onRequest(message.method, message.params, controller.signal)
+      if (controller.signal.aborted) throw Object.assign(new Error('Request cancelled'), { code: 'cancelled' })
+      send({ id: message.id, result })
     } catch (error) {
-      send({ id: message.id, error: { code: -32601, message: error.message } })
+      send({ id: message.id, error: { code: controller.signal.aborted ? -32800 : -32601, message: error.message } })
+    } finally {
+      incoming.delete(message.id)
     }
   }
 
@@ -54,6 +63,7 @@ function createAcpClient({ command, args, env, cwd, onUpdate, onRequest, onExit 
     try { message = JSON.parse(line) } catch { return }
     if (message.method) {
       if (message.id !== undefined) answer(message)
+      else if (message.method === '$/cancel_request') incoming.get(message.params?.requestId)?.abort()
       else if (message.method === 'session/update') onUpdate?.(message.params)
       return
     }

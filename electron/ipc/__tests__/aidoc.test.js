@@ -91,7 +91,7 @@ async function ingestFixture(runAgent, config = configuredProvider(), extraDs = 
     paths: () => ({ DATA_DIR: dataDir, CONFIG_FILE: 'config.json' }),
     readJSONAsync: async () => ({ DoCPath: root, ...config }),
     ...extraDs,
-  }, { runAgent })
+  }, runAgent ? { runAgent } : {})
   const sender = { send: vi.fn(), isDestroyed: () => false }
   const invoke = (channel, options = {}, owner = sender) => handlers.get('aidoc:' + channel)({ sender: owner }, { root, ...options })
   return { root, dataDir, source, sender, invoke }
@@ -462,6 +462,17 @@ describe('ingest model selection', () => {
     })
   })
 
+  it('lists all sources independently of the pending run limit and selection', async () => {
+    const { root, invoke } = await modelFixture(writeNote)
+    await invoke('ingest-run', { providerId: 'local', model: 'llama3' })
+    for (let i = 0; i < 35; i++) await fs.writeFile(path.join(root, 'kb_source', `item-${i}.md`), 'source')
+    const plan = await invoke('ingest-plan', { only: ['kb_source/note.md'] })
+    expect(plan.allSources).toHaveLength(36)
+    expect(plan.allSources.find(item => item.rel === 'kb_source/note.md')).toMatchObject({ state: 'ingested' })
+    expect(plan.allSources.find(item => item.rel === 'kb_source/item-0.md')).toMatchObject({ state: 'new' })
+    expect(plan.sources.length).toBeLessThanOrEqual(30)
+  })
+
   it('persists the explicit choice of a run started from the utility default', async () => {
     const { invoke, writes } = await modelFixture(vi.fn(async () => {}))
     const plan = await invoke('ingest-plan')
@@ -504,6 +515,20 @@ describe('ingest languages', () => {
     })
   }
   const writeOwnPage = async input => writePage(input.lang)(input)
+
+  it('generates missing language pages after recognizing a moved source', async () => {
+    const runAgent = vi.fn(writeOwnPage)
+    const { root, invoke } = await languageFixture(runAgent, { language: 'en' })
+    await invoke('ingest-run', { languages: ['en'] })
+    await fs.mkdir(path.join(root, 'kb_source', 'moved'), { recursive: true })
+    await fs.rename(path.join(root, 'kb_source', 'note.md'), path.join(root, 'kb_source', 'moved', 'note.md'))
+    runAgent.mockClear()
+    const result = await invoke('ingest-run', { languages: ['en', 'zh'] })
+    expect(result.success).toBe(true)
+    expect(runAgent).toHaveBeenCalledOnce()
+    expect(runAgent.mock.calls[0][0]).toMatchObject({ lang: 'zh', source: { rel: 'kb_source/moved/note.md' } })
+    expect((await invoke('ingest-plan', { languages: ['en', 'zh'] })).sources).toEqual([])
+  })
 
   it('offers the supported languages and defaults the selection to the UI language', async () => {
     for (const [language, selected] of [[undefined, ['en']], ['en', ['en']], ['zh', ['zh']], ['zh-CN', ['zh']], ['fr', ['en']]]) {
@@ -682,4 +707,145 @@ it('stops every active batch and validates batch size', async () => {
   await expect(run).resolves.toMatchObject({ stopped: true, done: [] })
   expect(runAgent).toHaveBeenCalledTimes(2)
   for (const stop of stops) expect(stop).toHaveBeenCalledOnce()
+})
+
+describe('AI Doc with Claude Code', () => {
+  const claudeConfig = () => ({
+    defaultProvider: 'p1',
+    providers: [
+      { id: 'other-claude', type: 'claude_code', settings: { executablePath: 'C:/other/claude.exe' } },
+      { id: 'cc', type: 'claude_code', name: 'My Claude', settings: { executablePath: 'C:/mine/claude.exe' } },
+    ],
+    utilityModel: { provider: 'cc', model: 'haiku' },
+  })
+  const toolDeps = require('../../agent/modelTasks/toolTask').deps
+  const textTask = require('../../agent/modelTasks/claudeText')
+  const originalRunner = toolDeps.createRunner
+  const originalText = textTask.runClaudeTextTask
+  afterEach(() => {
+    toolDeps.createRunner = originalRunner
+    textTask.runClaudeTextTask = originalText
+  })
+
+  it('offers Claude Code without an API key, with the models the tool reported', async () => {
+    const modelCache = { cc: { models: [{ id: 'haiku' }] } }
+    let paths
+    const { invoke, dataDir } = await ingestFixture(vi.fn(), claudeConfig(), {
+      paths: () => paths,
+      readJSONAsync: async file => file === 'models.json' ? modelCache : { DoCPath: path.join(paths.DATA_DIR, 'vault'), ...claudeConfig() },
+    })
+    paths = { DATA_DIR: dataDir, CONFIG_FILE: 'config.json', PROVIDER_MODELS_FILE: 'models.json' }
+    await expect(invoke('ingest-plan')).resolves.toMatchObject({
+      providerReady: true,
+      selected: { providerId: 'cc', model: 'haiku' },
+      providers: [{ id: 'other-claude', type: 'claude_code' }, { id: 'cc', name: 'My Claude', type: 'claude_code', models: ['haiku'] }],
+    })
+  })
+
+  it('organizes a source through the restricted tool session of the chosen instance', async () => {
+    let options
+    toolDeps.createRunner = received => {
+      options = received
+      return {
+        open: async () => ({}),
+        prompt: async () => {
+          await received.bridgeTools[0].execute('write', {
+            operation: 'write_wiki', path: 'wiki/en/note.md',
+            content: '---\ntype: summary\ntitle: note\nsources:\n  - kb_source/note.md\nupdated: 2026-11-24\n---\n\nA wiki note.',
+          })
+          received.onChunk({ type: 'text', text: 'Wrote a note.' })
+          return { stopReason: 'end_turn' }
+        },
+        stop: () => {},
+        dispose: async () => {},
+      }
+    }
+    const { root, sender, invoke } = await ingestFixture(undefined, claudeConfig())
+    await expect(invoke('ingest-run', { languages: ['en'], requestId: 'cc' })).resolves.toMatchObject({
+      success: true, done: ['kb_source/note.md'], failed: [],
+    })
+    expect(options).toMatchObject({ backend: 'claude-code', restrictedTask: true, model: 'haiku' })
+    expect(options.config.providers.map(provider => provider.id)).toEqual(['cc'])
+    expect(options.bridgeTools.map(tool => tool.name)).toEqual(['aidoc_wiki'])
+    expect(options.systemPrompt).toContain('kb_source/note.md')
+    expect(options.cwd).not.toContain(root)
+    await expect(fs.readFile(path.join(root, 'wiki', 'en', 'note.md'), 'utf8')).resolves.toContain('A wiki note.')
+    expect(sender.send).toHaveBeenCalledWith('aidoc:ingest-progress', expect.objectContaining({ type: 'action', action: 'write_wiki' }))
+  })
+
+  it('stops the running tool session', async () => {
+    let finish
+    const stop = vi.fn(() => finish({ stopReason: 'cancelled' }))
+    toolDeps.createRunner = () => ({
+      open: async () => ({}), prompt: () => new Promise(resolve => { finish = resolve }), stop, dispose: async () => {},
+    })
+    const { invoke } = await ingestFixture(undefined, claudeConfig())
+    const work = invoke('ingest-run', { languages: ['en'] })
+    await vi.waitFor(() => expect(finish).toBeTruthy())
+    await invoke('ingest-stop')
+    await expect(work).resolves.toMatchObject({ stopped: true, done: [] })
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it('classifies topics with a restricted text task', async () => {
+    const requests = []
+    textTask.runClaudeTextTask = vi.fn(async request => {
+      requests.push(request)
+      return JSON.parse(request.prompt).task === 'framework' ? '{"paths":[["Garden"]]}' : '{"1":["Garden"]}'
+    })
+    const { root, invoke } = await ingestFixture(undefined, claudeConfig())
+    await fs.mkdir(path.join(root, 'wiki', 'en'), { recursive: true })
+    await fs.writeFile(path.join(root, 'wiki', 'en', 'trees.md'), '# Trees\n\nApple trees.')
+    await expect(invoke('wiki-categorize')).resolves.toMatchObject({ success: true, pages: [{ topics: ['Garden'] }] })
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests[0]).toMatchObject({ model: 'haiku', system: expect.any(String) })
+    expect(requests[0].config.providers.map(provider => provider.id)).toEqual(['cc'])
+    expect(requests[0].signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('classifies using the selected provider and model and remembers the choice', async () => {
+    const requests = []
+    const writes = []
+    const config = claudeConfig()
+    let saved = null
+    textTask.runClaudeTextTask = vi.fn(async request => {
+      requests.push(request)
+      return JSON.parse(request.prompt).task === 'framework' ? '{"paths":[["Garden"]]}' : '{"1":["Garden"]}'
+    })
+    let root
+    const fixture = await ingestFixture(undefined, config, {
+      readJSONAsync: async () => ({ DoCPath: root, ...config, ...(saved ? { aidocIngestModel: saved } : {}) }),
+      writeJSONAtomic: async (file, data) => { writes.push(data); saved = data.aidocIngestModel },
+    })
+    root = fixture.root
+    await fs.mkdir(path.join(root, 'wiki', 'en'), { recursive: true })
+    await fs.writeFile(path.join(root, 'wiki', 'en', 'trees.md'), '# Trees\n\nApple trees.')
+    await expect(fixture.invoke('wiki-categorize', { force: true, providerId: 'other-claude', model: ' sonnet ' }))
+      .resolves.toMatchObject({ success: true })
+    expect(requests[0]).toMatchObject({ model: 'sonnet', config: { providers: [expect.objectContaining({ id: 'other-claude' })] } })
+    expect(writes[0].aidocIngestModel).toEqual({ providerId: 'other-claude', model: 'sonnet' })
+    await expect(fixture.invoke('ingest-plan')).resolves.toMatchObject({ selected: { providerId: 'other-claude', model: 'sonnet' } })
+    await expect(fixture.invoke('wiki-categorize', { providerId: 'missing', model: 'x' }))
+      .resolves.toMatchObject({ success: false, code: 'invalid_model' })
+    expect(writes).toHaveLength(1)
+  })
+})
+
+
+it('repairs managed stale source links during a sync with no pending ingest work', async () => {
+  const { root, dataDir, source, invoke } = await ingestFixture(null)
+  const { sha256Text } = require('../../lib/aidocFrontmatter')
+  const registryFile = registryPathFor(dataDir, root)
+  const rel = 'wiki/en/repair.md'
+  const current = 'kb_source/note.md'
+  const old = 'kb_source/03-Agents/note.md'
+  const content = `---\ntype: summary\ntitle: note\nsources: [${current}]\nupdated: 2026-11-24\n---\n\n[[${old}|source]]\n`
+  const stat = await fs.stat(source)
+  const hash = sha256Text(await fs.readFile(source, 'utf8'))
+  await fs.mkdir(path.join(root, 'wiki', 'en'), { recursive: true })
+  await fs.writeFile(path.join(root, rel), content)
+  await fs.mkdir(path.dirname(registryFile), { recursive: true })
+  await fs.writeFile(registryFile, JSON.stringify({ version: 1, sources: { [current]: { hash, mtimeMs: stat.mtimeMs, size: stat.size, ingestedAt: '2026-11-24', pages: [rel], langs: { en: { hash, ingestedAt: '2026-11-24', pages: [rel] } } } }, pages: { [rel]: { hash: sha256Text(content), sources: [current] } } }))
+  await expect(invoke('ingest-run')).resolves.toMatchObject({ success: true, done: [], updatedPages: [rel] })
+  expect(await fs.readFile(path.join(root, rel), 'utf8')).toContain(`[[${current}|source]]`)
 })

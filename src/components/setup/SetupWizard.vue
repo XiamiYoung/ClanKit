@@ -81,8 +81,9 @@
             <template v-else-if="step === 3">
               <div class="sw-step-content">
                 <div class="sw-provider-tabs" role="tablist" :aria-label="t('providerCategories.category')">
-                  <button v-for="kind in ['subscription', 'api']" :key="kind" type="button" role="tab" :aria-selected="providerCategory === kind" :class="{ selected: providerCategory === kind }" @click="selectProviderCategory(kind)">{{ t('providerCategories.' + kind) }}</button>
+                  <button v-for="kind in PROVIDER_CATEGORIES" :key="kind" type="button" role="tab" :aria-selected="selectedCategory === kind" :class="{ selected: selectedCategory === kind }" @click="selectProviderCategory(kind)">{{ t('providerCategories.' + kind) }}</button>
                 </div>
+                <p class="sw-provider-category-hint">{{ t('providerCategories.' + selectedCategory + 'Hint') }}</p>
                 <div class="sw-provider-list">
                   <button
                     v-for="opt in providerOptions"
@@ -99,16 +100,28 @@
                     <p v-if="opt.note" class="sw-provider-note">{{ opt.note }}</p>
                   </button>
                 </div>
+                <div v-if="selectedCategory === 'subscription'" class="sw-form-group sw-working-folder">
+                  <label class="sw-label" for="sw-working-folder">{{ t('setupWizard.workingFolderRequiredLabel') }}</label>
+                  <div class="sw-input-row">
+                    <input id="sw-working-folder" v-model="workingFolder" class="sw-input" spellcheck="false" @input="workingFolderError = ''" />
+                    <AppTooltip :text="t('common.selectFolder')">
+                      <AppButton variant="primary" size="icon" :aria-label="t('common.selectFolder')" @click="pickWorkingFolder">
+                        <svg style="width:0.875rem;height:0.875rem;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                      </AppButton>
+                    </AppTooltip>
+                  </div>
+                  <p v-if="workingFolderError" class="sw-error-text" role="alert">{{ workingFolderError }}</p>
+                  <p v-else class="sw-field-hint">{{ t('setupWizard.workingFolderHint') }}</p>
+                </div>
               </div>
             </template>
 
             <!-- Step 4: Configure Provider -->
             <template v-else-if="step === 4">
               <div class="sw-step-content">
-                <ExternalProviderSettings v-if="isExternalProviderType(selectedProviderType) && wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @checked="onExternalChecked" />
-                <ClaudeSubscriptionStatus v-if="selectedProviderType === 'claude_subscription' && wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @checked="onSubscriptionChecked" />
+                <ExternalProviderSettings v-if="isExternalProviderType(selectedProviderType) && wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" auto-check @checked="onExternalChecked" />
                 <ChatGptSignIn v-if="selectedProviderType === 'openai_chatgpt' && wizardProviderId" :key="wizardProviderId" :provider="configStore.getProvider(wizardProviderId)" @signed-in="onChatgptSignedIn" @signed-out="onChatgptSignedOut" />
-                <template v-if="selectedProviderType !== 'openai_chatgpt' && selectedProviderType !== 'claude_subscription' && !isExternalProviderType(selectedProviderType)">
+                <template v-if="selectedProviderType !== 'openai_chatgpt' && !isExternalProviderType(selectedProviderType)">
                 <!-- API Key help panel -->
                 <div class="sw-apikey-help-panel">
                   <div class="sw-apikey-help-top">
@@ -192,20 +205,39 @@
                 </template>
                 <template v-else-if="!isExternalProviderType(selectedProviderType)">
                   <div class="sw-form-group">
-                    <label class="sw-label">{{ t('setupWizard.selectModel') }}</label>
+                    <label class="sw-label">{{ t('setupWizard.chatModel') }}</label>
                     <div class="sw-input-row">
                       <select v-model="selectedModelId" class="sw-select" style="flex:1;">
                         <option value="">{{ t('setupWizard.selectModel') }}</option>
                         <option v-for="m in availableModels" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
                       </select>
-                      <AppButton size="compact" @click="handleFetchModels" :disabled="fetchingModels || (!providerApiKey && selectedProviderType !== 'claude_subscription')" :loading="fetchingModels">
+                      <AppButton size="compact" @click="handleFetchModels" :disabled="fetchingModels || !providerApiKey" :loading="fetchingModels">
                         {{ fetchingModels ? t('setupWizard.fetchingModels') : t('setupWizard.fetchModels') }}
                       </AppButton>
                     </div>
                     <p v-if="fetchError" class="sw-error-text">{{ fetchError }}</p>
+                    <p class="sw-field-hint">{{ t('setupWizard.chatModelHint') }}</p>
                   </div>
                 </template>
-                <div v-if="selectedProviderType !== 'claude_subscription' && !isExternalProviderType(selectedProviderType)" class="sw-form-group">
+                <div v-if="modelLoadFailed" class="sw-form-group">
+                  <p class="sw-error-text" role="alert">{{ t('setupWizard.modelsUnavailable') }}</p>
+                  <AppButton size="compact" @click="onExternalChecked(true)">{{ t('setupWizard.fetchModels') }}</AppButton>
+                </div>
+                <div v-if="needsSeparateChatSelect && modelChoices.length" class="sw-form-group">
+                  <label class="sw-label" for="sw-chat-model">{{ t('setupWizard.chatModel') }}</label>
+                  <select id="sw-chat-model" v-model="chatModelId" class="sw-select sw-chat-select">
+                    <option v-for="m in modelChoices" :key="m.id" :value="m.id">{{ modelOptionLabel(m) }}</option>
+                  </select>
+                  <p class="sw-field-hint">{{ t('setupWizard.chatModelHint') }}</p>
+                </div>
+                <div v-if="modelChoices.length" class="sw-form-group">
+                  <label class="sw-label" for="sw-utility-model">{{ t('config.utilityModel') }}</label>
+                  <select id="sw-utility-model" v-model="utilityModelId" class="sw-select sw-utility-select">
+                    <option v-for="m in modelChoices" :key="m.id" :value="m.id">{{ utilityModelOptionLabel(m) }}</option>
+                  </select>
+                  <p class="sw-field-hint">{{ t(isExternalProviderType(selectedProviderType) ? 'setupWizard.externalUtilityHint' : 'setupWizard.utilityModelHint') }}</p>
+                </div>
+                <div v-if="!isExternalProviderType(selectedProviderType)" class="sw-form-group">
                   <div v-if="testResult" class="sw-test-result" :class="testResult.ok ? 'success' : 'error'">
                     <svg v-if="testResult.ok" style="width:1rem;height:1rem;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
                     <svg v-else style="width:1rem;height:1rem;flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -225,61 +257,18 @@
             <!-- Step 5: Your Profile -->
             <template v-else-if="step === 5">
               <div class="sw-step-content">
+                <div class="sw-avatar-row sw-profile-avatar">
+                  <img v-if="avatarUri" :src="avatarUri" class="sw-avatar-preview" alt="" />
+                  <button type="button" class="sw-btn-text" @click="showAvatarPicker = true">{{ t('setupWizard.changeAvatar') }}</button>
+                </div>
                 <div class="sw-form-group">
                   <label class="sw-label">{{ t('setupWizard.yourName') }}</label>
                   <input v-model="profileName" class="sw-input" :placeholder="t('setupWizard.yourNamePlaceholder')" />
                 </div>
-                <div style="display:flex;gap:0.75rem;">
-                  <div class="sw-form-group" style="flex:1;">
-                    <label class="sw-label">{{ t('setupWizard.yourAge') }}</label>
-                    <input v-model="profileAge" class="sw-input" type="number" min="1" max="150" :placeholder="t('setupWizard.yourAgePlaceholder')" />
-                  </div>
-                  <div class="sw-form-group" style="flex:1;">
-                    <label class="sw-label">{{ t('setupWizard.yourGender') }}</label>
-                    <select v-model="profileGender" class="sw-select">
-                      <option value="male">{{ t('common.male') }}</option>
-                      <option value="female">{{ t('common.female') }}</option>
-                    </select>
-                  </div>
-                </div>
                 <div class="sw-form-group">
-                  <label class="sw-label">{{ t('setupWizard.yourProfession') }}</label>
-                  <input v-model="profileProfession" class="sw-input" :placeholder="t('setupWizard.yourProfessionPlaceholder')" />
-                </div>
-                <div class="sw-form-group">
-                  <label class="sw-label">{{ t('setupWizard.yourDescription') }}</label>
-                  <textarea v-model="profileDescription" class="sw-textarea" rows="3" maxlength="200" :placeholder="t('setupWizard.yourDescriptionPlaceholder')"></textarea>
+                  <label class="sw-label" for="sw-about-you">{{ t('setupWizard.yourDescription') }}</label>
+                  <textarea id="sw-about-you" v-model="profileDescription" class="sw-textarea" rows="4" maxlength="200" :placeholder="t('setupWizard.yourDescriptionPlaceholder')"></textarea>
                   <div class="sw-char-count">{{ profileDescription.length }} / 200</div>
-                </div>
-                <!-- AI generating indicator -->
-                <div v-if="aiGenerating" class="sw-generating">
-                  <div class="sw-generating-spinner"></div>
-                  <span>{{ t('setupWizard.generating') }}</span>
-                </div>
-                <p v-if="aiGenerateError" class="sw-error-text">{{ aiGenerateError }}</p>
-              </div>
-            </template>
-
-            <!-- Step 6: Customize Agent -->
-            <template v-else-if="step === 6">
-              <div class="sw-step-content">
-                <!-- Agent intro card -->
-                <div class="sw-intro-card">
-                  <img v-if="avatarUri" :src="avatarUri" class="sw-intro-avatar" />
-                  <p class="sw-intro-text">"{{ agentIntro }}"</p>
-                </div>
-                <!-- Avatar -->
-                <div class="sw-form-group">
-                  <label class="sw-label">{{ t('setupWizard.avatar') }}</label>
-                  <div class="sw-avatar-row">
-                    <img v-if="avatarUri" :src="avatarUri" class="sw-avatar-preview" />
-                    <button class="sw-btn-text" @click="showAvatarPicker = true">{{ t('setupWizard.changeAvatar') }}</button>
-                  </div>
-                </div>
-                <!-- System Prompt -->
-                <div class="sw-form-group">
-                  <label class="sw-label">{{ t('setupWizard.systemPrompt') }}</label>
-                  <textarea v-model="generatedPrompt" class="sw-textarea" rows="6"></textarea>
                 </div>
                 <!-- Voice -->
                 <div class="sw-form-group">
@@ -289,7 +278,7 @@
                       v-for="v in filteredVoices"
                       :key="v.id"
                       class="sw-voice-card"
-                      :class="{ active: selectedVoiceId === v.id }"
+                      :class="{ active: activeVoiceId === v.id }"
                       @click="selectedVoiceId = v.id"
                     >
                       <span class="sw-voice-name">{{ v.name }}</span>
@@ -315,7 +304,7 @@
               </button>
             </div>
             <div class="sw-footer-right">
-              <AppButton v-if="step !== 2" variant="primary" size="modal" :disabled="!canProceed || aiGenerating || installingRecommended || isNavigating" :loading="aiGenerating || installingRecommended || isNavigating" @click="goNext">
+              <AppButton v-if="step !== 2" variant="primary" size="modal" :disabled="!canProceed || installingRecommended || isNavigating" :loading="installingRecommended || isNavigating" @click="goNext">
                 {{ t('common.next') }}
               </AppButton>
             </div>
@@ -413,7 +402,7 @@
   <Teleport to="body">
     <div v-if="showAvatarPicker" style="z-index: 10000; position: relative;">
       <AvatarPicker
-        :current-avatar-id="selectedAvatar"
+        :current-avatar-id="profileAvatar"
         @select="selectedAvatar = $event; showAvatarPicker = false"
         @close="showAvatarPicker = false"
       />
@@ -423,9 +412,9 @@
 
 <script setup>
 import ChatGptSignIn from '../config/ChatGptSignIn.vue'
-import ClaudeSubscriptionStatus from '../config/ClaudeSubscriptionStatus.vue'
 import ExternalProviderSettings from '../config/ExternalProviderSettings.vue'
-import { isExternalProviderType } from '../../utils/externalAgents'
+import { externalTool, isExternalProviderType } from '../../utils/externalAgents'
+import { PROVIDER_CATEGORIES, providerCategory, providerDescriptionKey } from '../../utils/providerCategories'
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useConfigStore, PROVIDER_PRESETS } from '../../stores/config'
@@ -435,10 +424,10 @@ import { useChatsStore } from '../../stores/chats'
 import { useSkillsStore } from '../../stores/skills'
 import { useI18n } from '../../i18n/useI18n'
 import { EDGE_VOICES, getDefaultVoiceForLocale } from '../../utils/edgeVoices'
-import { getAvatarDataUri, STYLES } from '../agents/agentAvatars'
-import { buildAgentGenerationPrompt, extractJsonPayload, detectAgentLanguage } from '../../utils/agentDefinitionPrompts'
+import { getAvatarDataUri, FEATURED_PEOPLE_AVATARS } from '../agents/agentAvatars'
 import { getAgentTemplates, getRecommendedTemplateIds, installRecommendedTemplates } from '../../data/agentTemplates'
 import AppButton from '../common/AppButton.vue'
+import AppTooltip from '../common/AppTooltip.vue'
 import AvatarPicker from '../agents/AvatarPicker.vue'
 import AuthForm from '../common/AuthForm.vue'
 import { useAuth } from '../../composables/useAuth'
@@ -472,7 +461,6 @@ const stepLabels = computed(() => [
   t('setupWizard.stepProvider'),
   t('setupWizard.stepConfigure'),
   t('setupWizard.stepProfile'),
-  t('setupWizard.stepAgent'),
 ])
 
 const stepTitle = computed(() => {
@@ -482,7 +470,6 @@ const stepTitle = computed(() => {
     case 3: return t('setupWizard.chooseProvider')
     case 4: return t('setupWizard.configureProvider')
     case 5: return t('setupWizard.yourProfile')
-    case 6: return t('setupWizard.customizeAgent')
     default: return ''
   }
 })
@@ -492,12 +479,19 @@ const stepSubtitle = computed(() => {
     case 1: return t('setupWizard.selectLanguage')
     case 2: return t('setupWizard.signInDesc')
     case 3: return t('setupWizard.chooseProviderDesc')
-    case 4: return t('setupWizard.configureProviderDesc')
+    case 4: return configureSubtitle()
     case 5: return t('setupWizard.yourProfileDesc')
-    case 6: return t('setupWizard.customizeAgentDesc')
     default: return ''
   }
 })
+
+// Subscriptions sign in instead of taking an API key, so each kind says what it asks for.
+function configureSubtitle() {
+  const tool = externalTool(selectedProviderType.value)
+  if (tool) return t('setupWizard.configureExternalDesc', { tool: tool.name })
+  if (selectedProviderType.value === 'openai_chatgpt') return t('setupWizard.configureChatgptDesc')
+  return t('setupWizard.configureProviderDesc')
+}
 
 // ── Recommended-agent silent install (runs after step 5) ──────────────────
 // User-facing UI was removed — every recommended group ships by default. The
@@ -514,12 +508,10 @@ async function runInstallRecommended() {
     const recIds = getRecommendedTemplateIds(lang)
     const templates = getAgentTemplates(lang).filter(t => recIds.includes(t.id))
     if (templates.length === 0) return
-    const providerId = ['openai_chatgpt', 'claude_subscription', 'claude_code', 'codex'].includes(selectedProviderType.value) ? wizardProviderId.value : selectedProviderType.value
-    const modelId = selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value
     await installRecommendedTemplates({
       templates,
       agentsStore,
-      providerModel: { providerId, modelId },
+      providerModel: chosenAssistantModel(),
     })
   } catch (err) {
     console.error('[SetupWizard] silent install recommended failed:', err)
@@ -576,36 +568,103 @@ watch(() => configStore.language, async (lang, oldLang) => {
 // ── Step 2: Provider type ──────────────────────────────────────────────────
 
 const recommendedProvider = computed(() => selectedLanguage.value === 'zh' ? 'qwen' : 'google')
-const selectedProviderType = ref(recommendedProvider.value)
+const selectedProviderType = ref('claude_code')
 
 watch(recommendedProvider, (val) => {
-  if (!wizardProviderId.value && providerCategory.value === 'api') selectedProviderType.value = val
+  if (!wizardProviderId.value && selectedCategory.value === 'api') selectedProviderType.value = val
 })
 
-const providerCategory = ref('api')
-const subscriptionProviderTypes = ['claude_code', 'codex', 'claude_subscription', 'openai_chatgpt']
+const selectedCategory = ref('subscription')
+const categorySelections = ref({ subscription: 'claude_code', api: null })
 const externalChecked = ref(false)
-function onExternalChecked(ok) {
+// Setup asks for two models: one to chat and work with, one for background chores.
+const externalModels = ref([])
+const modelLoadFailed = ref(false)
+const chatChoice = ref('')
+const utilityChoice = ref('')
+const needsSeparateChatSelect = computed(() => isExternalProviderType(selectedProviderType.value) || selectedProviderType.value === 'anthropic')
+const modelChoices = computed(() => {
+  if (isExternalProviderType(selectedProviderType.value)) return externalModels.value
+  if (selectedProviderType.value === 'anthropic') {
+    return [...new Set([anthropicSonnet.value, anthropicOpus.value, anthropicHaiku.value].filter(Boolean))].map(id => ({ id }))
+  }
+  return availableModels.value
+})
+const offered = id => modelChoices.value.some(model => model.id === id)
+const chatModelId = computed({
+  get() {
+    if (isExternalProviderType(selectedProviderType.value)) return chatChoice.value
+    if (selectedProviderType.value === 'anthropic') return offered(chatChoice.value) ? chatChoice.value : anthropicSonnet.value
+    return selectedModelId.value
+  },
+  set(id) {
+    if (needsSeparateChatSelect.value) chatChoice.value = id
+    else selectedModelId.value = id
+  },
+})
+
+// Only the tools and Anthropic suggest a cheap model; other catalogs mix in models that cannot chat.
+// 'default' is skipped: it is whatever the tool picks for chat.
+const cheapUtilityModelId = computed(() => {
+  if (!needsSeparateChatSelect.value) return ''
+  const models = modelChoices.value.filter(model => model.id !== 'default')
+  const priced = models.filter(model => model.output_cost_per_token > 0)
+  if (priced.length) return priced.reduce((best, model) => model.output_cost_per_token < best.output_cost_per_token ? model : best).id
+  return models.find(model => /haiku|luna|mini|nano/i.test(model.id))?.id || ''
+})
+const utilityModelId = computed({
+  get: () => offered(utilityChoice.value) ? utilityChoice.value : cheapUtilityModelId.value || chatModelId.value || modelChoices.value[0]?.id || '',
+  set(id) { utilityChoice.value = id },
+})
+
+function modelOptionLabel(model) {
+  if (model.id === 'default') {
+    const tool = externalTool(selectedProviderType.value)?.name
+    return model.description
+      ? t('setupWizard.toolDefaultModelNamed', { tool, model: model.description })
+      : t('setupWizard.toolDefaultModel', { tool })
+  }
+  return model.name || model.id
+}
+function utilityModelOptionLabel(model) {
+  const name = modelOptionLabel(model)
+  return model.id === cheapUtilityModelId.value ? t('setupWizard.cheapestModel', { model: name }) : name
+}
+
+async function onExternalChecked(ok) {
   externalChecked.value = ok
-  if (wizardProviderId.value) configStore.updateProvider(wizardProviderId.value, { isActive: ok })
+  const providerId = wizardProviderId.value
+  if (providerId) configStore.updateProvider(providerId, { isActive: ok })
+  externalModels.value = []
+  modelLoadFailed.value = false
+  if (!ok || !isExternalProviderType(selectedProviderType.value) || !providerId) return
+  const loaded = await modelsStore.fetchModelsForProvider(providerId)
+  if (wizardProviderId.value !== providerId) return
+  externalModels.value = loaded ? modelsStore.getModelsForProvider(providerId) : []
+  modelLoadFailed.value = !externalModels.value.length
+  if (!offered(chatChoice.value)) chatChoice.value = offered('default') ? 'default' : externalModels.value[0]?.id || ''
 }
 function selectWizardProvider(type) {
+  categorySelections.value[providerCategory(type)] = type
   if (selectedProviderType.value === type) return
   selectedProviderType.value = type
   externalChecked.value = false
-  subscriptionChecked.value = false
   testResult.value = null
   selectedModelId.value = ''
+  chatChoice.value = ''
+  utilityChoice.value = ''
+  externalModels.value = []
+  modelLoadFailed.value = false
 }
 function selectProviderCategory(kind) {
-  providerCategory.value = kind
-  selectWizardProvider(kind === 'subscription' ? 'claude_code' : recommendedProvider.value)
+  selectedCategory.value = kind
+  selectWizardProvider(categorySelections.value[kind] || (kind === 'subscription' ? 'claude_code' : recommendedProvider.value))
 }
 
-const wizardProviderTypes = ['claude_code', 'codex', 'google', 'qwen', 'anthropic', 'claude_subscription', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'groq', 'glm', 'moonshot', 'doubao', 'ollama', 'mistral', 'xai', 'custom']
+const wizardProviderTypes = ['claude_code', 'codex', 'google', 'qwen', 'anthropic', 'openai_official', 'openai_chatgpt', 'deepseek', 'openrouter', 'glm', 'moonshot', 'doubao', 'ollama', 'xai', 'custom']
 
 const providerOptions = computed(() => {
-  return wizardProviderTypes.filter(type => subscriptionProviderTypes.includes(type) === (providerCategory.value === 'subscription')).map(type => {
+  return wizardProviderTypes.filter(type => providerCategory(type) === selectedCategory.value).map(type => {
     const preset = PROVIDER_PRESETS[type]
     return {
       value: type,
@@ -618,7 +677,7 @@ const providerOptions = computed(() => {
            : preset.name,
       recommended: type === recommendedProvider.value,
       freeInfo: preset.freeInfo,
-      note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : isExternalProviderType(type) ? t('providerCategories.localAgentNote') : '',
+      note: preset.copyKey ? t(`${preset.copyKey}.pickerNote`) : providerDescriptionKey(type) ? t(providerDescriptionKey(type)) : '',
     }
   })
 })
@@ -626,12 +685,6 @@ const providerOptions = computed(() => {
 // ── Step 3: Configure provider ─────────────────────────────────────────────
 
 const wizardProviderId = ref(null)
-const subscriptionChecked = ref(false)
-async function onSubscriptionChecked() {
-  subscriptionChecked.value = true
-  configStore.updateProvider(wizardProviderId.value, { isActive: true })
-  await handleFetchModels()
-}
 async function onChatgptSignedIn() {
   providerApiKey.value = configStore.getProvider(wizardProviderId.value)?.apiKey || ''
   await handleFetchModels()
@@ -679,7 +732,6 @@ const availableModels = computed(() => {
 })
 
 const canTest = computed(() => {
-  if (selectedProviderType.value === 'claude_subscription') return false
   if (!providerApiKey.value && selectedProviderType.value !== 'ollama') return false
   if (selectedProviderType.value === 'anthropic') return !!anthropicSonnet.value
   return !!selectedModelId.value
@@ -722,12 +774,12 @@ function ensureWizardProvider() {
 function syncProviderFields() {
   if (!wizardProviderId.value) return
   const type = selectedProviderType.value
-  const updates = type === 'claude_subscription' || isExternalProviderType(type) ? {} : {
+  const updates = isExternalProviderType(type) ? {} : {
     apiKey: providerApiKey.value,
     baseURL: providerBaseUrl.value || currentPreset.value?.defaultBaseURL || '',
   }
   if (type === 'anthropic') {
-    updates.model = anthropicSonnet.value
+    updates.model = chatModelId.value
     updates.settings = { ...configStore.getProvider(wizardProviderId.value)?.settings, opusModel: anthropicOpus.value, haikuModel: anthropicHaiku.value }
   } else {
     updates.model = selectedModelId.value
@@ -824,7 +876,6 @@ async function handleFetchModels() {
 
 // Auto-test when model is selected (non-Anthropic)
 watch(selectedModelId, (newVal) => {
-  if (selectedProviderType.value === 'claude_subscription') { syncProviderFields(); return }
   if (newVal && canTest.value && !testingConnection.value) handleTestConnection()
 })
 
@@ -860,138 +911,43 @@ async function handleTestConnection() {
 // ── Step 4: Profile ────────────────────────────────────────────────────────
 
 const profileName = ref('')
-const profileAge = ref('')
-const profileGender = ref('male')
-const profileProfession = ref('')
 const profileDescription = ref('')
 
-function buildAvatarSeed() {
-  // Include all profile attributes so different profiles produce different avatars
-  const parts = [
-    profileName.value.trim(),
-    profileGender.value,
-    profileAge.value,
-    profileProfession.value.trim(),
-  ].filter(Boolean)
-  return parts.join('_') || 'default'
+// The profile stands for a person, so it starts from a portrait in the people category.
+function randomProfileAvatar() {
+  return FEATURED_PEOPLE_AVATARS[Math.floor(Math.random() * FEATURED_PEOPLE_AVATARS.length)].id
 }
 
 function buildProfileDescription() {
   const name = profileName.value.trim()
-  const age = profileAge.value
-  const gender = profileGender.value
-  const profession = profileProfession.value.trim()
   const desc = profileDescription.value.trim()
   const lang = configStore.config.language || selectedLanguage.value || 'en'
   const parts = [name]
-  if (gender) parts.push(lang === 'zh' ? (gender === 'male' ? '男' : '女') : gender)
-  if (age) parts.push(lang === 'zh' ? `${age}岁` : `age ${age}`)
-  if (profession) parts.push(profession)
   if (desc) parts.push(desc)
   return parts.join(', ')
 }
 
-// ── Step 5: Customize Agent ────────────────────────────────────────────────
-
-const generatedPrompt = ref('')
+// An avatar the user picked wins over the random starting one.
 const selectedAvatar = ref('')
 const showAvatarPicker = ref(false)
-const selectedVoiceId = ref(getDefaultVoiceForLocale(configStore.config.language || 'en'))
-const previewingVoice = ref(false)
-const aiGenerating = ref(false)
-const aiGenerateError = ref('')
+const fallbackAvatar = randomProfileAvatar()
+const profileAvatar = computed(() => selectedAvatar.value || fallbackAvatar)
 
 const avatarUri = computed(() => {
-  if (!selectedAvatar.value) return null
-  try { return getAvatarDataUri(selectedAvatar.value) } catch { return null }
+  try { return getAvatarDataUri(profileAvatar.value) } catch { return null }
 })
 
-async function generateAgentWithAI() {
-  aiGenerating.value = true
-  aiGenerateError.value = ''
-  try {
-    const desc = buildProfileDescription()
-    const lang = detectAgentLanguage(desc, '', selectedLanguage.value)
-    // Build the standard user-persona generation prompt
-    let basePrompt = buildAgentGenerationPrompt({
-      agentType: 'user',
-      description: desc,
-      lang,
-      existingName: profileName.value.trim(),
-    })
-    // Append avatar style + voice selection instructions
-    const voiceList = EDGE_VOICES.map(v => `${v.id} (${v.name}, ${v.gender}, ${v.locale})`).join('; ')
-    basePrompt += `\n\nAlso:
-1. Choose an avatar style. RULE: if the persona is a HUMAN, you MUST use "agents" (realistic digital persona portraits). Only use other styles for non-human personas: "bottts" for robots/AI, "funEmoji" for playful characters, "pixelArt" for retro/gaming, "bigEars"/"bigSmile" for cute cartoon animals, "shapes"/"rings" for abstract entities. Add an "avatarStyle" field.
-2. Choose the best voice from: [${voiceList}]. CRITICAL: match the voice gender to the persona's gender (Male voice for male, Female voice for female). Match locale to language. Add a "voiceId" field.`
-
-    const config = JSON.parse(JSON.stringify(configStore.config))
-    const res = await window.electronAPI.enhancePrompt({
-      prompt: basePrompt,
-      config,
-      agentName: profileName.value.trim() || '',
-      language: lang === 'Chinese' ? 'zh' : 'en',
-    })
-    if (res.success && res.text) {
-      const extracted = extractJsonPayload(res.text)
-      let data = null
-      try { data = JSON.parse(extracted) } catch {}
-      if (!data) {
-        const pm = extracted.match(/"prompt"\s*:\s*"([\s\S]*?)"\s*[,}]/s) || extracted.match(/"prompt"\s*:\s*"([\s\S]*)"\s*\}?\s*$/s)
-        if (pm) data = { prompt: pm[1].replace(/\\n/g, '\n').replace(/\\"/g, '"') }
-      }
-      if (data?.prompt) generatedPrompt.value = typeof data.prompt === 'string' ? data.prompt : JSON.stringify(data.prompt, null, 2)
-      if (data?.description) profileDescription.value = String(data.description)
-      // Apply AI-chosen avatar style (default: agents for humans)
-      const validKeys = STYLES.map(s => s.key)
-      const aiStyle = data?.avatarStyle && validKeys.includes(data.avatarStyle) ? data.avatarStyle : 'agents'
-      selectedAvatar.value = `${aiStyle}:${buildAvatarSeed()}`
-      // Apply voice — enforce gender + language match with guaranteed fallback
-      selectedVoiceId.value = pickVoiceForProfile(data?.voiceId)
-      return true
-    } else {
-      aiGenerateError.value = res.error || t('setupWizard.generateError')
-      return false
-    }
-  } catch (err) {
-    aiGenerateError.value = err.message || t('setupWizard.generateError')
-    return false
-  } finally {
-    aiGenerating.value = false
-  }
-}
-
-// Agent intro sentence — used for voice preview and display on step 5
-const agentIntro = computed(() => {
-  const name = profileName.value.trim()
-  const lang = configStore.config.language || selectedLanguage.value || 'en'
-  if (lang === 'zh') {
-    return `嗨，${name || ''}，你的专属 AI 画像已就绪，让我们开启全新的 AI 协作之旅吧！`
-  }
-  return `Hey ${name || 'there'}, your AI persona is ready. Let's start a brand new journey together!`
-})
-
-// Always returns a valid voice ID matching user's gender + language
-function pickVoiceForProfile(aiSuggestion) {
+// The first voice in the user's language, used until the user picks one.
+function pickVoiceForProfile() {
   const lang = configStore.config.language || selectedLanguage.value || 'en'
   const prefix = lang === 'zh' ? 'zh-' : 'en-'
-  const genderLabel = profileGender.value === 'female' ? 'Female' : 'Male'
-  const validIds = EDGE_VOICES.map(v => v.id)
-
-  // 1. Use AI suggestion if it matches gender + language
-  if (aiSuggestion && validIds.includes(aiSuggestion)) {
-    const picked = EDGE_VOICES.find(v => v.id === aiSuggestion)
-    if (picked?.id.startsWith(prefix) && picked?.gender === genderLabel) return aiSuggestion
-  }
-  // 2. Find first voice matching gender + language
-  const genderMatch = EDGE_VOICES.find(v => v.id.startsWith(prefix) && v.gender === genderLabel)
-  if (genderMatch) return genderMatch.id
-  // 3. Find first voice matching language only
-  const langMatch = EDGE_VOICES.find(v => v.id.startsWith(prefix))
-  if (langMatch) return langMatch.id
-  // 4. Absolute fallback
-  return getDefaultVoiceForLocale(lang)
+  const match = EDGE_VOICES.find(v => v.id.startsWith(prefix))
+  return match?.id || getDefaultVoiceForLocale(lang)
 }
+
+const selectedVoiceId = ref('')
+const activeVoiceId = computed(() => selectedVoiceId.value || pickVoiceForProfile())
+const previewingVoice = ref(false)
 
 const filteredVoices = computed(() => {
   const lang = configStore.config.language || selectedLanguage.value || 'en'
@@ -1004,8 +960,8 @@ async function previewVoice() {
   previewingVoice.value = true
   try {
     const result = await window.electronAPI?.voice?.edgePreview?.({
-      voice: selectedVoiceId.value,
-      text: agentIntro.value,
+      voice: activeVoiceId.value,
+      text: t('setupWizard.voiceSample', { name: profileName.value.trim() }),
     })
     if (result?.success && result.audio) {
       new Audio(`data:audio/mpeg;base64,${result.audio}`).play()
@@ -1014,16 +970,65 @@ async function previewVoice() {
   finally { previewingVoice.value = false }
 }
 
+async function saveProfile() {
+  const name = profileName.value.trim()
+  const about = profileDescription.value.trim()
+  // Coming back from the tour edits the same persona instead of adding another.
+  const existing = agentsStore.userAgents.find(a => !a.isBuiltin)
+  await agentsStore.saveAgent({
+    ...existing,
+    name,
+    description: about || existing?.description || name,
+    // What the AI reads about the user is exactly what they typed.
+    prompt: about ? buildProfileDescription() : existing?.prompt || '',
+    type: 'user',
+    avatar: profileAvatar.value,
+    voiceId: selectedVoiceId.value || existing?.voiceId || pickVoiceForProfile(),
+  })
+}
+
+// ── Working folder (subscriptions) ─────────────────────────────────────────
+// Claude Code and Codex cannot run a chat without one, so the first chat gets it here.
+const DEFAULT_FOLDER_NAME = 'mywork'
+const workingFolder = ref('')
+const workingFolderError = ref('')
+let dataFolder = ''
+let suggestedFolder = ''
+
+async function suggestWorkingFolder() {
+  const info = await window.electronAPI?.getDataPath?.()
+  if (!info?.dataPath) return
+  dataFolder = info.dataPath
+  const separator = dataFolder.includes('\\') ? '\\' : '/'
+  suggestedFolder = dataFolder.replace(/[\\/]+$/, '') + separator + DEFAULT_FOLDER_NAME
+  if (!workingFolder.value) workingFolder.value = configStore.config.setupWorkingPath || suggestedFolder
+}
+
+async function pickWorkingFolder() {
+  const folder = await window.electronAPI?.obsidian?.pickFolder()
+  if (folder) { workingFolder.value = folder; workingFolderError.value = '' }
+}
+
+/** Creates the suggested folder when it is the one chosen; any other must already exist. */
+async function prepareWorkingFolder() {
+  const path = workingFolder.value.trim()
+  if (path === suggestedFolder) await window.electronAPI?.obsidian?.createFolder(dataFolder, DEFAULT_FOLDER_NAME)
+  const check = window.electronAPI?.obsidian?.isDirEmpty
+  const result = check ? await check(path).catch(() => null) : { isDir: true }
+  workingFolderError.value = result?.isDir ? '' : t('chats.workingFolderInvalid')
+  return !!result?.isDir
+}
+
 // ── Can proceed logic ──────────────────────────────────────────────────────
 
 const canProceed = computed(() => {
   switch (step.value) {
     case 1: return true
     case 2: return true                          // auth is optional; AuthForm/skip button drive progression
-    case 3: return !!selectedProviderType.value
-    case 4: return isExternalProviderType(selectedProviderType.value) ? externalChecked.value : selectedProviderType.value === 'claude_subscription' ? subscriptionChecked.value && !!selectedModelId.value : !!testResult.value?.ok
+    case 3: return !!selectedProviderType.value && (selectedCategory.value !== 'subscription' || !!workingFolder.value.trim())
+    case 4: return (isExternalProviderType(selectedProviderType.value) ? externalChecked.value : !!testResult.value?.ok)
+      && !!chatModelId.value && !!utilityModelId.value
     case 5: return !!profileName.value.trim()
-    case 6: return !installingRecommended.value
     default: return true
   }
 })
@@ -1060,44 +1065,29 @@ async function _goNextInner() {
     // Auth step — AuthForm.success or onAuthStepSkip drives advancement; just persist progress.
     await configStore.saveConfig({ setupWizardStep: 2 })
   } else if (current === 3) {
+    const needsFolder = selectedCategory.value === 'subscription'
+    if (needsFolder && !(await prepareWorkingFolder())) return
     ensureWizardProvider()
-    await configStore.saveConfig({ setupWizardStep: 3 })
+    await configStore.saveConfig({ setupWizardStep: 3, setupWorkingPath: needsFolder ? workingFolder.value.trim() : '' })
   } else if (current === 4) {
     syncProviderFields()
-    // Set utilityModel so AI generation works in step 6
-    const model = selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value
+    const external = isExternalProviderType(selectedProviderType.value)
     await configStore.saveConfig({
       defaultProvider: selectedProviderType.value,
-      ...(selectedProviderType.value === 'claude_subscription' || isExternalProviderType(selectedProviderType.value) ? {} : { utilityModel: { provider: selectedProviderType.value, model } }),
+      utilityModel: { provider: external ? wizardProviderId.value : selectedProviderType.value, model: utilityModelId.value },
+      setupChatModel: chatModelId.value,
       setupWizardStep: 4,
     })
   } else if (current === 5) {
-    // Set defaults, then generate prompt + avatar with AI before entering step 6
-    selectedAvatar.value = `agents:${buildAvatarSeed()}`
-    selectedVoiceId.value = pickVoiceForProfile(null)
-    generatedPrompt.value = ''
-    await configStore.saveConfig({ setupWizardStep: 5 })
-    // Block on AI generation — loading shown in step 5
-    const ok = isExternalProviderType(selectedProviderType.value) || selectedProviderType.value === 'claude_subscription' ? true : await generateAgentWithAI()
-    if (!ok) return // Stay on step 5 if AI failed
-  } else if (current === 6) {
-    // Create the agent
-    const name = profileName.value.trim()
-    const age = profileAge.value
-    const profession = profileProfession.value.trim()
-    const lang = selectedLanguage.value
-    const desc = lang === 'zh'
-      ? `${name}${age ? `，${age}岁` : ''}${profession ? `，${profession}` : ''}`
-      : `${name}${age ? `, ${age}` : ''}${profession ? `, ${profession}` : ''}`
-    await agentsStore.saveAgent({
-      name,
-      description: desc,
-      prompt: generatedPrompt.value,
-      type: 'user',
-      avatar: selectedAvatar.value,
-      voiceId: selectedVoiceId.value,
-    })
+    await saveProfile()
+    // 6 marks the wizard steps as finished; resuming from it goes straight to the tour.
     await configStore.saveConfig({ defaultProvider: selectedProviderType.value, setupWizardStep: 6 })
+    // The tour shows the agents page, so the built-in assistants need their model by now.
+    try {
+      await agentsStore.applyWizardCapabilitiesToBuiltins(chosenAssistantModel())
+    } catch (err) {
+      console.warn('[SetupWizard] assistant setup before the tour failed:', err?.message)
+    }
     // Silently install all recommended built-in agents (with their pre-fab
     // Memory + Speech DNA) before entering the tour. Failures are swallowed so
     // a hiccup here can't block onboarding — user can re-install via the
@@ -1138,6 +1128,7 @@ const tourSteps = computed(() => [
   { route: '/agents', title: t('setupWizard.tourAssignReminder'), desc: t('setupWizard.tourAssignReminderDesc'), highlightAssignBody: true },
   { route: '/news', title: t('setupWizard.tourNews'), desc: t('setupWizard.tourNewsDesc') },
   { route: '/notes', title: t('setupWizard.tourDocs'), desc: t('setupWizard.tourDocsDesc') },
+  { route: '/agents', title: t('setupWizard.tourTeam'), desc: t('setupWizard.tourTeamDesc') },
 ])
 
 const isOnSkillsTourStep = computed(() => tourSteps.value[tourStep.value - 1]?.route === '/skills')
@@ -1298,6 +1289,17 @@ function tourGoBack() {
   }
 }
 
+/** The provider and chat model chosen during setup, for the assistants it prepares. */
+function chosenAssistantModel() {
+  // Read from the saved config too: resuming straight into the tour restores no wizard state.
+  const chosen = configStore.getProvider(wizardProviderId.value)
+    || configStore.config.providers.find(p => p.isActive && p.type === configStore.config.defaultProvider)
+  const modelId = configStore.config.setupChatModel
+    || (selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value) || null
+  if (isExternalProviderType(chosen?.type) || chosen?.type === 'openai_chatgpt') return { providerId: chosen.id, modelId }
+  return { providerId: configStore.config.utilityModel?.provider || selectedProviderType.value || null, modelId }
+}
+
 async function finishTour() {
   try {
     // Clear any wizard-driven body viewer highlight before navigating to chats
@@ -1312,21 +1314,20 @@ async function finishTour() {
     // Push the wizard-selected provider/model onto all three builtins, and
     // hand Clank the full capability set so it can use everything out of
     // the box. Per SSOT rule we only do this here, never on later startups.
-    const utility = configStore.config.utilityModel || {}
-    await agentsStore.applyWizardCapabilitiesToBuiltins({
-      providerId: ['openai_chatgpt', 'claude_subscription', 'claude_code', 'codex'].includes(selectedProviderType.value) ? wizardProviderId.value : (utility.provider || selectedProviderType.value || null),
-      modelId:    (selectedProviderType.value === 'anthropic' ? anthropicSonnet.value : selectedModelId.value) || null,
-    })
-    const chatTitle = t('setupWizard.firstChatName')
-    // Wizard's first chat lives inside a dedicated demo folder so the user
-    // sees an organized starting layout rather than a flat chat list. The
-    // folder is created with expanded=true (default in createFolder); when
-    // the user lands on the chat, setActiveChat → _expandAncestorFolders
-    // also keeps it open even on subsequent visits. Single agent (Clank
-    // only) and productivity mode for stability — first-impression chat,
-    // not a multi-agent stress test.
+    // The assistants were set up before the tour; this pass picks up what the tour installed, and
+    // keeps a model the user changed meanwhile.
+    const assistant = agentsStore.getAgentById(BUILTIN_SYSTEM_AGENT_ID)
+    await agentsStore.applyWizardCapabilitiesToBuiltins(assistant?.providerId && assistant.modelId
+      ? { providerId: assistant.providerId, modelId: assistant.modelId }
+      : chosenAssistantModel())
+    let workingPath = configStore.config.setupWorkingPath || ''
+    // Setups begun before the folder was asked for still need one.
+    if (!workingPath && isExternalProviderType(chosen?.type)) {
+      await suggestWorkingFolder()
+      if (await prepareWorkingFolder()) workingPath = workingFolder.value.trim()
+    }
     const demoFolder = await chatsStore.createFolder(t('setupWizard.demoFolderName'), null, '🎓')
-    const chat = await chatsStore.createChat(chatTitle, [BUILTIN_SYSTEM_AGENT_ID], demoFolder?.id || null, { userAgentId, mode: 'productivity' })
+    const chat = await chatsStore.createChat(chatTitle, [BUILTIN_SYSTEM_AGENT_ID], demoFolder?.id || null, { userAgentId, mode: 'productivity', workingPath })
     const chatId = chat?.id
     if (chatId) await chatsStore.setChatSettings(chatId, { permissionMode: 'all_permissions' })
     // Mark this chat for AI Docs nav highlight when agent replies
@@ -1381,6 +1382,7 @@ function openUrl(url) {
 
 watch(() => props.visible, (val) => {
   if (!val) return
+  suggestWorkingFolder()
   const lastCompleted = configStore.config.setupWizardStep || 0
   let resumeStep = lastCompleted + 1
   // step 5 = profile (creates user agent); step 4 = configure (verifies provider)
@@ -1393,7 +1395,7 @@ watch(() => props.visible, (val) => {
     if (!hasActiveProvider) resumeStep = 4
   }
 
-  // If step 6 (final agent step) was completed, go directly to tour
+  // If the wizard steps were all completed, go directly to tour
   if (resumeStep > 6) {
     phase.value = 'tour'
     tourStep.value = 1
@@ -1410,7 +1412,7 @@ watch(() => props.visible, (val) => {
     const savedProvider = providers.length ? providers[providers.length - 1] : null
     if (savedProvider) {
       selectedProviderType.value = savedProvider.type
-      providerCategory.value = subscriptionProviderTypes.includes(savedProvider.type) ? 'subscription' : 'api'
+      selectedCategory.value = providerCategory(savedProvider.type)
     }
   }
   // Restore full provider state
@@ -1432,25 +1434,17 @@ watch(() => props.visible, (val) => {
         customProtocol.value = existing.settings?.protocol || 'openai'
       }
       if (existing.isActive) testResult.value = { ok: true }
+      chatChoice.value = configStore.config.setupChatModel || ''
+      utilityChoice.value = configStore.config.utilityModel?.model || ''
     }
   }
   // Restore profile
   if (step.value >= 4) {
     const userAgent = agentsStore.userAgents.find(a => !a.isBuiltin)
-    if (userAgent) profileName.value = userAgent.name || ''
-  }
-  // Restore step 5 agent customization
-  if (step.value >= 5) {
-    const userAgent = agentsStore.userAgents.find(a => !a.isBuiltin)
     if (userAgent) {
-      generatedPrompt.value = userAgent.prompt || ''
-      selectedAvatar.value = userAgent.avatar || `agents:${buildAvatarSeed()}`
-      selectedVoiceId.value = userAgent.voiceId || pickVoiceForProfile(null)
-    } else {
-      // No agent yet — go back to step 4, user clicks Next to re-generate
-      step.value = 4
-      selectedAvatar.value = `agents:${buildAvatarSeed()}`
-      selectedVoiceId.value = pickVoiceForProfile(null)
+      profileName.value = userAgent.name || ''
+      selectedAvatar.value = userAgent.avatar || ''
+      selectedVoiceId.value = userAgent.voiceId || ''
     }
   }
 }, { immediate: true })
@@ -1996,32 +1990,6 @@ watch(step, (val) => {
 
 /* ── Agent intro card ──────────────────────────────────────────────── */
 
-.sw-intro-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  background: #1A1A1A;
-  border: 1px solid #2A2A2A;
-  border-radius: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.sw-intro-avatar {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.sw-intro-text {
-  font-size: var(--fs-secondary, 0.875rem);
-  color: #D1D5DB;
-  margin: 0;
-  font-style: italic;
-  line-height: 1.4;
-}
-
 /* ── Avatar ────────────────────────────────────────────────────────── */
 
 .sw-avatar-row {
@@ -2040,31 +2008,6 @@ watch(step, (val) => {
 }
 
 /* ── Voice grid ────────────────────────────────────────────────────── */
-
-.sw-voice-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
-  gap: 0.375rem;
-}
-
-.sw-voice-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0.5rem 0.375rem;
-  background: #1A1A1A;
-  border: 1px solid #2A2A2A;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-  font-family: inherit;
-}
-
-.sw-voice-card:hover { border-color: #4B5563; background: #222222; }
-.sw-voice-card.active { border-color: #6366F1; background: #1E1E30; }
-
-.sw-voice-name { font-size: 0.8125rem; font-weight: 500; color: #FFFFFF; }
-.sw-voice-meta { font-size: 0.6875rem; color: #6B7280; }
 
 /* ── Tour ──────────────────────────────────────────────────────────── */
 
@@ -2283,7 +2226,45 @@ watch(step, (val) => {
 </style>
 
 <style scoped>
-.sw-provider-tabs { display: flex; gap: 0.375rem; margin-bottom: 0.875rem; }
-.sw-provider-tabs button { flex: 1; padding: 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-primary); font-size: var(--fs-secondary); cursor: pointer; }
-.sw-provider-tabs button.selected { background: linear-gradient(135deg, #0F0F0F, #1A1A1A, #374151); color: white; }
+.sw-provider-tabs { display: flex; gap: 0.25rem; margin-bottom: 0.875rem; padding: 0.25rem; background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 0.625rem; }
+.sw-provider-category-hint { margin: 0 0 0.875rem; color: var(--text-secondary); font-size: var(--fs-caption); line-height: 1.45; }
+.sw-provider-tabs button { flex: 1; padding: 0.625rem; border: 1px solid transparent; border-radius: 0.4375rem; background: transparent; color: #9CA3AF; font-family: inherit; font-size: var(--fs-secondary); font-weight: 500; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.sw-provider-tabs button:hover { background: #222222; color: #FFFFFF; }
+.sw-provider-tabs button.selected { background: #6366F1; color: #FFFFFF; font-weight: 600; box-shadow: 0 1px 6px rgba(99, 102, 241, 0.45); }
+.sw-provider-tabs button:focus-visible { outline: 2px solid #A5B4FC; outline-offset: 1px; }
+.sw-field-hint {
+  margin: 0.375rem 0 0;
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
+}
+/* ── Voice grid ────────────────────────────────────────────────────── */
+
+.sw-voice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0.375rem;
+}
+
+.sw-voice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.5rem 0.375rem;
+  background: #1A1A1A;
+  border: 1px solid #2A2A2A;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  font-family: inherit;
+}
+
+.sw-voice-card:hover { border-color: #4B5563; background: #222222; }
+.sw-voice-card.active { border-color: #6366F1; background: #1E1E30; }
+
+.sw-voice-name { font-size: 0.8125rem; font-weight: 500; color: #FFFFFF; }
+.sw-voice-meta { font-size: 0.6875rem; color: #6B7280; }
+
+.sw-working-folder { margin-top: 0.875rem; }
+.sw-profile-avatar { margin-bottom: 0.875rem; }
+
 </style>

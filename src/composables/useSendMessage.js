@@ -16,7 +16,8 @@ import { buildApiHistory, buildAttachmentMeta, buildTargetChatMeta, buildCompact
 export { buildToolLog } from '../utils/chatSendPayload.mjs'
 
 export function useSendMessage({
-  steer,
+  followUps,
+  sendContext,
   inputText,
   inputLongBlobs,
   attachments,
@@ -50,8 +51,6 @@ export function useSendMessage({
   const { t } = useI18n()
 
   // ── Internal state ──────────────────────────────────────────────────────────
-  const pendingInterrupt = reactive({ text: '', attachments: [], visible: false, countdown: 0 })
-  let _interruptTimerId = null
   // longBlobs for the current pending send (set by handleChatWindowSend before calling sendMessage)
   let _pendingLongBlobs = null
 
@@ -64,6 +63,7 @@ export function useSendMessage({
     chatId: () => chatsStore.activeChatId,
     inputText, attachments, mentionInputRef,
     collaborationCancelled, isInCollaborationLoop, runningAgentKeys,
+    followUps,
     dbg,
   })
 
@@ -100,78 +100,44 @@ export function useSendMessage({
     if (inputLongBlobs) inputLongBlobs.value = draft?.longBlobs ? { ...draft.longBlobs } : {}
   }
 
-  // ── Interrupt management ─────────────────────────────────────────────────────
-  function _clearInterruptTimer() {
-    if (_interruptTimerId) { clearInterval(_interruptTimerId); _interruptTimerId = null }
-  }
-
-  function showInterruptConfirm(text, capturedAttachments) {
-    _clearInterruptTimer()
-    pendingInterrupt.text = text
-    pendingInterrupt.attachments = [...capturedAttachments]
-    pendingInterrupt.countdown = 3
-    pendingInterrupt.visible = true
-    _interruptTimerId = setInterval(() => {
-      pendingInterrupt.countdown--
-      if (pendingInterrupt.countdown <= 0) {
-        confirmInterrupt()
-      }
-    }, 1000)
-  }
-
-  async function confirmInterrupt() {
-    _clearInterruptTimer()
-    const text = pendingInterrupt.text
-    const atts = [...pendingInterrupt.attachments]
-    pendingInterrupt.visible = false
-    pendingInterrupt.text = ''
-    pendingInterrupt.attachments = []
-    pendingInterrupt.countdown = 0
-
-    const chatId = chatsStore.activeChatId
-    if (!chatId) return
-
-    // Stop all running agents first (internal _stopAgent, not the public interrupt)
-    await _stopAgent(chatId)
-    // Wait briefly for stop to propagate
-    await new Promise(r => setTimeout(r, 100))
-
-    // Re-fill input and send
-    inputText.value = text
-    attachments.value = atts
-    await nextTick()
-    sendMessage()
-  }
-
-  function cancelInterrupt() {
-    _clearInterruptTimer()
-    // Put message back in input box
-    inputText.value = pendingInterrupt.text
-    attachments.value = [...pendingInterrupt.attachments]
-    pendingInterrupt.visible = false
-    pendingInterrupt.text = ''
-    pendingInterrupt.attachments = []
-    pendingInterrupt.countdown = 0
-    nextTick(() => mentionInputRef.value?.focus())
+  // ── Messages returned unsent ────────────────────────────────────────────────
+  /** Put messages back in the input of their chat, after whatever is already typed there. */
+  function appendDraft(chatId, items) {
+    const active = chatId === chatsStore.activeChatId
+    const draft = active
+      ? { text: inputText.value, attachments: attachments.value, longBlobs: inputLongBlobs?.value || {} }
+      : perChatDrafts.get(chatId) || {}
+    const next = {
+      text: [draft.text, ...items.map(item => item.text)].filter(Boolean).join('\n'),
+      attachments: [...(draft.attachments || []), ...items.flatMap(item => item.attachments || [])],
+      longBlobs: Object.assign({}, draft.longBlobs, ...items.map(item => item.longBlobs || {})),
+    }
+    if (!active) {
+      perChatDrafts.set(chatId, next)
+      return
+    }
+    inputText.value = next.text
+    attachments.value = next.attachments
+    if (inputLongBlobs) inputLongBlobs.value = next.longBlobs
+    nextTick(() => mentionInputRef.value?.focus?.())
   }
 
   // interrupt / _stopAgent live in useInterrupt (initialized at top of this composable).
 
   // ── sendMessage ─────────────────────────────────────────────────────────────
-  async function sendMessage() {
-    // A plain message can join the reply an external member is working on.
-    const runningId = chatsStore.activeChatId
-    const plain = inputText.value.trim()
-    if (steer && plain && activeRunning.value && !attachments.value.length && !quotedMessage.value
-      && !Object.keys(inputLongBlobs?.value || {}).length && !Object.keys(_pendingLongBlobs || {}).length
-      && await steer(runningId, plain)) return
+  const sendMessage = () => _send(null)
+  /** Send a message that waited in the queue, to its own chat, leaving the input as it is. */
+  const sendQueued = item => _send(item)
 
+  async function _send(queued) {
     collaborationCancelled.value = false
+    const sendChatId = queued?.chatId || chatsStore.activeChatId
     // Clear any history context banner when user sends a new message
-    if (chatsStore.activeChatId) { _clearHistoryCountdown(); historyContextSources.delete(chatsStore.activeChatId) }
-    const rawText = inputText.value.trim()
-    const hasAttachments = attachments.value.length > 0
-    dbg(`sendMessage called: text="${rawText.slice(0,30)}" attachments=${attachments.value.length} isRunning=${activeRunning.value} activeChatId=${chatsStore.activeChatId}`)
+    if (sendChatId) { _clearHistoryCountdown(); historyContextSources.delete(sendChatId) }
+    const rawText = queued ? queued.text : inputText.value.trim()
+    const sendAttachments = queued ? queued.attachments || [] : attachments.value
+    const hasAttachments = sendAttachments.length > 0
+    dbg(`sendMessage called: text="${rawText.slice(0,30)}" attachments=${sendAttachments.length} chatId=${sendChatId}`)
     if (!rawText && !hasAttachments) {
       dbg('sendMessage early return: nothing to send', 'warn')
       return
@@ -179,7 +145,7 @@ export function useSendMessage({
 
     // Prepend quoted message if present
     let text = rawText
-    const pendingQuote = quotedMessage.value
+    const pendingQuote = queued ? null : quotedMessage.value
     if (pendingQuote) {
       const quotedName = getQuotedSenderName(pendingQuote)
       text = `> **${quotedName}:** ${pendingQuote.content.slice(0, 500)}${pendingQuote.content.length > 500 ? '...' : ''}\n\n${rawText}`
@@ -189,33 +155,39 @@ export function useSendMessage({
     // Pull any chip-backed long blobs from the unified editor. Callers that use
     // the legacy explicit path (setPendingLongBlobs + inputText with markers)
     // still work — we merge rather than overwrite.
-    if (inputLongBlobs?.value && Object.keys(inputLongBlobs.value).length > 0) {
-      _pendingLongBlobs = { ...(_pendingLongBlobs || {}), ...inputLongBlobs.value }
-      inputLongBlobs.value = {}
+    let blobs = queued?.longBlobs || {}
+    if (!queued) {
+      blobs = { ...(_pendingLongBlobs || {}), ...(inputLongBlobs?.value || {}) }
+      _pendingLongBlobs = null
+      if (inputLongBlobs?.value && Object.keys(inputLongBlobs.value).length > 0) inputLongBlobs.value = {}
     }
 
-    // If agents are running, show interrupt confirmation instead of sending directly
-    const cid = chatsStore.activeChatId
-    const thisChat = chatsStore.chats.find(c => c.id === cid)
-    if (thisChat?.isRunning) {
-      if (!cid) return
-      // Capture attachments before clearing UI
-      const capturedAttachments = [...attachments.value]
-      inputText.value = ''
+    const cid = sendChatId
+    const clearInput = () => {
+      if (queued) return
       attachments.value = []
+      inputText.value = ''
       perChatDrafts.delete(cid)
       mentionInputRef.value?.resetHeight()
-      // Show interrupt confirmation bar with 3s countdown
-      showInterruptConfirm(text, capturedAttachments)
-      dbg(`Interrupt confirm shown: "${text.slice(0,30)}…"`, 'info')
+    }
+
+    // While a reply runs, the message waits to be steered into it or queued behind it.
+    if (chatsStore.chats.find(c => c.id === cid)?.isRunning) {
+      const draft = { text, attachments: [...sendAttachments], longBlobs: blobs }
+      clearInput()
+      followUps?.submit(cid, draft)
       return
     }
 
-    const chatId = chatsStore.activeChatId
+    const chatId = cid
     if (!chatId) {
       dbg('sendMessage early return: no activeChatId', 'error')
       return
     }
+
+    const context = queued && sendContext
+      ? sendContext(chatId)
+      : { agentIds: activeSystemAgentIds.value, enabledSkills: enabledSkillObjects.value, stickyTargetIds: stickyTarget.value || [] }
 
     // Guard: refuse to send if the chat references any deleted agent.
     // Per policy 2026-05-03 we do NOT silently substitute the default agent
@@ -230,6 +202,7 @@ export function useSendMessage({
       const deletedRef = refsToCheck.find(id => agentsStore.isAgentDeleted(id))
       if (deletedRef) {
         dbg(`sendMessage refused: chat references deleted agent ${deletedRef}`, 'error')
+        if (queued) appendDraft(chatId, [queued])
         await chatsStore.addMessage(chatId, {
           role: 'assistant',
           content: t('chats.cannotSendDeletedAgent'),
@@ -252,11 +225,8 @@ export function useSendMessage({
     }
 
     // Capture and clear attachments before resetting UI
-    const pendingAttachments = [...attachments.value]
-    attachments.value = []
-    inputText.value = ''
-    perChatDrafts.delete(cid)
-    mentionInputRef.value?.resetHeight()
+    const pendingAttachments = [...sendAttachments]
+    clearInput()
 
     let waitingMsgId = null
     let userMsgId = null
@@ -288,9 +258,7 @@ export function useSendMessage({
     // Reset scroll-lock for this new answer
     userScrolled.value = false
 
-    // Capture and clear longBlobs for this send
-    const longBlobs = _pendingLongBlobs || {}
-    _pendingLongBlobs = null
+    const longBlobs = blobs
 
     // Display content — paths are already in the textarea text
     let displayContent = text
@@ -350,7 +318,7 @@ export function useSendMessage({
     if (!targetChat) throw new Error('targetChat is null after addMessage')
 
     // Detect group chat mode — unified: multiple system agents = group
-    const isGroup = activeSystemAgentIds.value.length > 1
+    const isGroup = context.agentIds.length > 1
 
     // ── Single-agent mode: add streaming placeholder as before ──
     let streamingMsgId = null
@@ -397,7 +365,7 @@ export function useSendMessage({
     // persisted systemAgentId may still point to the old agent.
     const sysAgentId = isGroup
       ? null  // group path resolves per-agent below
-      : (activeSystemAgentIds.value[0] || targetChat.systemAgentId || agentsStore.defaultSystemAgent?.id)
+      : (context.agentIds[0] || targetChat.systemAgentId || agentsStore.defaultSystemAgent?.id)
     const sysAgent = sysAgentId ? agentsStore.getAgentById(sysAgentId) : agentsStore.defaultSystemAgent
 
     // Stamp agentId on the single-agent streaming placeholder now that sysAgent is known.
@@ -408,7 +376,7 @@ export function useSendMessage({
       if (streamingMsg) streamingMsg.agentId = sysAgent.id
     }
 
-    dbg(`sendMessage → chatId=${chatId} isGroup=${isGroup} msgs=${apiMessagesRaw.length} skills=${enabledSkillObjects.value.length}`)
+    dbg(`sendMessage → chatId=${chatId} isGroup=${isGroup} msgs=${apiMessagesRaw.length} skills=${context.enabledSkills.length}`)
 
     // Chunks are handled by the persistent handleChunk listener registered in onMounted
 
@@ -430,7 +398,7 @@ export function useSendMessage({
 
       // Pre-mark agents as running so the finally block doesn't clear isRunning
       // before agent_end chunks arrive (sendMessage returns immediately).
-      for (const id of activeSystemAgentIds.value) runningAgentKeys.add(`${chatId}:${id}`)
+      for (const id of context.agentIds) runningAgentKeys.add(`${chatId}:${id}`)
 
       // ── Unified dispatch — both single and group paths ──
       // Electron handles: provider resolution, @mention parsing, resolveAddressees,
@@ -443,15 +411,15 @@ export function useSendMessage({
       window.electronAPI.sendMessage({
         chatId,
         messages: JSON.parse(JSON.stringify(apiMessagesRaw)),
-        groupIds: JSON.parse(JSON.stringify(activeSystemAgentIds.value)),
+        groupIds: JSON.parse(JSON.stringify(context.agentIds)),
         isGroup,
         text: resolvedText,
         pendingAttachments: pendingAttachments.length > 0 ? JSON.parse(JSON.stringify(pendingAttachments)) : [],
-        enabledSkills: JSON.parse(JSON.stringify(enabledSkillObjects.value)),
-        stickyTargetIds: JSON.parse(JSON.stringify(stickyTarget.value || [])),
+        enabledSkills: JSON.parse(JSON.stringify(context.enabledSkills)),
+        stickyTargetIds: JSON.parse(JSON.stringify(context.stickyTargetIds)),
         targetChatMeta: buildTargetChatMeta(targetChat, {
           isGroup,
-          activeSystemAgentIds: activeSystemAgentIds.value,
+          activeSystemAgentIds: context.agentIds,
           aiDocEnabled: isAiDocEnabledForChat(targetChat),
           modelContextWindows: modelsStore.getAllContextWindows({ excludeChatgptPlan: true }),
           chatgptContextWindows: modelsStore.getChatgptContextWindows?.(),
@@ -459,7 +427,7 @@ export function useSendMessage({
       }).catch(err => {
         dbg(`sendMessage IPC error: ${err.message}`, 'error')
         // Recover stuck state on IPC failure (no chunks will arrive)
-        for (const id of activeSystemAgentIds.value) runningAgentKeys.delete(`${chatId}:${id}`)
+        for (const id of context.agentIds) runningAgentKeys.delete(`${chatId}:${id}`)
         const chat = chatsStore.chats.find(c => c.id === chatId)
         if (chat) {
           chat.isRunning = false
@@ -599,7 +567,6 @@ export function useSendMessage({
 
       }
 
-      // (queue system removed — interrupt & steer replaces queuing)
     }
     } catch (outerErr) {
       // Catch errors from addMessage, activeChat access, etc.
@@ -787,17 +754,14 @@ export function useSendMessage({
     const chatId = chatsStore.activeChatId
     if (!chatId || isCompacting.value) return
 
-    const target = chatsStore.chats.find(c => c.id === chatId)
-    const ids = target?.groupAgentIds?.length ? target.groupAgentIds : [target?.systemAgentId || agentsStore.defaultSystemAgent?.id]
-    const hasSubscription = ids.some(id => {
-      const agent = agentsStore.getAgentById(id)
-      const providerId = target?.agentModelOverrides?.[id]?.provider || agent?.providerId || configStore.config.defaultProvider
-      return (configStore.config.providers || []).some(p => (p.id === providerId || p.type === providerId) && p.type === 'claude_subscription')
-    })
-    if (hasSubscription) {
-      await chatsStore.addMessage(chatId, { role: 'system', content: t('claudeSubscription.compactionUnsupported') })
-      return
-    }
+    const targetChat = chatsStore.chats.find(c => c.id === chatId)
+    if (!targetChat || !targetChat.messages) return
+    const groupIds = targetChat.groupAgentIds || []
+    const isGroup = groupIds.length > 1
+    const ids = isGroup ? groupIds : [targetChat.systemAgentId || agentsStore.defaultSystemAgent?.id]
+    const agents = ids.map(id => agentsStore.getAgentById(id)).filter(Boolean)
+    const external = agents.filter(isExternalAgent)
+    if (external.some(a => runningAgentKeys.has(`${chatId}:${a.id}`))) return
 
     // If agent is running: backend iterates active loops (single + group) and calls
     // requestCompaction on each. Per-agent banners are then emitted via compaction_applied
@@ -807,32 +771,33 @@ export function useSendMessage({
         dbg('Requesting in-loop compaction…', 'info')
         await window.electronAPI.compactContext(chatId)
       }
-      return
     }
 
     // Standalone compaction when not running
     if (!window.electronAPI?.compactContextStandalone) return
 
-    const targetChat = chatsStore.chats.find(c => c.id === chatId)
-    if (!targetChat || !targetChat.messages) return
-
     isCompacting.value = true
     dbg('Starting standalone compaction…', 'info')
 
     try {
-      const groupIds = targetChat.groupAgentIds || []
-      const isGroup  = groupIds.length > 1
-
-      if (!isGroup) {
-        // Single-agent path (system agent of this chat, or default)
-        const sysAgentId = targetChat.systemAgentId || agentsStore.defaultSystemAgent?.id
-        const sysAgent   = sysAgentId ? agentsStore.getAgentById(sysAgentId) : agentsStore.defaultSystemAgent
-        await _compactStandaloneForAgent(chatId, targetChat, sysAgent, { isGroup: false })
-      } else {
-        // Group path: compact each agent's view in parallel using that agent's own provider.
-        const agents = groupIds.map(id => agentsStore.getAgentById(id)).filter(Boolean)
-        dbg(`Group compaction — ${agents.length} agent(s): ${agents.map(a => a.name).join(', ')}`, 'info')
-        await Promise.all(agents.map(a => _compactStandaloneForAgent(chatId, targetChat, a, { isGroup: true })))
+      if (!activeRunning.value) {
+        await Promise.all(agents.filter(a => !external.includes(a)).map(a => _compactStandaloneForAgent(chatId, targetChat, a, { isGroup })))
+      }
+      for (const agent of external) {
+        const key = `${chatId}:${agent.id}`
+        runningAgentKeys.add(key)
+        targetChat.isRunning = true
+        let res
+        try { res = await window.electronAPI.compactExternalMember({ chatId, agentId: agent.id }) }
+        catch (error) { res = { success: false, reason: 'failed', error: error.message } }
+        finally {
+          runningAgentKeys.delete(key)
+          if (![...runningAgentKeys].some(k => k.startsWith(`${chatId}:`))) targetChat.isRunning = false
+        }
+        const keyName = res.success ? 'compactExternalDone' : res.reason === 'no_session' ? 'compactExternalNoSession' : res.reason === 'busy' ? 'compactExternalBusy' : res.reason === 'cancelled' ? 'compactExternalCancelled' : 'compactExternalFailed'
+        const now = Date.now()
+        await chatsStore.addMessage(chatId, { role: 'system', content: t(`chats.${keyName}`, { name: agent.name, detail: res.error || '' }), timestamp: now, createdAt: now })
+        if (res.reason === 'cancelled') break
       }
 
       scrollToBottom()
@@ -842,11 +807,6 @@ export function useSendMessage({
       isCompacting.value = false
     }
   }
-
-  // ── Queue stubs (queue system removed — interrupt & steer replaces queuing) ──
-  const pendingQueue = computed(() => [])
-  function removeFromQueue() {}
-  function processQueuedMessage() {}
 
   function setPendingLongBlobs(blobs) { _pendingLongBlobs = blobs || null }
 
@@ -859,12 +819,8 @@ export function useSendMessage({
     rejectPlan,
     refinePlan,
     compactContext,
-    pendingInterrupt,
-    confirmInterrupt,
-    cancelInterrupt,
-    pendingQueue,
-    removeFromQueue,
-    processQueuedMessage,
+    sendQueued,
+    appendDraft,
     _saveDraftForChat,
     _restoreDraftForChat,
     isCompacting,

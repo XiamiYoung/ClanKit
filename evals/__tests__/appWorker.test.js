@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
-const { buildEvalConfig, summarizeRequests } = require('../runner/appWorker.cjs')
+const { buildEvalConfig, summarizeRequests, scenarioProviders } = require('../runner/appWorker.cjs')
 const { loadSuite } = require('../runner/suite.cjs')
 const { EXCLUDED_TOOLS } = require('../driver/appDriver.cjs')
 
@@ -20,6 +20,17 @@ const config = () => buildEvalConfig({
 })
 
 describe('buildEvalConfig', () => {
+  it('routes each group member to the selected runtime and keeps external native sources off', () => {
+    const internal = { id: 'plan', type: 'openai_chatgpt' }
+    const providers = [{ id: 'codex1', type: 'codex', settings: { executablePath: 'C:/codex' } }, { id: 'cc1', type: 'claude_code' }]
+    const result = scenarioProviders([{ id: 'a' }, { id: 'b', runtime: 'codex' }, { id: 'c', runtime: 'claude_code', modelId: 'haiku' }], { providers }, internal, 'test-model')
+    expect(result.agents.map(agent => agent.providerId)).toEqual(['plan', 'codex1', 'cc1'])
+    expect(result.agents[0].modelId).toBe('test-model')
+    expect(result.agents[1]).toMatchObject({ modelId: null, externalOptions: { useNativeMcp: false, useNativeSkills: false } })
+    expect(result.agents[2].modelId).toBe('haiku')
+    expect(result.additionalProviders).toEqual(providers)
+    expect(() => scenarioProviders([{ id: 'a', runtime: 'codex' }], { providers: [] }, internal, 'm')).toThrow(/Configure/)
+  })
   it('has no secrets', () => {
     expect(JSON.stringify(config())).not.toMatch(/SECRET/)
   })
@@ -59,12 +70,30 @@ describe('summarizeRequests', () => {
     expect(summarizeRequests([])).toMatchObject({ calls: 0, inputTokens: null, outputTokens: null })
   })
 
+  it('does not present partial internal usage as the total for an external group', () => {
+    expect(summarizeRequests([record], true)).toMatchObject({ calls: 1, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null })
+  })
+
   it('reads the Anthropic system field', () => {
     expect(summarizeRequests([{ provider: 'anthropic', usage: {}, input: { system: [{ type: 'text', text: 'abc' }] } }]).systemChars).toBe(3)
   })
 })
 
 describe('suite driver', () => {
+  it('loads external cases for both runtimes, mixed groups, continuation and tool fixtures', () => {
+    const suite = loadSuite('golden-external')
+    const scenarios = suite.dataset.items.map(item => item.input.scenario)
+    for (const runtime of ['codex', 'claude_code']) {
+      const own = scenarios.filter(s => s.agents.some(agent => agent.runtime === runtime))
+      expect(own.some(s => s.chat.type === 'group' && s.agents.some(agent => !agent.runtime))).toBe(true)
+      expect(own.some(s => s.userTurns?.length > 1)).toBe(true)
+      expect(own.some(s => s.skills?.length)).toBe(true)
+      expect(own.some(s => s.mcpServers?.length)).toBe(true)
+      expect(own.some(s => s.knowledge?.length)).toBe(true)
+      expect(own.some(s => s.tools?.length)).toBe(true)
+    }
+    expect(scenarios.some(s => s.agents.some(a => a.runtime === 'codex') && s.agents.some(a => a.runtime === 'claude_code'))).toBe(true)
+  })
   const suiteWith = driver => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'suites-'))
     fs.mkdirSync(path.join(dir, 'demo'))

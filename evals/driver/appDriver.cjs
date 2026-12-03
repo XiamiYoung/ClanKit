@@ -21,10 +21,23 @@ function seedMessages(history = [], defaultAgentId, now = Date.now()) {
 }
 
 /** What the renderer does when the user presses "compact" while no agent is running. */
-async function compact({ invoke, builders, transcript, chat, agentIds, scenario, compactConfig, events, turnIndex }) {
+async function compact({ invoke, builders, transcript, chat, agentIds, scenario, compactConfig, events, turnIndex, externalSession }) {
   const isGroup = agentIds.length > 1
   const views = agentIds.map(agentId => ({ agentId, messages: builders.buildCompactionHistory(transcript.messages, agentId) }))
   for (const { agentId, messages } of views) {
+    const agent = scenario.agents.find(entry => entry.id === agentId)
+    if (agent?.runtime && agent.runtime !== 'internal') {
+      const before = externalSession?.(chat.id, agentId) || null
+      let compactionReported = false
+      const result = await invoke('external:compact', { chatId: chat.id, agentId }, (channel, data) => {
+        if (channel === 'agent:chunk' && data?.chatId === chat.id && data.chunk?.type === 'tool_result' && /compact/i.test(data.chunk.name || '')) compactionReported = true
+      })
+      const after = externalSession?.(chat.id, agentId) || null
+      events.push({ turn: turnIndex, type: 'external_compaction', agentId, success: result?.success === true, reason: result?.reason || null,
+        compactionReported, sessionPreserved: !!before && !!after && before.sessionId === after.sessionId,
+        deliveredPreserved: !!before && !!after && JSON.stringify(before.delivered || []) === JSON.stringify(after.delivered || []) })
+      continue
+    }
     const result = await invoke('agent:compact-standalone', {
       chatId: chat.id, messages, config: compactConfig(agentId), enabledAgents: [], enabledSkills: scenario.skills || [],
     })
@@ -48,7 +61,7 @@ const stepLabel = step => (step.setMode ? `[switch to ${step.setMode} mode]`
  * `stored` is history already on disk. The other hooks serve the steps that change the setting between
  * turns: { setMode }, { newChat: { agentId } }, { awaitMemory: true } and { compact: true }.
  */
-async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, chatgptContextWindows = {}, onTurnSaved, onMessageDeleted, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory }) {
+async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelContextWindows = {}, chatgptContextWindows = {}, onTurnSaved, onMessageDeleted, compactConfig = () => ({}), stored, workingPath = null, onChatChanged, openChat, awaitMemory, externalSession }) {
   let current = chat
   let agentIds = scenario.chat.agentIds
   let isGroup = scenario.chat.type === 'group'
@@ -80,14 +93,14 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
     }
     if (step?.compact) {
       const before = transcript.messages.length
-      await compact({ invoke, builders, transcript, chat: current, agentIds, scenario, compactConfig, events, turnIndex: turnIndex + 1 })
+      await compact({ invoke, builders, transcript, chat: current, agentIds, scenario, compactConfig, events, turnIndex: turnIndex + 1, externalSession })
       save(transcript.messages.slice(before))
       continue
     }
     if (step?.setMode) {
       // As the renderer's setMode: the next send tells the app that the mode has just changed.
       const transition = { from: current.mode || 'chat', to: step.setMode, at: Date.now() }
-      current = { ...current, mode: step.setMode, workingPath: step.setMode === 'productivity' ? workingPath : null, modeTransitionPending: transition }
+      current = { ...current, mode: step.setMode, workingPath: step.setMode === 'productivity' || scenario.agents.some(agent => agent.runtime && agent.runtime !== 'internal') ? workingPath : null, modeTransitionPending: transition }
       onChatChanged?.(current)
       continue
     }
@@ -120,6 +133,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
 
     const chatId = current.id
     const stopAfter = step?.stopAfterTool
+    const stopAfterText = step?.stopAfterText === true
     let matchingResults = 0
     let stopRequested = false
     let settle
@@ -130,6 +144,11 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       if (name !== 'agent:chunk' || data?.chatId !== chatId) return
       const chunk = data.chunk
       transcript.apply(chunk)
+      if (chunk.type === 'text' && chunk.text && stopAfterText && !stopRequested) {
+        stopRequested = true
+        events.push({ turn: turnIndex, type: 'stop_requested', agentId: chunk.agentId || null, name: 'text' })
+        invoke('agent:stop', chatId).catch(failure => finish('error', `Could not stop: ${failure.message}`))
+      }
       if (chunk.type === 'tool_call' || chunk.type === 'tool_result') {
         events.push({ turn: turnIndex, type: chunk.type, agentId: chunk.agentId || null, name: chunk.name, toolCallId: chunk.toolCallId, ...(chunk.type === 'tool_call' ? { input: chunk.input } : { result: chunk.result }) })
         if (chunk.type === 'tool_call' && EXCLUDED_TOOLS.includes(chunk.name)) violations.push(chunk.name)
@@ -138,14 +157,17 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
           events.push({ turn: turnIndex, type: 'stop_requested', name: chunk.name })
           invoke('agent:stop', chatId).catch(failure => finish('error', `Could not stop: ${failure.message}`))
         }
+      } else if (chunk.type === 'external_session_notice') {
+        events.push({ turn: turnIndex, type: 'external_session_notice', agentId: chunk.agentId || null, kind: chunk.kind })
       } else if (chunk.type === 'agent_error') {
         error = chunk.error || chunk.errorCode
       } else if (chunk.type === 'compaction_applied') {
         events.push({ turn: turnIndex, type: 'compaction_applied', kind: chunk.kind || null, agentId: chunk.agentId || null })
       } else if (chunk.type === 'permission_request') {
-        events.push({ turn: turnIndex, type: chunk.type, name: chunk.toolName })
+        events.push({ turn: turnIndex, type: chunk.type, agentId: chunk.agentId || null, name: chunk.toolName })
         // Like a user clicking "reject": the agent carries on and is graded on what it does next.
-        invoke('agent:permission-response', chatId, undefined, { blockId: chunk.blockId, decision: 'reject' })
+        const reject = chunk.options?.find(option => option.kind === 'reject_once' || option.kind === 'reject_always')
+        invoke('agent:permission-response', chatId, undefined, { blockId: chunk.blockId, decision: reject?.optionId || 'reject' })
           .catch(failure => finish('error', `Could not answer a permission request: ${failure.message}`))
       } else if (chunk.type === 'send_message_complete') {
         stickyTargetIds = chunk.stickyTargetIds || []
@@ -185,7 +207,7 @@ async function runScenario({ invoke, builders, scenario, chat, timeoutMs, modelC
       clearTimeout(timer)
     }
     if (result.outcome === 'timeout') await invoke('agent:stop', chatId)
-    if (stopAfter && !stopRequested && result.outcome === 'completed') result = { outcome: 'error', error: 'Stop condition was not reached' }
+    if ((stopAfter || stopAfterText) && !stopRequested && result.outcome === 'completed') result = { outcome: 'error', error: 'Stop condition was not reached' }
 
     const replies = transcript.messages.slice(first + 1)
     turns.push({

@@ -121,7 +121,7 @@ describe('AI Doc store', () => {
     await store.runSync()
     expect(api.updateIndex.mock.invocationCallOrder[0]).toBeLessThan(api.getIngestPlan.mock.invocationCallOrder[0])
     expect(api.getIngestPlan).toHaveBeenCalledWith({ root: '/a', rels: undefined, force: false })
-    expect(store.ingestPlan).toBeNull()
+    expect(store.ingestPlan.sources).toEqual([])
     expect(store.ingestNothing).toBe(true)
   })
 
@@ -193,6 +193,33 @@ describe('AI Doc store', () => {
     expect(api.runIngest.mock.calls[0][0]).toMatchObject({ providerId: 'p2', model: 'custom-id', batchSize: 10 })
     store.setRoot('/b')
     expect(store.ingestModel).toEqual({ providerId: 'p2', model: 'custom-id' })
+  })
+
+  it('classifies Wiki articles after generation using the chosen model and preserves the result', async () => {
+    const store = useAiDocStore()
+    store.setRoot('/a')
+    api.updateIndex.mockResolvedValue({ success: true })
+    api.getIngestPlan.mockResolvedValue({ success: true, sources: [{ rel: 'kb_source/a.md' }], providerReady: true, providers: [{ id: 'p', models: ['m'] }], selected: { providerId: 'p', model: 'm' } })
+    api.runIngest.mockResolvedValue({ success: true, done: ['kb_source/a.md'], failed: [] })
+    api.categorizeWikiPages = vi.fn().mockResolvedValue({ success: true, pages: [{ rel: 'wiki/a.md', topics: ['A'] }] })
+    await store.runSync()
+    await store.confirmIngest()
+    expect(api.categorizeWikiPages).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'p', model: 'm', force: false }))
+    expect(store.ingestResult.done).toEqual(['kb_source/a.md'])
+    expect(store.wikiReclassification.count).toBe(1)
+  })
+
+  it('repairs stale source links and runs classification when no sources need generation', async () => {
+    const store = useAiDocStore()
+    store.setRoot('/a')
+    api.updateIndex.mockResolvedValue({ success: true })
+    api.getIngestPlan.mockResolvedValue({ success: true, sources: [], providerReady: true })
+    api.runIngest.mockResolvedValue({ success: true, done: [], failed: [], removed: [], updatedPages: ['wiki/a.md'] })
+    api.categorizeWikiPages = vi.fn().mockResolvedValue({ success: true, pages: [] })
+    await store.runSync()
+    await store.confirmIngest()
+    expect(api.runIngest).toHaveBeenCalledWith(expect.objectContaining({ rels: [], reconcileRemoved: true }))
+    expect(api.categorizeWikiPages).toHaveBeenCalledOnce()
   })
 
   it('maps an invalid_model response to a translation key', async () => {
@@ -673,8 +700,9 @@ describe('AI Doc store', () => {
       api.categorizeWikiPages = vi.fn().mockResolvedValue({ success: true, pages: [
         { rel: 'wiki/en/topic.md', topics: ['New topic'], topicsChecked: true },
       ] })
+      store.ingestModel = { providerId: 'chosen-provider', model: 'chosen-model' }
       await store.reclassifyWikiPages(true)
-      expect(api.categorizeWikiPages).toHaveBeenCalledWith({ root: expect.any(String), force: true, requestId: expect.any(String) })
+      expect(api.categorizeWikiPages).toHaveBeenCalledWith({ root: expect.any(String), force: true, requestId: expect.any(String), providerId: 'chosen-provider', model: 'chosen-model' })
       expect(store.wikiReclassification).toEqual({ total: 1, count: 1, failed: 0, stopped: false })
       store.setRoot('/b')
       await openPlan(store, planOf([], ['en'], { languages: { available: ['en', 'zh'], selected: ['en'], otherWork: true } }))

@@ -11,6 +11,89 @@ import * as avataaarsStyle from '@dicebear/avataaars'
 import * as collection from '@dicebear/collection'
 import { BUILTIN_SYSTEM_ICON_ID } from '../../stores/agents'
 import systemIconUrl from '@/assets/icon.png'
+import openaiSvg from '@/assets/avatars/featured/openai.svg?raw'
+import anthropicSvg from '@/assets/avatars/featured/anthropic.svg?raw'
+import geminiSvg from '@/assets/avatars/featured/gemini.svg?raw'
+import cursorSvg from '@/assets/avatars/featured/cursor.svg?raw'
+import windsurfSvg from '@/assets/avatars/featured/windsurf.svg?raw'
+import opencodeSvg from '@/assets/avatars/featured/opencode.svg?raw'
+import qwenSvg from '@/assets/avatars/featured/qwen.svg?raw'
+import kimiSvg from '@/assets/avatars/featured/kimi.svg?raw'
+import traeSvg from '@/assets/avatars/featured/trae.svg?raw'
+import codebuddySvg from '@/assets/avatars/featured/codebuddy.svg?raw'
+import youngManAvatarUrl from '@/assets/avatars/featured/person-young-man.webp'
+import youngManMainAvatarUrl from '@/assets/avatars/featured/person-young-man-main.webp'
+import smilingWomanAvatarUrl from '@/assets/avatars/featured/person-smiling-woman.webp'
+import robotAvatarUrl from '@/assets/avatars/featured/robot-teal.webp'
+
+const GENERATED_FEATURED_AVATAR_URLS = import.meta.glob(
+  '../../assets/avatars/featured/generated/portrait-*.webp',
+  { eager: true, query: '?url', import: 'default' },
+)
+
+export const FEATURED_LOGO_AVATARS = [
+  { id: 'featured:openai', labelKey: 'agents.avatarFeaturedOpenAI', kind: 'brand' },
+  { id: 'featured:anthropic', labelKey: 'agents.avatarFeaturedAnthropic', kind: 'brand' },
+  { id: 'featured:gemini', labelKey: 'agents.avatarFeaturedGemini', kind: 'brand' },
+  { id: 'featured:cursor', labelKey: 'agents.avatarFeaturedCursor', kind: 'brand' },
+  { id: 'featured:windsurf', labelKey: 'agents.avatarFeaturedWindsurf', kind: 'brand' },
+  { id: 'featured:opencode', labelKey: 'agents.avatarFeaturedOpenCode', kind: 'brand' },
+  { id: 'featured:qwen', labelKey: 'agents.avatarFeaturedQwen', kind: 'brand' },
+  { id: 'featured:kimi', labelKey: 'agents.avatarFeaturedKimi', kind: 'brand' },
+  { id: 'featured:trae', labelKey: 'agents.avatarFeaturedTrae', kind: 'brand' },
+  { id: 'featured:codebuddy', labelKey: 'agents.avatarFeaturedCodeBuddy', kind: 'brand' },
+]
+
+const EXCLUDED_SPECIAL_ROLE_AVATAR_IDS = new Set([
+  'featured:portrait-048',
+  'featured:portrait-055',
+  'featured:portrait-067',
+  'featured:portrait-072',
+  'featured:portrait-073',
+  'featured:portrait-083',
+])
+
+const EXISTING_FEATURED_PEOPLE = [
+  { id: 'featured:person-young-man', labelKey: 'agents.avatarFeaturedYoungMan' },
+  { id: 'featured:person-smiling-woman', labelKey: 'agents.avatarFeaturedSmilingWoman' },
+  { id: 'featured:robot-teal', labelKey: 'agents.avatarFeaturedRobot' },
+  ...Array.from({ length: 87 }, (_, index) => ({ id: `featured:portrait-${String(index + 1).padStart(3, '0')}` })),
+].filter(avatar => !EXCLUDED_SPECIAL_ROLE_AVATAR_IDS.has(avatar.id))
+
+export const FEATURED_PEOPLE_AVATARS = [
+  ...EXISTING_FEATURED_PEOPLE,
+  ...Array.from({ length: 50 }, (_, index) => ({ id: `featured:portrait-new-${String(index + 1).padStart(3, '0')}` })),
+]
+
+export const FEATURED_AVATARS = [...FEATURED_PEOPLE_AVATARS, ...FEATURED_LOGO_AVATARS]
+
+const FEATURED_AVATAR_ASSETS = {
+  'featured:openai': brandAvatarUri(openaiSvg),
+  'featured:anthropic': brandAvatarUri(anthropicSvg),
+  'featured:gemini': brandAvatarUri(geminiSvg),
+  'featured:cursor': brandAvatarUri(cursorSvg),
+  'featured:windsurf': brandAvatarUri(windsurfSvg),
+  'featured:opencode': brandAvatarUri(opencodeSvg),
+  'featured:qwen': brandAvatarUri(qwenSvg),
+  'featured:kimi': brandAvatarUri(kimiSvg),
+  'featured:trae': brandAvatarUri(traeSvg),
+  'featured:codebuddy': brandAvatarUri(codebuddySvg),
+  'featured:person-young-man': youngManAvatarUrl,
+  'featured:person-young-man-main': youngManMainAvatarUrl,
+  'featured:person-smiling-woman': smilingWomanAvatarUrl,
+  'featured:robot-teal': robotAvatarUrl,
+  ...Object.fromEntries(Object.entries(GENERATED_FEATURED_AVATAR_URLS).map(([path, url]) => {
+    const match = path.match(/portrait-(new-)?(?:finalclean-)?(\d+)\.webp$/)
+    const id = match[1] ? `featured:portrait-new-${match[2]}` : `featured:portrait-${match[2]}`
+    return [id, url]
+  })),
+}
+
+function brandAvatarUri(svg) {
+  const content = svg.replace(/<svg\b[^>]*>/, '').replace(/<\/svg>\s*$/, '')
+  const fill = svg.match(/fill="([^"]+)"/)?.[1] || '#111111'
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#fff"/><g fill="${fill}" fill-rule="evenodd" transform="translate(3 3) scale(.75)">${content}</g></svg>`)}`
+}
 
 // ── Style catalogue ────────────────────────────────────────────────────────
 
@@ -125,7 +208,7 @@ function resolveStyle(styleKey) {
 }
 
 /**
- * Get avatar SVG data URI. Handles all ID formats:
+ * Resolve avatar IDs to bundled image URLs or SVG data URIs. Handles all ID formats:
  *   "style:seed"  — multi-style (new)
  *   "a1"–"a36"    — legacy avataaars presets
  *   "rnd_xxx"     — legacy random avataaars seeds
@@ -135,6 +218,7 @@ export function getAvatarDataUri(id) {
   if (id === BUILTIN_SYSTEM_ICON_ID) return systemIconUrl
   // Custom uploaded image — stored as a data URI directly
   if (id.startsWith('data:')) return id
+  if (id.startsWith('featured:')) return FEATURED_AVATAR_ASSETS[id] || null
   if (svgCache.has(id)) return svgCache.get(id)
 
   let svg

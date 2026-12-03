@@ -423,7 +423,7 @@ export const useChatsStore = defineStore('chats', () => {
       groupAgentOverrides: {},
       groupAudienceMode: 'auto',
       groupAudienceAgentIds: [],
-      workingPath: null,
+      workingPath: typeof options?.workingPath === 'string' ? options.workingPath.trim() || null : null,
       mode,
       useAiDoc: true,
       modeTransitions: [],
@@ -1312,7 +1312,7 @@ export const useChatsStore = defineStore('chats', () => {
           (msg.segments || []).some(s => {
             if (s.type === 'text') return !!s.content?.trim()
             if (s.type === 'tool') return s.output !== undefined
-            if (s.type === 'agent_step') return false
+            if (s.type === 'agent_step' || s.type === 'thinking') return false
             return true
           })
         if (!hasActivity) {
@@ -1351,7 +1351,7 @@ export const useChatsStore = defineStore('chats', () => {
             (m.segments || []).some(s => {
               if (s.type === 'text') return !!s.content?.trim()
               if (s.type === 'tool') return s.output !== undefined
-              if (s.type === 'agent_step') return false
+              if (s.type === 'agent_step' || s.type === 'thinking') return false
               return true
             }) ||
             !!m.planData ||
@@ -1382,7 +1382,15 @@ export const useChatsStore = defineStore('chats', () => {
       return
     }
 
-    if (chunk.type === 'text') {
+    if (chunk.type === 'media' && Array.isArray(chunk.files) && chunk.files.length) {
+      const msg = chat._imStreamingMsgId
+        ? chat.messages.find(m => m.id === chat._imStreamingMsgId)
+        : [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming && (!chunk.agentId || m.agentId === chunk.agentId))
+      if (msg) {
+        if (!msg.segments) msg.segments = []
+        msg.segments.push({ type: 'media', files: chunk.files.map(file => ({ ...file })) })
+      }
+    } else if (chunk.type === 'text') {
       chat.isThinking = false
       const msg = chat._imStreamingMsgId
         ? chat.messages.find(m => m.id === chat._imStreamingMsgId)
@@ -1408,6 +1416,19 @@ export const useChatsStore = defineStore('chats', () => {
       }
     } else if (chunk.type === 'context_update' && chunk.metrics) {
       chat.contextMetrics = mergeContextMetrics(chat.contextMetrics, chunk.metrics)
+      if (chunk.agentId) {
+        if (!chat.perAgentContextMetrics) chat.perAgentContextMetrics = {}
+        const previous = chat.perAgentContextMetrics[chunk.agentId]
+        chat.perAgentContextMetrics[chunk.agentId] = {
+          agentName: chunk.agentName || previous?.agentName || chunk.agentId,
+          ...mergeContextMetrics(previous, chunk.metrics),
+        }
+      }
+      const msg = [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming && (!chunk.agentId || m.agentId === chunk.agentId))
+      const input = (chunk.metrics.inputTokens || 0) + (chunk.metrics.cacheCreationInputTokens || 0)
+      if (msg && (input > 0 || (chunk.metrics.outputTokens || 0) > 0)) {
+        msg.tokenUsage = { input, output: chunk.metrics.outputTokens || 0 }
+      }
     } else if (chunk.type === 'agent_step') {
       const msg = [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming)
       if (msg) {

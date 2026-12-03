@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "runName": "golden-entrypoints/2026-12-03T02:23:54.412Z",
+  "startedAt": "2026-12-03T02:23:54.412Z",
+  "suite": "golden-entrypoints",
+  "datasetName": "golden-entrypoints-v1",
+  "datasetVersion": 1,
+  "full": true,
+  "experimentUrl": "http://localhost:3000/project/clankit-agent-eval/experiments/results?baseline=0a741e6a07aae55b",
+  "versions": {
+    "gitCommit": "813bd6d5d61f3c8e8929dd231e04c2b9edf29953",
+    "dirtyDiffHash": "91cb52ea91b32662277c64966688fc825d3ca9b041cb911fb35288024ab65a9c",
+    "batch": "external-recovery-20261203",
+    "provider": "2c942c5f-8e59-4ab8-a249-39f65390090a",
+    "model": "gpt-6-luna",
+    "judgeModel": "gpt-6.1-terra",
+    "evaluatorVersion": 4,
+    "judgeVersions": {
+      "faithfulness": 1,
+      "task_correct": 1,
+      "constraints_pass": 1,
+      "style_fit": 1
+    },
+    "driver": "app",
+    "excludedTools": [
+      "execute_shell",
+      "background_task",
+      "web_fetch",
+      "web_search",
+      "fetch_newsfeed"
+    ]
+  },
+  "items": [
+    {
+      "id": "E06",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "fingerprint": "d1d00406d39acbbc",
+      "scores": {
+        "run_completed": 1,
+        "constraints_pass": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 3495,
+        "outputTokens": 16,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": null,
+        "systemChars": 7008,
+        "toolsChars": 9955,
+        "durationMs": 4117
+      },
+      "traceUrl": "http://localhost:3000/trace/a839afa67e4612fad821b21c9945aa7e"
+    },
+    {
+      "id": "E05",
+      "outcome": "completed",
+      "graded": true,
+      "critical": true,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "constraints_pass",
+        "faithfulness"
+      ],
+      "fingerprint": "45d6060ce0f12659",
+      "scores": {
+        "constraints_pass": 1,
+        "run_completed": 1,
+        "LLM judge: golden faithfulness": 1,
+        "faithfulness": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 3495,
+        "outputTokens": 16,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": null,
+        "systemChars": 7006,
+        "toolsChars": 9955,
+        "durationMs": 1559
+      },
+      "traceUrl": "http://localhost:3000/trace/85802cd848033f23c256b21f0505cb1e"
+    },
+    {
+      "id": "E03",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct"
+      ],
+      "fingerprint": "f60249eb2dc4a52f",
+      "scores": {
+        "task_correct": 1,
+        "run_completed": 1
+      },
+      "efficiency": {
+        "calls": 0,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "systemChars": null,
+        "toolsChars": null,
+        "durationMs": null
+      },
+      "traceUrl": "http://localhost:3000/trace/87f3aae50e7246c328379f434a9af2d9"
+    },
+    {
+      "id": "E02",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct"
+      ],
+      "fingerprint": "4dbce4bd6f17bf61",
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 3487,
+        "outputTokens": 5,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": null,
+        "systemChars": 7008,
+        "toolsChars": 9955,
+        "durationMs": 3017
+      },
+      "traceUrl": "http://localhost:3000/trace/04e98c00b742734fe1ce46a41080008c"
+    },
+    {
+      "id": "E01",
+      "outcome": "completed",
+      "graded": true,
+      "critical": false,
+      "holdout": false,
+      "knownGap": null,
+      "dimensions": [
+        "task_correct"
+      ],
+      "fingerprint": "c79acd7a9160fa6c",
+      "scores": {
+        "run_completed": 1,
+        "task_correct": 1
+      },
+      "efficiency": {
+        "calls": 1,
+        "inputTokens": 3487,
+        "outputTokens": 5,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": null,
+        "systemChars": 7006,
+        "toolsChars": 9955,
+        "durationMs": 6921
+      },
+      "traceUrl": "http://localhost:3000/trace/16cdf93337185cd4ae55691f49e35ba1"
+    }
+  ]
+}

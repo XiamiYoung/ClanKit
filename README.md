@@ -8,6 +8,47 @@ Built with Electron and Vue 3. Runs Anthropic, OpenRouter, OpenAI-compatible, De
 
 ---
 
+## New in 1.1 — put Claude Code and Codex on the same team
+
+![Claude Code, Codex and ClanKit's built-in agent working in one group chat (illustration)](./docs/screenshots/en/agent_team.png)
+
+*Illustration with a simulated conversation.*
+
+Bring Claude Code and Codex into ClanKit as agents of their own, next to the built-in ones, and let them work on the same task:
+
+- **One group chat** — Claude Code, Codex and ClanKit's agents share the conversation, so nobody copies results between windows.
+- **Delegate and hand off with `@`** — give each agent its part. They can work side by side, or pass the result on for review.
+- **Your folder, your call** — they work in the folder you choose for the chat, and permission requests are answered right there.
+
+Requires Claude Code or Codex installed and signed in on your computer.
+
+---
+
+<!-- evals:start -->
+## Evaluation
+
+Changes to agent behaviour are checked with synthetic cases sent through the app's real pipeline. Latest result (`gpt-6.1-terra`, 2026-11-30, 4 of them rerun on top of an earlier run): **85 / 85** passed.
+
+[![Pass rate per category across runs](./evals/publish/trend.svg)](https://clankit.app/evals/dashboard/)
+
+A dashed step means cases or grading rules changed there.
+
+| Category | Passed |
+| --- | --- |
+| Chat | 17 / 17 |
+| Tools | 16 / 16 |
+| History | 15 / 15 |
+| Group chat | 14 / 14 |
+| Productivity | 18 / 18 |
+| Entry points | 5 / 5 |
+
+<a href="https://clankit.app/evals/dashboard/"><kbd>Open the evaluation dashboard</kbd></a>
+
+[Evaluation guide](./evals/README.md)
+<!-- evals:end -->
+
+---
+
 ## Demo
 
 <a href="https://youtu.be/CFOSY6yZ54o" title="Watch the ClanKit demo on YouTube">
@@ -88,6 +129,7 @@ Hide the navigation, the chat, every panel — the writing surface takes over th
 - Multi-provider, multi-model — per-chat and per-agent model override
 - Multi-agent system with distinct personas, skills, and tools per agent
 - Group chat with multi-agent collaboration and `@mention` routing
+- Claude Code and Codex as agents, working alongside built-in ones in the same chat
 - Full per-agent isolation: prompts, skills, MCP servers, HTTP tools, RAG context
 
 **Tool use & automation**
@@ -141,7 +183,7 @@ This starts Vite and launches Electron. Renderer changes hot-reload; changes und
 ## Quick Start
 
 1. Launch the app.
-2. Open **Config** → **Providers** and add at least one provider (Anthropic, OpenRouter, OpenAI, etc.) with its API key.
+2. Open **Config** → **Providers** and add at least one provider (Anthropic, OpenRouter, OpenAI, etc.) with its API key. Or choose a subscription: Claude Code, Codex or ChatGPT, no API key needed.
 3. Pick a default model.
 4. Go to **Chats** and start a conversation.
 

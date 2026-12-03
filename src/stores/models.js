@@ -36,7 +36,6 @@ export const useModelsStore = defineStore('models', () => {
     let changed = false
     const next = { ...providerModels.value }
     for (const [providerId, entry] of Object.entries(next)) {
-      if (entry?.type === 'claude_subscription') continue
       if (!entry?.models?.length) continue
       const needsEnrich = entry.models.some(m =>
         !m.context_length || !m.max_output_tokens ||
@@ -92,6 +91,18 @@ export const useModelsStore = defineStore('models', () => {
     return providerIdOrType
   }
 
+  /** Fill in missing limits and prices from the bundled litellm catalog. */
+  async function _withCatalogData(providerType, models) {
+    if (!window.electronAPI?.enrichModelsFromCatalog) return models
+    try {
+      const res = await window.electronAPI.enrichModelsFromCatalog(JSON.parse(JSON.stringify({ providerType, models })))
+      if (res?.success && Array.isArray(res.models)) return res.models
+    } catch (err) {
+      console.warn('[models] catalog enrich after fetch failed', err)
+    }
+    return models
+  }
+
   /** The models an external tool offers, asked from the tool itself. */
   async function _fetchToolModels(provider) {
     const probe = window.electronAPI?.external?.probe
@@ -99,14 +110,20 @@ export const useModelsStore = defineStore('models', () => {
     loadingProviders.value = { ...loadingProviders.value, [provider.id]: true }
     try {
       const result = await probe(externalTool(provider.type).id, { executablePath: provider.settings?.executablePath || '' })
-      if (!result?.success) return false
+      if (!result?.success) {
+        modelFetchErrors.value = { ...modelFetchErrors.value, [provider.id]: result?.error || 'Unable to load models' }
+        return false
+      }
+      modelFetchErrors.value = { ...modelFetchErrors.value, [provider.id]: '' }
+      const models = await _withCatalogData(provider.type, result.models || [])
       providerModels.value = {
         ...providerModels.value,
-        [provider.id]: { type: provider.type, models: result.models || [], updatedAt: new Date().toISOString() },
+        [provider.id]: { type: provider.type, models, updatedAt: new Date().toISOString() },
       }
       await persistToDisk()
       return true
     } catch (err) {
+      modelFetchErrors.value = { ...modelFetchErrors.value, [provider.id]: err.message || 'Unable to load models' }
       console.warn('[models] tool model list failed', provider.type, err)
       return false
     } finally {
@@ -121,7 +138,7 @@ export const useModelsStore = defineStore('models', () => {
     if (!provider) return false
     if (externalTool(provider.type)) return _fetchToolModels(provider)
     // Ollama runs locally and requires no API key; every other provider does.
-    if (provider.type !== 'ollama' && provider.type !== 'claude_subscription' && !provider.apiKey) return false
+    if (provider.type !== 'ollama' && !provider.apiKey) return false
 
     const resolvedId = provider.id
     const type = provider.type
@@ -130,17 +147,7 @@ export const useModelsStore = defineStore('models', () => {
     try {
       let models = []
 
-      if (type === 'claude_subscription') {
-        const result = await window.electronAPI?.claudeSubscriptionListModels?.({ providerId: resolvedId })
-        if (!result?.success) {
-          providerModels.value = { ...providerModels.value, [resolvedId]: { type, models: [] } }
-          modelFetchErrors.value = { ...modelFetchErrors.value, [resolvedId]: result?.error || 'Unable to load models' }
-          await persistToDisk()
-          return false
-        }
-        modelFetchErrors.value = { ...modelFetchErrors.value, [resolvedId]: '' }
-        models = result.models
-      } else if (type === 'openai_chatgpt') {
+      if (type === 'openai_chatgpt') {
         if (!window.electronAPI?.chatgpt) return false
         const result = await window.electronAPI.chatgpt.listModels({ providerId: resolvedId })
         if (!result.success) return false
@@ -233,15 +240,7 @@ export const useModelsStore = defineStore('models', () => {
         }
       }
 
-      // Fill in missing context_length / max_output_tokens from the bundled litellm catalog
-      if (type !== 'claude_subscription' && window.electronAPI?.enrichModelsFromCatalog) {
-        try {
-          const res = await window.electronAPI.enrichModelsFromCatalog({ providerType: type, models })
-          if (res?.success && Array.isArray(res.models)) models = res.models
-        } catch (err) {
-          console.warn('[models] catalog enrich after fetch failed', err)
-        }
-      }
+      models = await _withCatalogData(type, models)
 
       providerModels.value = {
         ...providerModels.value,
@@ -250,10 +249,6 @@ export const useModelsStore = defineStore('models', () => {
       await persistToDisk()
       return true
     } catch (err) {
-      if (provider.type === 'claude_subscription') {
-        providerModels.value = { ...providerModels.value, [resolvedId]: { type, models: [] } }
-        modelFetchErrors.value = { ...modelFetchErrors.value, [resolvedId]: err.message }
-      }
       console.error(`Failed to fetch models for ${providerId}:`, err)
       return false
     } finally {

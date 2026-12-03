@@ -141,7 +141,8 @@ class AnalyzeAgentTool extends BaseTool {
     if (!this.llmConfig) return null
     const providers = this.llmConfig.providers || []
     const provider = providers.find(p => p.type === providerType && p.apiKey)
-    if (!provider || !provider.apiKey) return null
+      || providers.find(p => ['claude_code', 'codex'].includes(p.type) && (p.id === providerType || p.type === providerType))
+    if (!provider) return null
     return {
       ...this.llmConfig,
       utilityModel: { provider: providerType, model },

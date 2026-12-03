@@ -232,12 +232,13 @@
                 </svg>
               </button>
               <!-- Delete button -->
+              <span v-if="showDelete" v-tooltip="t(hasExternalMember ? 'chats.externalDeleteDisabled' : 'chats.deleteMessage')">
               <button
-                v-if="showDelete"
                 @click="$emit('delete-message', item.data)"
                 class="cw-msg-action-btn cw-msg-action-btn-delete"
-                v-tooltip="t('chats.deleteMessage')"
-                :aria-label="t('chats.deleteMessage')"
+                :disabled="hasExternalMember"
+                :title="t(hasExternalMember ? 'chats.externalDeleteDisabled' : 'chats.deleteMessage')"
+                :aria-label="t(hasExternalMember ? 'chats.externalDeleteDisabled' : 'chats.deleteMessage')"
               >
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"/>
@@ -246,6 +247,12 @@
                   <line x1="14" y1="11" x2="14" y2="17"/>
                 </svg>
               </button>
+              </span>
+              <ExternalSessionActions
+                v-if="item.data.role === 'assistant' && item.data.agentId && isExternalAgent(agentsStore.getAgentById?.(item.data.agentId))"
+                :chat-id="props.chatId"
+                :agent-id="item.data.agentId"
+              />
             </div>
 
             <div
@@ -284,15 +291,21 @@
                   </button>
                 </div>
               </div>
+              <div v-if="item.data.isError && item.data.errorCode === 'no_working_folder'" class="cw-error-hint">
+                <button type="button" class="cw-error-hint-btn" @click="emit('open-chat-settings')">{{ t('chats.openWorkingFolderSettings') }}</button>
+              </div>
+              <div v-if="item.data.steered" class="cw-steered-tag">{{ t('chats.steeredTag') }}</div>
               <div :class="item.data.role === 'user' ? 'user-content' : 'prose-clankit'">
                 <OversizeMessageCard
                   v-if="item.data.oversize"
                   :message="item.data"
+                  :can-delete="!hasExternalMember"
                   @delete="onOversizeDelete"
                 />
                 <MessageRenderer
                   v-else
                   :message="item.data"
+                  :chat-id="chatId"
                   :plan-data="item.data.planData || null"
                   :plan-state="item.data.planState || 'pending'"
                   :on-approve-plan="() => props.onApprovePlan?.(item.data)"
@@ -517,7 +530,7 @@
 </template>
 
 <script setup>
-import { isExternalAgent, externalModelLabel } from '../../utils/externalAgents'
+import { isExternalAgent, externalModelLabel, chatHasExternalAgent } from '../../utils/externalAgents'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useChatsStore } from '../../stores/chats'
@@ -526,6 +539,7 @@ import { useConfigStore } from '../../stores/config'
 import { useI18n } from '../../i18n/useI18n'
 import { getAvatarDataUri } from '../agents/agentAvatars'
 import MessageRenderer from './MessageRenderer.vue'
+import ExternalSessionActions from './ExternalSessionActions.vue'
 import OversizeMessageCard from './OversizeMessageCard.vue'
 import ChatMentionInput from './ChatMentionInput.vue'
 
@@ -543,7 +557,7 @@ const props = defineProps({
   pulseRgb: { type: String, default: '37, 99, 235' },
 })
 
-const emit = defineEmits(['send', 'stop', 'escape-retrieve', 'quote', 'delete-message', 'delete-oversize-message', 'send-with-attachments', 'resend-message', 'quote-image', 'retry-waiting-indicator', 'speak-message', 'continue-after-truncation'])
+const emit = defineEmits(['send', 'stop', 'escape-retrieve', 'quote', 'delete-message', 'delete-oversize-message', 'send-with-attachments', 'resend-message', 'quote-image', 'retry-waiting-indicator', 'speak-message', 'continue-after-truncation', 'open-chat-settings'])
 
 function onOversizeDelete(msgId) {
   emit('delete-oversize-message', msgId)
@@ -630,6 +644,7 @@ const visibleLimit = ref(25)
 const quotedMessage = ref(null)
 
 const chat = computed(() => chatsStore.chats.find(c => c.id === props.chatId) || null)
+const hasExternalMember = computed(() => chatHasExternalAgent(chat.value, agentsStore))
 const isRunning = computed(() => chat.value?.isRunning ?? false)
 
 // ── Bubble shake animation ──
@@ -934,15 +949,10 @@ function clearQuote() {
 // ── Error label formatting ──
 function formatErrorLabel(msg) {
   const code = msg.errorCode || 'unknown'
-  if (code.startsWith('claude_subscription.')) {
-    const label = t(`claudeSubscription.errors.${code.slice('claude_subscription.'.length)}`)
-    return msg.resetsAt ? `${label} ${new Date(msg.resetsAt * 1000).toLocaleString()}` : label
-  }
-  // Try i18n key for known error codes — use a unique sentinel to detect missing keys
-  const sentinel = '__MISSING__'
+  // Missing translations return the key itself.
   const i18nKey = `chats.error_${code}`
-  const label = t(i18nKey, sentinel)
-  if (label !== sentinel) return label
+  const label = t(i18nKey)
+  if (label !== i18nKey) return label
   // Fallback: extract short summary from raw error detail
   if (msg.errorDetail) {
     const clean = msg.errorDetail.replace(/^\d{3}\s+/, '').slice(0, 80)
@@ -1469,11 +1479,28 @@ defineExpose({ scrollToBottom, userScrolled, hasNewContentBelow })
 .group\/bubble:hover .cw-msg-action-btn {
   opacity: 1;
 }
+.group\/bubble:hover :deep(.xs-btn), :deep(.xs-btn:focus-visible) {
+  opacity: 1;
+}
 .cw-msg-action-btn-active {
   opacity: 1 !important;
 }
 .cw-msg-action-btn:hover { background: #374151; }
 .cw-msg-action-btn-delete:hover { background: #DC2626; }
+.cw-msg-action-btn-delete:disabled { cursor: not-allowed; }
+.group\/bubble:hover .cw-msg-action-btn-delete:disabled { opacity: 0.4; }
+.cw-msg-action-btn-delete:disabled:hover { background: transparent; }
+
+.cw-steered-tag {
+  display: inline-block;
+  margin-bottom: 0.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 9999px;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  opacity: 0.75;
+}
 
 .cw-user-resend-btn {
   align-self: center;

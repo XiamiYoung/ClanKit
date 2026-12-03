@@ -39,12 +39,13 @@ vi.mock('vue-router', () => ({
 const mockState = vi.hoisted(() => ({
   docPath: '',
   probeCache: {},
+  chats: [],
 }))
 
 vi.mock('../../../stores/chats', () => ({
   useChatsStore: () => ({
     activeChatId: 'c1',
-    chats: [],
+    get chats() { return mockState.chats },
     clearPermissionPending: vi.fn(),
     persist: vi.fn(),
   }),
@@ -89,6 +90,7 @@ vi.stubGlobal('window', {
     openImageDataUri: vi.fn(),
     openFile: vi.fn(),
     showInFolder: vi.fn(),
+    openExternal: vi.fn(),
     saveChat: vi.fn().mockResolvedValue(true),
     permissionResponse: vi.fn().mockResolvedValue({}),
   },
@@ -111,12 +113,42 @@ beforeEach(() => {
   sanitizerState.useRealSanitizer = false
   mockState.docPath = ''
   mockState.probeCache = {}
+  mockState.chats = []
   focusEnterWithSpy.mockClear()
+})
+
+it('opens relative document links using the message chat working folder and external links in a browser', async () => {
+  mockState.chats = [{ id: 'other', workingPath: 'D:/project' }]
+  const content = '<a href="docs/plan.md">Plan</a> <a href="https://example.com">Website</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] }, { chatId: 'other' })
+  wrapper.find('[data-action="open-file"]').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith('D:\\project\\docs\\plan.md')
+  wrapper.find('[data-action="open-folder"]').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.showInFolder).toHaveBeenCalledWith('D:\\project\\docs\\plan.md')
+  wrapper.find('a').element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+  expect(window.electronAPI.openExternal).toHaveBeenCalledWith('https://example.com')
+})
+
+it('opens Codex Windows links with a native absolute path', () => {
+  const content = '<a href="/D:/workspace/ClankAI/docs/plans/external-agent-passthrough.md">Plan</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] }, { chatId: 'other' })
+  const path = 'D:\\workspace\\ClankAI\\docs\\plans\\external-agent-passthrough.md'
+  wrapper.get('.file-path-open').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith(path)
+  wrapper.get('.file-path-folder').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.showInFolder).toHaveBeenCalledWith(path)
 })
 
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('MessageRenderer', () => {
+  it('renders a saved local audio link as a media player', () => {
+    const text = 'Done: [Download WAV](D:\\agent_dir_test\\two_second_melody.wav)'
+    const wrapper = mountMsg({ role: 'assistant', content: text, segments: [{ type: 'text', content: text }] })
+    const media = wrapper.getComponent({ name: 'GeneratedMedia' })
+    expect(media.props('files')).toMatchObject([{ path: 'D:\\agent_dir_test\\two_second_melody.wav', mimeType: 'audio/wav' }])
+    expect(wrapper.text()).toContain('Download WAV')
+  })
   it('says that a tool record written as text did not run', () => {
     const wrapper = mountMsg({ role: 'assistant', content: 'done', segments: [{ type: 'text', content: 'done' }, { type: 'notice', kind: 'unexecuted_tools' }] })
     expect(wrapper.get('.msg-unexecuted-notice').text()).toContain('chats.unexecutedToolRecord')
@@ -151,6 +183,39 @@ describe('MessageRenderer', () => {
         output: JSON.stringify({ path: '/chat/drawing.svg', text: 'Error: Access denied', isError: true }) }],
     })
     expect(wrapper.find('.svg-artifact').exists()).toBe(false)
+  })
+
+  it('keeps thoughts folded until opened', async () => {
+    const wrapper = mountMsg({ role: 'assistant', content: 'done', segments: [{ type: 'thinking', content: 'weighing options' }, { type: 'text', content: 'done' }] })
+    const block = wrapper.get('.msg-thinking')
+    expect(block.text()).toContain('chats.showThinking')
+    expect(block.text()).not.toContain('weighing options')
+    block.get('button').element.dispatchEvent(new Event('click'))
+    await flushPromises()
+    expect(block.text()).toContain('weighing options')
+    expect(block.text()).toContain('chats.hideThinking')
+  })
+
+  it('groups separated thoughts and intermediate narration under one toggle', async () => {
+    const wrapper = mountMsg({ role: 'assistant', segments: [
+      { type: 'thinking', content: 'First thought' },
+      { type: 'text', content: 'Checking' },
+      { type: 'tool_call', name: 'tool' },
+      { type: 'thinking', content: 'Second thought' },
+      { type: 'text', content: 'Final reply' },
+    ] })
+    expect(wrapper.findAll('.msg-thinking')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Final reply')
+    wrapper.get('.msg-thinking button').element.dispatchEvent(new Event('click'))
+    await flushPromises()
+    expect(wrapper.get('.msg-thinking').text()).toContain('First thought')
+    expect(wrapper.get('.msg-thinking').text()).toContain('Checking')
+    expect(wrapper.get('.msg-thinking').text()).toContain('Second thought')
+  })
+
+  it('says it is thinking while the latest part is a thought', () => {
+    const wrapper = mountMsg({ role: 'assistant', streaming: true, content: '', segments: [{ type: 'thinking', content: 'hm' }] })
+    expect(wrapper.get('.msg-thinking button').text()).toContain('chats.thinking')
   })
 
   // 1. Streaming with empty content — wavebar should show

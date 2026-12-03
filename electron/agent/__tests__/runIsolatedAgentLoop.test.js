@@ -129,13 +129,3 @@ describe('withIsolatedAgentLoop', () => {
     await expect(withIsolatedAgentLoop({ loopConfig: {}, registrationKey: 'k' }, null)).rejects.toThrow(/block must be an async function/)
   })
 })
-
-it('accepts only grants passed as helper arguments, never loop config', async () => {
-  const observed = []
-  for (const grant of [undefined, 'invalid', 'interactive-chat']) {
-    await withIsolatedAgentLoop({
-      loopConfig: { subscriptionGrant: 'interactive-chat' }, registrationKey: 'chat', subscriptionGrant: grant,
-    }, async loop => observed.push(loop.subscriptionGrant))
-  }
-  expect(observed).toEqual([null, null, 'interactive-chat'])
-})

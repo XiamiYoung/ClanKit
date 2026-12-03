@@ -157,18 +157,9 @@ it('creates separate OpenAI API and ChatGPT plan provider types', () => {
   expect(plan.model).toBe('')
 })
 
-it('makes subscription available for chat without API credentials', () => {
-  const store = useConfigStore()
-  const p = store.addProvider('claude_subscription')
-  expect(p.type).toBe('claude_subscription')
-  expect(p.apiKey).toBeUndefined()
-  expect(p.baseURL).toBeUndefined()
-  expect(store.activeProviders).toContain(p.id)
-})
-
 describe('subscription providers', () => {
   it('carry a note instead of a price badge', () => {
-    for (const type of ['claude_subscription', 'openai_chatgpt']) {
+    for (const type of ['openai_chatgpt']) {
       expect(PROVIDER_PRESETS[type].freeInfo).toBeNull()
       const key = PROVIDER_PRESETS[type].copyKey
       for (const language of [en, zh]) {
@@ -176,8 +167,6 @@ describe('subscription providers', () => {
         expect(language[key].pickerNote).toBeTruthy()
       }
     }
-    expect(en.claudeSubscription.pickerNote).toContain('Claude Code')
-    expect(zh.claudeSubscription.pickerNote).toContain('Claude Code')
   })
 
   it('are named in the app language, including ones saved under an older name', () => {
@@ -186,7 +175,6 @@ describe('subscription providers', () => {
     expect(store.getProviderDisplayName(saved)).toBe('ChatGPT subscription')
     store.config.language = 'zh'
     expect(store.getProviderDisplayName(saved)).toBe('ChatGPT 订阅')
-    expect(store.getProviderDisplayName({ type: 'claude_subscription', name: 'Claude subscription' })).toBe('Claude 订阅')
   })
 
   it('keep an alias, and other providers keep their saved name', () => {

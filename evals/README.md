@@ -415,6 +415,14 @@ suite 自己的测试放在 `suites/<名>/__tests__/`。
 - 实际请求:`evals/results/runs/<时间>/`(不提交)。
 - 尚不支持:界面端结果归并、工具模型调用(摘要、压缩、群聊分派)的用量统计。
 - 题库:`golden-chat`、`golden-tools`、`golden-history`、`golden-group`、`golden-agentic`。
+- 外部数字人题库 `golden-external` 通过真实的聊天 IPC 路由运行 Claude Code、Codex 和内置数字人的单聊与群聊，覆盖角色、历史、续接、已分配工具、MCP、知识库、技能隔离与关闭开关。`scenario.agents[].runtime` 可设为 `codex`、`claude_code` 或 `internal`（默认）。本机必须配置并登录对应的外部 provider。
+- 外部场景默认关闭原生 Skills 和 MCP，使用测试数据及独立工作目录；外部程序的原生工具并不受内置 FileTool 的路径拦截保护，运行前需在受控环境核对工具权限。外部模型请求不经过内置 AgentLoop，现有 trace 不含完整的外部模型请求，题目以回复、事件和本地假服务调用为证据。
+- 外部工具的桥接调用由 worker 记录 `bridge:<工具名>`；`scenario.historyIndex` 可预置指定数字人的合成历史索引。混合群聊里的内置请求用量只是部分用量，报告将总 token 数记为未知，不把部分数据当作总数。
+- 外部成员的 `{ "compact": true }` 步骤调用实际的 `external:compact`，记录适配器是否报告压缩、原生会话和投递账本是否保持；`stopAfterText` 在收到首段文字后请求停止，后续回合记录未确认与重试事件。桥接工具关闭题同时检查工具是否被提供和是否被调用。X32–X43 覆盖手动压缩、无会话、工具开关、语言切换、长历史摘要和中断重试；这些新题尚未经过真实模型验收。
+- MCP 指纹跨进程稳定性由本地自动化测试覆盖；自动压缩和完整 Electron 进程重启后的端到端行为不由上述新题证明。新增题目会改变题集，比较不同批次前应确认题目与评分规则一致。
+- X44–X47 补充内置成员与 Claude Code / Codex 混合群聊：分别检查群聊压缩后的续接，以及内置成员使用工具时外部成员的工具开关隔离。这些题目也尚未经过真实模型验收。
+- X48 同时包含内置成员、Codex 和 Claude Code，检查三方顺序交接和外部工具隔离；运行时需要两个外部 provider 均已配置。
+- 新题编写完成不代表验收通过；需先启动 Langfuse 并进行真实运行，逐题核实分数。默认 LLM 评委通过 ClanKit 已登录的 ChatGPT Plan 调用，不使用 Claude Code；只有显式指定 `--judge langfuse` 才改为 Langfuse 配置的判官。
 
 ### 场景字段(`input.scenario`)
 
@@ -468,6 +476,8 @@ node evals/tools/report.cjs after-fix baseline   # 与基线对比
 
 ```bash
 ./node_modules/electron/dist/electron.exe evals/dashboard/download.cjs golden after-fix
+# 发布到官网和 GitHub 首页: 生成精简版面板 (不含完整模型请求), 更新两份 README 和趋势图
+node evals/publish/build.cjs --site <clankit-website 仓库路径>
 # 早期没有运行记录的实验:先从 Langfuse 补录,再按打印出的批次名下载
 ./node_modules/electron/dist/electron.exe evals/dashboard/import.cjs <suite>
 ```

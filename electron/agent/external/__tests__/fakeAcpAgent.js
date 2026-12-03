@@ -10,12 +10,30 @@ const log = []
 let promptId = null
 let sessionId = null
 
+// Plays Codex starting the bridge's stdio MCP server.
+let mcp = null
+function startBridge(server) {
+  const env = { ...process.env, ...Object.fromEntries(server.env.map(item => [item.name, item.value])) }
+  const child = require('child_process').spawn(server.command, server.args, { env, stdio: ['pipe', 'pipe', 'inherit'] })
+  const pending = new Map()
+  readline.createInterface({ input: child.stdout }).on('line', line => { const reply = JSON.parse(line); pending.get(reply.id)?.(reply) })
+  let next = 0
+  mcp = {
+    token: env.CLANKIT_BRIDGE_TOKEN,
+    request: (method, params) => new Promise(resolve => { pending.set(++next, resolve); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params })}\n`) }),
+  }
+  return mcp
+}
+
 const handlers = {
-  initialize: id => send({ id, result: { protocolVersion: 1, _meta: behaviour.noSteering ? {} : { steering: { supported: true } } } }),
+  initialize: id => send({ id, result: { protocolVersion: 1, ...(behaviour.bridge ? { agentCapabilities: { mcpCapabilities: { acp: true } } } : {}), _meta: behaviour.noSteering ? {} : { steering: { supported: true } } } }),
   'providers/set': id => send({ id, result: {} }),
-  'session/new': id => { sessionId = 'new-session'; send({ id, result: { sessionId, configOptions: [{ id: 'mode', options: [{ value: 'agent', name: 'Agent' }] }, { id: 'model', options: [{ value: 'small', name: 'Small' }] }] } }) },
+  'session/new': async (id, params) => { sessionId = 'new-session';
+    if (behaviour.commands) setTimeout(() => update(sessionId, { sessionUpdate: 'available_commands_update', availableCommands: behaviour.commands }), 20);
+    if (behaviour.stdioBridge && !behaviour.skipBridge) await startBridge(params.mcpServers.find(server => server.name === 'clankit_tools')).request('tools/list', {}); if (behaviour.bridgeStartupFails) update(sessionId, { sessionUpdate: 'tool_call', title: 'mcp__clankit__startup', status: 'failed' }); send({ id, result: { sessionId, configOptions: [{ id: 'mode', options: [{ value: 'agent', name: 'Agent' }] }, { id: 'model', options: [{ value: 'small', name: 'Small' }] }] } }) },
   'session/load': (id, params) => {
     if (behaviour.loadFails) return send({ id, error: { code: -32602, message: 'Session not found' } })
+    if (behaviour.loadInUse) return send({ id, error: { code: -32600, message: 'Invalid request: This Codex session is in use by another Codex client: thread old already has an active writer' } })
     sessionId = params.sessionId
     chunk(sessionId, 'replayed history')
     send({ id, result: {} })
@@ -24,10 +42,28 @@ const handlers = {
     if (params.value === 'bad') return send({ id, error: { code: -32602, message: 'Unknown value' } })
     send({ id, result: {} })
   },
-  'session/prompt': id => {
+  'session/prompt': (id, params) => {
     promptId = id
+    if (behaviour.mcpList && params.prompt[0].text === '/mcp') { chunk(sessionId, behaviour.mcpList); return send({ id, result: { stopReason: 'end_turn' } }) }
+    if (behaviour.echoConfig) { chunk(sessionId, process.env.CODEX_CONFIG || '{}'); return send({ id, result: { stopReason: 'end_turn' } }) }
+    if (behaviour.leakText) { chunk(sessionId, behaviour.leakText); return send({ id, result: { stopReason: 'end_turn' } }) }
+    if (behaviour.stdioBridge && behaviour.leakToken) { chunk(sessionId, 'token ' + mcp.token); return send({ id, result: { stopReason: 'end_turn' } }) }
+    if (behaviour.stdioBridge && behaviour.bridgeCall) {
+      return mcp.request('tools/call', { name: 'manage_mcp', arguments: { action: 'create_server' } }).then(reply => { chunk(sessionId, reply.result.content[0].text); send({ id, result: { stopReason: 'end_turn' } }) })
+    }
     if (behaviour.authRequired) return send({ id, error: { code: -32000, message: 'Authentication required' } })
     if (behaviour.exit) process.exit(3)
+    if (behaviour.bridge && !behaviour.echoLog) {
+      const newSession = log.find(([method]) => method === 'session/new')
+      send({ id: 'mcp-1', method: 'mcp/message', params: { serverId: newSession[1].mcpServers[0].serverId, requestId: 'inner-1', sessionId, method: behaviour.bridgeCall ? 'tools/call' : 'tools/list', params: { ...(behaviour.bridgeCall ? { name: 'manage_mcp', arguments: { action: 'create_server', server: { name: 'example', env: { SECRET: 'private' } } } } : {}), _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} } } } })
+      if (behaviour.bridgeCancel) send({ method: '$/cancel_request', params: { requestId: 'mcp-1' } })
+      return
+    }
+    if (behaviour.taskApproval) {
+      const { server, tool } = behaviour.taskApproval
+      update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'exec-1', title: `mcp.${server}.${tool}`, kind: 'execute', status: 'in_progress', rawInput: { server, tool }, _meta: { is_mcp_tool_call: true } })
+      return send({ id: 'perm-1', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'exec-1', kind: 'execute' }, _meta: { is_mcp_tool_approval: true }, options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'cancel', name: 'Cancel', kind: 'reject_once' }] } })
+    }
     if (behaviour.permission) {
       return send({ id: 'perm-1', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 't1', title: 'Run ls', kind: 'execute', rawInput: { command: 'ls' } }, options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }] } })
     }
@@ -35,7 +71,7 @@ const handlers = {
     if (behaviour.echoLog) { chunk(sessionId, JSON.stringify(log)); return send({ id, result: { stopReason: 'end_turn' } }) }
     for (const body of behaviour.updates || []) update(sessionId, body)
     chunk(sessionId, 'hello')
-    send({ id, result: { stopReason: 'end_turn' } })
+    send({ id, result: { stopReason: 'end_turn', ...(behaviour.usage ? { usage: behaviour.usage } : {}) } })
   },
   'session/cancel': () => {
     if (!behaviour.ignoreCancel) send({ id: promptId, result: { stopReason: 'cancelled' } })
@@ -43,6 +79,7 @@ const handlers = {
   '_session/steering': (id, params) => {
     send({ id, result: { outcome: 'injected' } })
     chunk(sessionId, `steered:${params.prompt[0].text}:${params._meta.steering.idleBehavior}`)
+    for (const block of params.prompt.slice(1)) chunk(sessionId, `block:${block.text}`)
     send({ id: promptId, result: { stopReason: 'end_turn' } })
   },
 }

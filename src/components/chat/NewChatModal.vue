@@ -56,6 +56,20 @@
           </div>
         </section>
 
+        <section class="np-section">
+          <div class="np-working-path-row">
+            <label for="new-chat-working-path" class="np-section-title">{{ t('chats.workingFolder') }} <span class="np-section-hint">{{ t('chats.workingFolderOptional') }}</span></label>
+            <input id="new-chat-working-path" :value="newChatWorkingPath" class="newchat-name-input" type="text" :placeholder="t('chats.workingFolderNone')" @input="emit('update:newChatWorkingPath', $event.target.value)" />
+            <AppTooltip :text="t('common.selectFolder')">
+              <AppButton variant="primary" size="icon" :aria-label="t('common.selectFolder')" @click="pickWorkingFolder">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              </AppButton>
+            </AppTooltip>
+          </div>
+          <p v-if="workingPathRequired" class="np-working-path-note">{{ t('chats.workingFolderRequired') }}</p>
+          <p v-if="workingPathError" role="alert" class="np-working-path-error">{{ workingPathError }}</p>
+        </section>
+
         <!-- ── User Persona section ──────────────────────────────── -->
         <section class="np-section">
           <header class="np-section-header">
@@ -216,16 +230,16 @@
                   />
                 </div>
               </div>
-              <template v-for="cat in agentsStore.systemCategories" :key="cat.id">
-                <div class="np-cat-group" v-if="agentsInSystemCat(cat.id).length > 0">
+              <template v-for="group in systemGroups" :key="group.id">
+                <div class="np-cat-group">
                   <div class="np-cat-group-header">
-                    <span v-if="cat.emoji" class="np-cat-group-emoji">{{ cat.emoji }}</span>
-                    <span class="np-cat-group-name">{{ cat.name }}</span>
-                    <span class="np-cat-group-count">{{ agentsInSystemCat(cat.id).length }}</span>
+                    <span v-if="group.emoji" class="np-cat-group-emoji">{{ group.emoji }}</span>
+                    <span class="np-cat-group-name">{{ group.name }}</span>
+                    <span class="np-cat-group-count">{{ group.agents.length }}</span>
                   </div>
                   <div class="np-agent-grid np-agent-grid--in-group">
                     <AgentCardItem
-                      v-for="p in agentsInSystemCat(cat.id)"
+                      v-for="p in group.agents"
                       :key="p.id"
                       :agent="p"
                       :selected="newChatAgentIds.includes(p.id)"
@@ -236,23 +250,6 @@
                   </div>
                 </div>
               </template>
-              <div class="np-cat-group" v-if="uncategorizedSystemAgents.length > 0">
-                <div class="np-cat-group-header">
-                  <span class="np-cat-group-name">{{ t('agents.uncategorized') }}</span>
-                  <span class="np-cat-group-count">{{ uncategorizedSystemAgents.length }}</span>
-                </div>
-                <div class="np-agent-grid np-agent-grid--in-group">
-                  <AgentCardItem
-                    v-for="p in uncategorizedSystemAgents"
-                    :key="p.id"
-                    :agent="p"
-                    :selected="newChatAgentIds.includes(p.id)"
-                    :show-default="p.id === defaultSystemAgentId"
-                    kind="system"
-                    @click="emit('toggle-new-chat-agent', p.id)"
-                  />
-                </div>
-              </div>
             </div>
             <div v-else class="np-empty">{{ t('agents.noSystemAgents', 'No system agents yet') }}</div>
           </template>
@@ -303,6 +300,7 @@
 <script setup>
 import { defineComponent, ref, computed, h } from 'vue'
 import AppButton from '../common/AppButton.vue'
+import AppTooltip from '../common/AppTooltip.vue'
 import EmojiPicker from '../agents/EmojiPicker.vue'
 import { useI18n } from '../../i18n/useI18n'
 import { useChatsStore } from '../../stores/chats'
@@ -328,6 +326,9 @@ const props = defineProps({
   newChatUserCategoryId: { type: String, default: '__all__' },
   newChatFolderTreeExpanded: { type: Object, default: () => new Set() },
   newChatMode: { type: String, default: 'productivity' },
+  newChatWorkingPath: { type: String, default: '' },
+  workingPathRequired: Boolean,
+  workingPathError: { type: String, default: '' },
   filteredNewChatAgents: { type: Array, default: () => [] },
   filteredNewChatUsers: { type: Array, default: () => [] },
   activeNewChatUserAgent: { type: Object, default: null },
@@ -355,6 +356,7 @@ const emit = defineEmits([
   'remove-new-chat-system-agent',
   'on-new-chat-icon-select',
   'update:newChatMode',
+  'update:newChatWorkingPath',
 ])
 
 const newChatNameInputRef = ref(null)
@@ -365,6 +367,7 @@ function isUserSelected(agentId) {
 }
 
 const defaultSystemAgentId = computed(() => agentsStore.defaultSystemAgent?.id || null)
+const pinnedSystemAgentId = computed(() => props.sortedSystemAgents.some(a => a.id === '__default_system__') ? '__default_system__' : defaultSystemAgentId.value)
 const defaultUserAgentId = computed(() => agentsStore.defaultUserAgent?.id || null)
 
 // ── Grouping helpers — operate on the already-sorted/typed arrays from props ──
@@ -376,11 +379,9 @@ function agentsInUserCat(catId) {
     Array.isArray(a.categoryIds) && a.categoryIds.includes(catId)
   )
 }
-function agentsInSystemCat(catId) {
-  return props.sortedSystemAgents.filter(a =>
-    a.id !== defaultSystemAgentId.value &&
-    Array.isArray(a.categoryIds) && a.categoryIds.includes(catId)
-  )
+async function pickWorkingFolder() {
+  const folder = await window.electronAPI?.obsidian?.pickFolder?.()
+  if (folder) emit('update:newChatWorkingPath', folder)
 }
 const uncategorizedUserAgents = computed(() =>
   props.sortedUserAgents.filter(a =>
@@ -390,15 +391,21 @@ const uncategorizedUserAgents = computed(() =>
 )
 const uncategorizedSystemAgents = computed(() =>
   props.sortedSystemAgents.filter(a =>
-    a.id !== defaultSystemAgentId.value &&
+    a.id !== pinnedSystemAgentId.value &&
     (!Array.isArray(a.categoryIds) || a.categoryIds.length === 0)
   )
 )
+const systemGroups = computed(() => {
+  const sortAgents = agents => [...agents].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+  const groups = (agentsStore.systemCategories || []).map(cat => ({ ...cat, agents: sortAgents(props.sortedSystemAgents.filter(a => a.id !== pinnedSystemAgentId.value && a.categoryIds?.includes(cat.id))) }))
+  groups.push({ id: '__uncategorized__', name: t('agents.uncategorized'), agents: sortAgents(uncategorizedSystemAgents.value) })
+  return groups.filter(group => group.agents.length).sort((a, b) => (Number(b.agents[0].createdAt) || 0) - (Number(a.agents[0].createdAt) || 0))
+})
 const defaultUserAgent = computed(() =>
   props.sortedUserAgents.find(a => a.id === defaultUserAgentId.value) || null
 )
 const defaultSystemAgent = computed(() =>
-  props.sortedSystemAgents.find(a => a.id === defaultSystemAgentId.value) || null
+  props.sortedSystemAgents.find(a => a.id === pinnedSystemAgentId.value) || null
 )
 
 // ── FolderTreeItem — recursive folder picker for new chat modal ──
@@ -533,6 +540,11 @@ const FolderTreeItem = defineComponent({
   border-radius: 0.75rem;
   padding: 0.75rem;
 }
+.np-working-path-row { display: flex; align-items: center; gap: 0.625rem; }
+.np-working-path-row label { flex-shrink: 0; }
+.np-working-path-row .newchat-name-input { height: 2.25rem; font-size: var(--fs-caption); }
+.np-working-path-note, .np-working-path-error { margin: 0; font-size: var(--fs-small); color: var(--text-muted); }
+.np-working-path-error { color: var(--color-danger, #EF4444); }
 .np-section-header {
   display: flex;
   align-items: center;

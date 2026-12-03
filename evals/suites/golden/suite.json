@@ -8,7 +8,8 @@
     "history": "golden-history",
     "group": "golden-group",
     "agentic": "golden-agentic",
-    "entrypoints": "golden-entrypoints"
+    "entrypoints": "golden-entrypoints",
+    "external": "golden-external"
   },
   "groups": [
     {
@@ -34,6 +35,10 @@
     {
       "id": "golden-entrypoints",
       "name": "Entry points"
+    },
+    {
+      "id": "golden-external",
+      "name": "External agents"
     }
   ],
   "dimensions": [

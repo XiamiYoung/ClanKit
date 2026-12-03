@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { rowToAgent, agentToRow, serializeIds, deserializeIds, PRUNE_COLUMN } from '../AgentStore.js'
 
+it('round trips external agent options without changing their default', () => {
+  const row = agentToRow({ id: 'a', type: 'system', name: 'A', externalOptions: { sendAgentDefinition: false } })
+  expect(rowToAgent(row).externalOptions).toEqual({ sendAgentDefinition: false })
+  expect(rowToAgent({ ...row, external_options: null }).externalOptions).toEqual({})
+})
+
 describe('serializeIds', () => {
   it('converts arrays to JSON strings', () => {
     expect(serializeIds(['a', 'b'])).toBe('["a","b"]')

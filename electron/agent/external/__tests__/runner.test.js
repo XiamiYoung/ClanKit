@@ -7,6 +7,7 @@ const require = createRequire(import.meta.url)
 const { createAcpClient } = require('../acpClient')
 const external = require('../index')
 const runnerModule = require('../runner')
+const nativeSources = require('../nativeSources')
 
 const fake = path.join(__dirname, 'fakeAcpAgent.js')
 const spec = behaviour => ({ command: process.execPath, args: [fake], env: { ...process.env, FAKE_ACP: JSON.stringify(behaviour) } })
@@ -45,6 +46,210 @@ describe('ACP client', () => {
 })
 
 describe('external runner', () => {
+  it.each(['codex', 'claude-code'])('forwards %s retry warnings to the chat', async backend => {
+    const update = { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { sessionFailure: { severity: 'warning', title: 'Retrying', details: 'Service busy' } } } } }
+    const { runner, chunks } = make({ updates: [update] }, { backend })
+    try {
+      await runner.open()
+      await runner.prompt('hello')
+      expect(chunks).toContainEqual({ type: 'external_status', title: 'Retrying', details: 'Service busy' })
+    } finally { await runner.dispose() }
+  })
+  it.each([
+    ['codex', { inputTokens: 60, cachedReadTokens: 40, outputTokens: 12 }, 60, 40],
+    ['claude-code', { inputTokens: 60, cachedReadTokens: 40, cachedWriteTokens: 5, outputTokens: 12 }, 60, 40],
+  ])('reports context and per-turn token usage for %s', async (backend, usage, input, cache) => {
+    const { runner, chunks } = make({ updates: [{ sessionUpdate: 'usage_update', used: 120, size: 1000 }], usage }, { backend })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(chunks.filter(chunk => chunk.type === 'context_update').at(-1)?.metrics).toMatchObject({
+      inputTokens: input, cacheReadInputTokens: cache, outputTokens: 12,
+      effectiveInputTokens: 120, maxTokens: 1000, percentage: 12,
+    })
+  })
+
+  it('reports context occupancy without inventing unavailable output usage', async () => {
+    const { runner, chunks } = make({ updates: [{ sessionUpdate: 'usage_update', used: 90, size: 1000 }] })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const metrics = chunks.filter(chunk => chunk.type === 'context_update').at(-1)?.metrics
+    expect(metrics).toMatchObject({ effectiveInputTokens: 90, maxTokens: 1000 })
+    expect(metrics.outputTokens).toBeUndefined()
+  })
+  it('isolates native configuration for a restricted tool task', async () => {
+    const tool = { name: 'aidoc_wiki', inputSchema: { type: 'object' }, execute: vi.fn() }
+    const { runner, text } = make({ echoLog: true, bridge: true }, { backend: 'claude-code', restrictedTask: true, bridgeTools: [tool] })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const session = JSON.parse(text()).find(([method]) => method === 'session/new')[1]
+    expect(session._meta.claudeCode.options).toMatchObject({ tools: [], settingSources: [], strictMcpConfig: true, skills: [], plugins: [], disableAllHooks: true, persistSession: false, allowedTools: ['mcp__clankit__aidoc_wiki'] })
+  })
+  it('runs a restricted Codex task read-only with native sources off', async () => {
+    vi.spyOn(nativeSources.deps, 'codexServers').mockResolvedValue([])
+    const { runner, text } = make({ echoLog: true, mcpList: 'No MCP servers are configured.' }, { restrictedTask: true })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const log = JSON.parse(text())
+    expect(log.find(([method]) => method === 'session/set_config_option')[1]).toMatchObject({ configId: 'mode', value: 'read-only' })
+    expect(log.find(([method]) => method === 'session/new')[1]._meta).toBeUndefined()
+  })
+  it.each([
+    ['its own tool', { server: 'clankit_tools', tool: 'wiki_note' }, '"optionId":"allow_once"'],
+    ['another server', { server: 'other', tool: 'wiki_note' }, '"outcome":"cancelled"'],
+    ['an unlisted tool', { server: 'clankit_tools', tool: 'other' }, '"outcome":"cancelled"'],
+  ])('answers a restricted Codex task asking to use %s', async (_name, taskApproval, expected) => {
+    vi.spyOn(nativeSources.deps, 'codexServers').mockResolvedValue([])
+    const tool = { name: 'wiki_note', inputSchema: { type: 'object' }, execute: vi.fn() }
+    const { runner, text, chunks } = make({ stdioBridge: true, taskApproval, mcpList: 'No MCP servers are configured.' }, { restrictedTask: true, bridgeTools: [tool] })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(text()).toContain(expected)
+    expect(chunks.some(chunk => chunk.type === 'permission_request')).toBe(false)
+  })
+  it('disables native MCP only for the selected Claude Code session', async () => {
+    const { runner, text } = make({ echoLog: true }, { backend: 'claude-code', nativeMcp: false })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const call = JSON.parse(text()).find(([method]) => method === 'session/new')
+    expect(call[1]._meta.claudeCode.options.strictMcpConfig).toBe(true)
+  })
+  const disabledList = '**MCP servers:** 2 (1 connected, 1 disabled)\n\n**Connected**\n- `clankit_assigned`\n\n**Disabled:** `local`'
+  const stubServers = () => vi.spyOn(nativeSources.deps, 'codexServers').mockResolvedValue([{ name: 'local', transport: { type: 'stdio', command: 'node', args: [] } }])
+
+  it('disables native MCP for one Codex session and confirms it took effect', async () => {
+    stubServers()
+    const mcpServers = [{ name: 'clankit_assigned', command: 'node', args: [], env: [] }]
+    const { runner, text } = make({ mcpList: disabledList, echoConfig: true }, { nativeMcp: false, mcpServers })
+    await runner.open()
+    expect(text()).toBe('')
+    await runner.prompt('hi', [])
+    expect(JSON.parse(text())).toEqual({ features: { apps: false }, mcp_servers: { local: { command: 'node', args: [], enabled: false } } })
+  })
+  it('stops when a native Codex server stays on', async () => {
+    stubServers()
+    const { runner } = make({ mcpList: '**MCP servers:** 1 (1 connected)\n\n**Connected**\n- `plugin_server`' }, { nativeMcp: false })
+    await expect(runner.open()).rejects.toMatchObject({ code: 'native_mcp_unsupported' })
+  })
+  it('disables native Codex skills without checking MCP', async () => {
+    const { runner, text } = make({ echoConfig: true }, { nativeSkills: false })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(JSON.parse(text())).toEqual({ skills: { include_instructions: false, bundled: { enabled: false } } })
+  })
+  it('disables the native skill tool for a Claude Code session', async () => {
+    const { runner, text } = make({ echoLog: true }, { backend: 'claude-code', nativeSkills: false })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const call = JSON.parse(text()).find(([method]) => method === 'session/new')
+    expect(call[1]._meta.claudeCode.options).toEqual({ disallowedTools: ['Skill'] })
+  })
+  it('returns the reply of a local command without showing it', async () => {
+    const { runner, chunks } = make({ mcpList: 'No MCP servers are configured.' })
+    await runner.open()
+    await expect(runner.listing('/mcp')).resolves.toBe('No MCP servers are configured.')
+    expect(chunks).toEqual([])
+  })
+  it('hands over the commands the tool announces during discovery', async () => {
+    const onCommands = vi.fn()
+    const { runner } = make({ commands: [{ name: 'review' }] }, { backend: 'claude-code', discovery: true, onCommands })
+    await runner.open()
+    await vi.waitFor(() => expect(onCommands).toHaveBeenCalledWith([{ name: 'review' }]))
+  })
+  it('passes assigned MCP server settings to the external session', async () => {
+    const mcpServers = [{ name: 'clankit_assigned', command: 'node', args: ['server.js'], env: [] }]
+    const { runner, text } = make({ echoLog: true }, { mcpServers })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const call = JSON.parse(text()).find(([method]) => method === 'session/new')
+    expect(call[1].mcpServers).toEqual(mcpServers)
+  })
+  it('redacts assigned MCP credentials from streamed updates', async () => {
+    const mcpServers = [{ name: 'clankit_assigned', command: 'node', args: [], env: [{ name: 'TOKEN', value: 'private-token' }] }]
+    const updates = [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'value private-token' } }]
+    const { runner, text } = make({ updates }, { mcpServers })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(text()).not.toContain('private-token')
+    expect(text()).toContain('[redacted]')
+  })
+  it('redacts MCP credentials that span multiple text chunks', async () => {
+    const mcpServers = [{ name: 'clankit_assigned', command: 'node', args: [], env: [{ name: 'TOKEN', value: 'private-token' }] }]
+    const updates = ['value pri', 'vate-', 'token done'].map(text => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }))
+    const { runner, text } = make({ updates }, { mcpServers })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(text()).not.toContain('private-token')
+    expect(text()).toContain('[redacted]')
+  })
+  it('preserves chunk protocol types when an MCP credential equals a protocol value', async () => {
+    const mcpServers = [{ name: 'clankit_assigned', command: 'node', args: [], env: [{ name: 'TOKEN', value: 'text' }] }]
+    const { runner, chunks } = make({}, { mcpServers })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(chunks.some(chunk => chunk.type === 'text')).toBe(true)
+  })
+  it('serves assigned MCP tools over the agent connection', async () => {
+    const tool = { name: 'manage_mcp', description: 'Manage', inputSchema: { type: 'object' }, execute: vi.fn() }
+    const { runner, text } = make({ bridge: true }, { backend: 'claude-code', bridgeTools: [tool] })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(text()).toContain('manage_mcp')
+    expect(tool.execute).not.toHaveBeenCalled()
+  })
+  it('reports a bridge startup failure instead of silently continuing', async () => {
+    const tool = { name: 'manage_mcp', inputSchema: { type: 'object' }, execute: vi.fn() }
+    const { runner } = make({ bridge: true, bridgeStartupFails: true }, { backend: 'claude-code', bridgeTools: [tool] })
+    await expect(runner.open()).rejects.toMatchObject({ code: 'bridge_failed' })
+  })
+  it('requires approval for MCP writes and never includes secrets in the approval', async () => {
+    const tool = { name: 'manage_mcp', inputSchema: { type: 'object' }, execute: vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'done' }] }) }
+    const { runner, chunks, until } = make({ bridge: true, bridgeCall: true }, { backend: 'claude-code', bridgeTools: [tool] })
+    await runner.open()
+    const pending = runner.prompt('hi', [])
+    await until(chunk => chunk.type === 'permission_request')
+    const permission = chunks.find(chunk => chunk.type === 'permission_request')
+    expect(JSON.stringify(permission)).not.toContain('private')
+    expect(tool.execute).not.toHaveBeenCalled()
+    runner.resolvePermission(permission.blockId, 'allow')
+    await pending
+    expect(tool.execute).toHaveBeenCalledOnce()
+  })
+  it('honors the chat permission mode for bridge writes', async () => {
+    const tool = { name: 'manage_mcp', inputSchema: { type: 'object' }, execute: vi.fn().mockResolvedValue({ content: [] }) }
+    const { runner, chunks } = make({ bridge: true, bridgeCall: true }, { backend: 'claude-code', bridgeTools: [tool], bridgePermission: { chatMode: 'all_permissions' } })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(chunks.some(chunk => chunk.type === 'permission_request')).toBe(false)
+    expect(tool.execute).toHaveBeenCalledOnce()
+  })
+  it('cancels a pending bridge approval without executing the tool', async () => {
+    const tool = { name: 'manage_mcp', inputSchema: { type: 'object' }, execute: vi.fn() }
+    const { runner, until } = make({ bridge: true, bridgeCall: true }, { backend: 'claude-code', bridgeTools: [tool] })
+    await runner.open()
+    const pending = runner.prompt('hi', [])
+    await until(chunk => chunk.type === 'permission_request')
+    runner.stop()
+    await pending
+    expect(tool.execute).not.toHaveBeenCalled()
+  })
+  it('honors adapter cancellation while bridge approval is pending', async () => {
+    const tool = { name: 'manage_mcp', inputSchema: { type: 'object' }, execute: vi.fn() }
+    const { runner, until, chunks } = make({ bridge: true, bridgeCall: true, bridgeCancel: true }, { backend: 'claude-code', bridgeTools: [tool] })
+    await runner.open()
+    const pending = runner.prompt('hi', [])
+    await until(chunk => chunk.type === 'permission_request')
+    await pending
+    const permission = chunks.find(chunk => chunk.type === 'permission_request')
+    expect(runner.isAwaitingPermission(permission.blockId)).toBe(false)
+    expect(tool.execute).not.toHaveBeenCalled()
+  })
+  it('passes the member definition to ACP when opening a session', async () => {
+    const { runner, text } = make({ echoLog: true }, { systemPrompt: 'Member definition' })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const call = JSON.parse(text()).find(([method]) => method === 'session/new')
+    expect(call[1].systemPrompt).toEqual({ mode: 'append', content: [{ type: 'text', text: 'Member definition' }] })
+  })
   it('maps message chunks to text', async () => {
     const { runner, text } = make()
     await expect(runner.open()).resolves.toEqual({ sessionId: 'new-session', resumed: false })
@@ -61,7 +266,39 @@ describe('external runner', () => {
 
   it('falls back to a new session when load fails', async () => {
     const { runner } = make({ loadFails: true }, { sessionId: 'gone' })
-    await expect(runner.open()).resolves.toEqual({ sessionId: 'new-session', resumed: false })
+    await expect(runner.open()).resolves.toEqual({ sessionId: 'new-session', resumed: false, resumeError: 'Session not found' })
+  })
+
+  it('does not create a new session when resume is required', async () => {
+    const { runner } = make({ loadFails: true }, { sessionId: 'gone', requireResume: true })
+    await expect(runner.open()).rejects.toBeTruthy()
+    const missing = make({}, { requireResume: true }).runner
+    await expect(missing.open()).rejects.toMatchObject({ code: 'no_session' })
+  })
+
+  it('starts nothing in place of a session another program holds', async () => {
+    const { runner } = make({ loadInUse: true }, { sessionId: 'old' })
+    await expect(runner.open()).rejects.toMatchObject({ code: 'session_in_use', message: expect.stringContaining('active writer') })
+  })
+
+  it('runs a Codex chat with the permissions of the user\'s Codex configuration', async () => {
+    const read = vi.spyOn(runnerModule.deps, 'codexMode').mockResolvedValue('agent-full-access')
+    const { runner, text } = make({ echoLog: true }, { followNativeMode: true })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(JSON.parse(text()).find(([method]) => method === 'session/set_config_option')[1]).toMatchObject({ configId: 'mode', value: 'agent-full-access' })
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['a restricted task', { followNativeMode: true, restrictedTask: true }],
+    ['a probe', {}],
+  ])('does not read the Codex permissions for %s', async (_name, options) => {
+    vi.spyOn(nativeSources.deps, 'codexServers').mockResolvedValue([])
+    const read = vi.spyOn(runnerModule.deps, 'codexMode').mockResolvedValue('agent-full-access')
+    const { runner } = make({ mcpList: 'No MCP servers are configured.' }, options)
+    await runner.open()
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('sets mode and model on the session', async () => {
@@ -144,6 +381,17 @@ describe('external runner', () => {
     expect(text()).toContain('steered:also this:promptRequired')
   })
 
+  it('steer sends attached files with the message', async () => {
+    const { runner, text, until } = make({ hang: true })
+    await runner.open()
+    const turn = runner.prompt('hi', [])
+    await until(chunk => chunk.type === 'text')
+    await runner.steer('see this', [{ type: 'text', name: 'a.txt', content: 'file-body' }])
+    await turn
+    expect(text()).toContain('block:--- Attached file: a.txt ---')
+    expect(text()).toContain('file-body')
+  })
+
   it('steer without a running turn reports no_turn', async () => {
     const { runner } = make()
     await runner.open()
@@ -169,10 +417,83 @@ describe('external runner', () => {
     expect(methods).not.toContain('session/set_config_option')
   })
 
+  it('keeps the description of a model the tool describes', () => {
+    const listed = runnerModule.optionList([{ id: 'model', options: [{ value: 'default', name: 'Default', description: 'Opus 5.5' }] }], 'model')
+    expect(listed).toEqual([{ id: 'default', name: 'Default', description: 'Opus 5.5' }])
+  })
+
+  it('asks Claude Code for readable thoughts unless the user set the display', () => {
+    const { thinkingEnv } = runnerModule
+    expect(thinkingEnv('claude-code', {})).toEqual({ CLAUDE_CODE_THINKING_DISPLAY: 'summarized' })
+    expect(thinkingEnv('claude-code', { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' })).toEqual({})
+    expect(thinkingEnv('codex', {})).toEqual({})
+  })
+
   it('probes modes and models without sending a prompt', async () => {
     vi.spyOn(runnerModule.deps, 'launchSpec').mockImplementation(() => spec({}))
     await expect(external.probeBackend({ backend: 'codex', cwd: os.tmpdir(), config: {} })).resolves.toEqual({
       modes: [{ id: 'agent', name: 'Agent' }], models: [{ id: 'small', name: 'Small' }],
     })
+  })
+})
+
+describe('Codex tool bridge', () => {
+  const tool = (execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'created' }] }))) => ({
+    name: 'manage_mcp', description: 'Manage', inputSchema: { type: 'object' }, execute,
+  })
+
+  it('gives Codex a stdio server of its own and asks before a write', async () => {
+    const assigned = tool()
+    const { runner, chunks, until, text } = make({ stdioBridge: true, bridgeCall: true }, { bridgeTools: [assigned] })
+    await runner.open()
+    const turn = runner.prompt('hi', [])
+    await until(chunk => chunk.type === 'permission_request')
+    expect(assigned.execute).not.toHaveBeenCalled()
+    runner.resolvePermission(chunks.find(chunk => chunk.type === 'permission_request').blockId, 'allow')
+    await turn
+    expect(assigned.execute).toHaveBeenCalledOnce()
+    expect(text()).toContain('created')
+  })
+
+  it('stopping ends a pending approval and the bridge without running the tool', async () => {
+    const assigned = tool()
+    const { runner, until } = make({ stdioBridge: true, bridgeCall: true }, { bridgeTools: [assigned] })
+    await runner.open()
+    const turn = runner.prompt('hi', [])
+    await until(chunk => chunk.type === 'permission_request')
+    runner.stop()
+    await turn
+    expect(assigned.execute).not.toHaveBeenCalled()
+  })
+
+  it('never shows the bridge token in the reply', async () => {
+    const { runner, text } = make({ stdioBridge: true, leakToken: true }, { bridgeTools: [tool()] })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(text()).toBe('token [redacted]')
+  })
+
+  it('redacts the credentials of assigned tools', async () => {
+    const { runner, text } = make({ stdioBridge: true, leakText: 'key tool-secret-123' }, { bridgeTools: [tool()], secretSources: [{ headers: [{ name: 'X-Api-Key', value: 'tool-secret-123' }] }] })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(text()).toBe('key [redacted]')
+  })
+
+  it('fails when Codex never reads the tool list', async () => {
+    runnerModule.deps.bridgeStartMs = 50
+    try {
+      const { runner } = make({ stdioBridge: true, skipBridge: true }, { bridgeTools: [tool()] })
+      await expect(runner.open()).rejects.toMatchObject({ code: 'bridge_failed' })
+    } finally {
+      runnerModule.deps.bridgeStartMs = 30000
+    }
+  })
+
+  it('opens no bridge for a member without ClanKit tools', async () => {
+    const { runner, text } = make({ echoLog: true })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(JSON.parse(text()).find(([method]) => method === 'session/new')[1].mcpServers).toEqual([])
   })
 })

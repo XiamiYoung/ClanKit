@@ -7,6 +7,18 @@ import { useModelsStore } from '../models'
 describe('external providers in the stores', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
+  it('fills in limits and prices as soon as the tool lists its models', async () => {
+    window.electronAPI = {
+      external: { probe: vi.fn().mockResolvedValue({ success: true, modes: [], models: [{ id: 'opus', name: 'Opus 5.5' }] }) },
+      enrichModelsFromCatalog: vi.fn(async ({ providerType, models }) => ({ success: true, models: models.map(model => ({ ...model, context_length: 1000, from: providerType })) })),
+      saveModelCache: vi.fn(),
+    }
+    const provider = useConfigStore().addProvider('claude_code')
+    const models = useModelsStore()
+    await models.fetchModelsForProvider(provider.id)
+    expect(models.getModelsForProvider(provider.id)).toEqual([{ id: 'opus', name: 'Opus 5.5', context_length: 1000, from: 'claude_code' }])
+  })
+
   it('can back an agent without an API key, and lists the models the tool reports', async () => {
     window.electronAPI = {
       external: { probe: vi.fn().mockResolvedValue({ success: true, modes: [], models: [{ id: 'small', name: 'Small' }] }) },

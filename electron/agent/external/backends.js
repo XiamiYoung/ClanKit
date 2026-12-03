@@ -47,7 +47,8 @@ const isFile = file => { try { return fs.statSync(file).isFile() } catch { retur
 
 function findExecutable(backend, config, { env = process.env, homeDir = os.homedir(), platform = process.platform } = {}) {
   const configured = config?.providers?.find(provider => provider.type === backend.providerType)?.settings?.executablePath
-  if (configured) return isFile(configured) ? configured : null
+  // The setting is the folder that holds the program; the program's own path works too.
+  if (configured) return isFile(configured) ? configured : findIn(backend, [configured], platform)
 
   const pathDirs = (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean)
   // A desktop app does not always inherit the shell's PATH, so the usual install folders follow it.
@@ -56,6 +57,10 @@ function findExecutable(backend, config, { env = process.env, homeDir = os.homed
     : [path.join(homeDir, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']
   const dirs = [...pathDirs, ...extra.filter(Boolean)]
 
+  return findIn(backend, dirs, platform)
+}
+
+function findIn(backend, dirs, platform) {
   for (const dir of dirs) {
     const candidates = platform === 'win32'
       // Only real programs: the npm .cmd shims cannot be started without a shell.

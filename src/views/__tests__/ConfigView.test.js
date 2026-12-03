@@ -12,7 +12,7 @@ vi.mock('../../stores/config', () => ({
     config: {
       language: 'en',
       dataPath: '/mock/data/path',
-      providers: [{ id: 'p1', name: 'OpenAI', type: 'openai', apiKey: 'sk-xxx', baseURL: 'https://api.example.com' }, { id: 'p2', name: 'ChatGPT Plan', type: 'openai_chatgpt', apiKey: '', baseURL: 'https://api.example.com', settings: {} }],
+      providers: [{ id: 'p1', name: 'OpenAI', type: 'openai', apiKey: 'sk-xxx', baseURL: 'https://api.example.com' }, { id: 'p2', name: 'ChatGPT Plan', type: 'openai_chatgpt', apiKey: '', baseURL: 'https://api.example.com', settings: {} }, { id: 'cc', name: 'Claude Code', type: 'claude_code', settings: {} }],
       defaultProvider: 'p1',
       defaultModel: 'gpt-4',
     },
@@ -70,6 +70,11 @@ describe('ConfigView', () => {
     setActivePinia(createPinia())
   })
 
+  it('offers Claude Code as an instance-specific utility provider', () => {
+    const wrapper = shallowMount(ConfigView)
+    expect(wrapper.vm.utilityActiveProviderOptions).toContainEqual(expect.objectContaining({ id: 'cc' }))
+  })
+
   it('mounts without error', () => {
     const wrapper = shallowMount(ConfigView)
     expect(wrapper.exists()).toBe(true)
@@ -92,19 +97,41 @@ describe('ConfigView', () => {
     expect(wrapper.find('.config-content').exists()).toBe(true)
   })
 
-  it('separates subscription and external providers from API providers', async () => {
-    const wrapper = shallowMount(ConfigView, { global: { stubs: { teleport: true } } })
+  it('opens the add provider dialog on Subscription, with API key providers on the other tab', async () => {
+    const wrapper = shallowMount(ConfigView, { global: { stubs: { teleport: true, AppTooltip: { template: '<div><slot /></div>' } } } })
     wrapper.vm.activeTopTab = 'ai'
     wrapper.vm.activeSubTab = 'models'
-    wrapper.vm.showAddProviderModal = true
     await wrapper.vm.$nextTick()
+    wrapper.find('.models-add-btn').element.click(); await wrapper.vm.$nextTick()
+    wrapper.vm.selectProviderCategory('api'); await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain('Anthropic')
-    expect(wrapper.text()).not.toContain('Claude Code')
-    wrapper.vm.selectProviderCategory('subscription'); await wrapper.vm.$nextTick()
+    expect(wrapper.text()).not.toContain('Mistral')
+    expect(wrapper.text()).not.toContain('Groq')
+    expect(wrapper.find('.add-provider-modal').text()).not.toContain('Claude Code')
+    // Reopening starts on Subscription again.
+    wrapper.vm.showAddProviderModal = false; await wrapper.vm.$nextTick()
+    wrapper.find('.models-add-btn').element.click(); await wrapper.vm.$nextTick()
+    expect(wrapper.find('.provider-kind-tabs [aria-selected="true"]').text()).toBe('providerCategories.subscription')
     expect(wrapper.text()).toContain('Claude Code')
     expect(wrapper.text()).toContain('Codex')
-    expect(wrapper.text()).toContain('Claude subscription')
+    expect(wrapper.text()).toContain('ChatGPT subscription')
+    expect(wrapper.findAll('.ap-provider-name').map(item => item.text())).toEqual(['Claude Code', 'Codex', 'ChatGPT subscription'])
+    expect(wrapper.text()).toContain('providerCategories.claudeCodeNote')
+    expect(wrapper.text()).toContain('providerCategories.codexNote')
+    expect(wrapper.text()).not.toContain('Claude subscription')
     expect(wrapper.text()).not.toContain('Anthropic')
+  })
+
+  it('keeps each provider selection while switching categories', async () => {
+    const wrapper = shallowMount(ConfigView, { global: { stubs: { teleport: true } } })
+    wrapper.vm.openAddProviderModal()
+    wrapper.vm.selectAddProvider('codex')
+    wrapper.vm.selectProviderCategory('api')
+    wrapper.vm.selectAddProvider('openai_official')
+    wrapper.vm.selectProviderCategory('subscription')
+    expect(wrapper.vm.addProviderPreset).toBe('codex')
+    wrapper.vm.selectProviderCategory('api')
+    expect(wrapper.vm.addProviderPreset).toBe('openai_official')
   })
 
   it('offers no web search option for the ChatGPT plan provider', async () => {

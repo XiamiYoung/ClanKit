@@ -89,6 +89,17 @@ describe('AiDocGraph', () => {
     wrapper.unmount()
   })
 
+  it('registers the containment force before graph data and keeps it for replacements', async () => {
+    const wrapper = mountGraph({ nodes: [doc('a')], links: [] })
+    const registration = instance.d3Force.mock.calls.findIndex(([name, force]) => name === 'contain' && typeof force === 'function')
+    expect(registration).toBeGreaterThanOrEqual(0)
+    expect(instance.d3Force.mock.invocationCallOrder[registration]).toBeLessThan(instance.graphData.mock.invocationCallOrder[0])
+    await wrapper.setProps({ graph: { nodes: [doc('b')], links: [] } })
+    expect(instance.d3Force.mock.calls.filter(([name, force]) => name === 'contain' && typeof force === 'function')).toHaveLength(1)
+    expect(instance.graphData).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('puts a glow behind hub nodes only, beneath the labels', () => {
     const wrapper = mountGraph({ nodes: [doc('hub', { degree: 30 }), doc('leaf')], links: [] })
     const [hub, leaf] = buildObjects()

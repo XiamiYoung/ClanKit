@@ -4,6 +4,8 @@ import { shallowMount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
+const mockSystemCategories = []
+
 vi.mock('../../../stores/chats', () => ({
   useChatsStore: () => ({
     chats: [],
@@ -15,7 +17,7 @@ vi.mock('../../../stores/agents', () => ({
     agents: [],
     systemAgents: [{ id: 'a1', name: 'Agent1' }],
     userAgents: [],
-    systemCategories: [],
+    systemCategories: mockSystemCategories,
     userCategories: [],
     defaultSystemAgent: { id: 'sys1', name: 'Assistant' },
     defaultUserAgent: { id: 'usr1', name: 'User' },
@@ -66,6 +68,7 @@ function mountModal(props = {}) {
     global: {
       stubs: {
         AppButton: { template: '<button><slot /></button>' },
+        AppTooltip: { template: '<span><slot /></span>' },
         EmojiPicker: true,
       },
     },
@@ -74,9 +77,35 @@ function mountModal(props = {}) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  mockSystemCategories.length = 0
 })
 
 describe('NewChatModal', () => {
+  it('orders system categories by their newest member with the default first', () => {
+    mockSystemCategories.push({ id: 'coding', name: 'Coding' }, { id: 'writing', name: 'Writing' })
+    const wrapper = mountModal({ sortedSystemAgents: [
+      { id: 'sys1', name: 'Clank', isDefault: true },
+      { id: 'old', name: 'Old', categoryIds: ['coding'], createdAt: 1 },
+      { id: 'new', name: 'New', categoryIds: ['coding'], createdAt: 30 },
+      { id: 'writing', name: 'Writer', categoryIds: ['writing'], createdAt: 10 },
+      { id: 'unassigned', name: 'Unassigned', categoryIds: [], createdAt: 20 },
+    ] })
+    expect(wrapper.findAll('.np-cat-group-name').slice(-4).map(el => el.text())).toEqual(['common.default', 'Coding', 'agents.uncategorized', 'Writing'])
+    const coding = wrapper.findAll('.np-cat-group').find(el => el.text().includes('Coding'))
+    expect(coding.findAllComponents({ name: 'AgentCardItem' }).map(card => card.props('agent').id)).toEqual(['new', 'old'])
+  })
+
+  it('lets the user type or choose a working folder', async () => {
+    window.electronAPI.obsidian = { pickFolder: vi.fn().mockResolvedValue('D:/project') }
+    const wrapper = mountModal({ workingPathRequired: true })
+    const input = wrapper.find('#new-chat-working-path')
+    input.element.value = 'D:/typed'
+    input.element.dispatchEvent(new input.element.ownerDocument.defaultView.Event('input', { bubbles: true }))
+    wrapper.find('.np-working-path-row button').element.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(wrapper.emitted('update:newChatWorkingPath')).toEqual([['D:/typed'], ['D:/project']])
+    expect(wrapper.text()).toContain('chats.workingFolderRequired')
+  })
   it('renders when visible is true', () => {
     const wrapper = mountModal()
     expect(wrapper.find('.modal-dialog-backdrop').exists()).toBe(true)

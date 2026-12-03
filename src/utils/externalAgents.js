@@ -19,7 +19,13 @@ function toolOf(agent) {
 
 export const isExternalAgent = agent => !!toolOf(agent)
 
-/** "Claude Code / haiku" for an external agent, used where builtin agents show provider and model. */
+export function chatHasExternalAgent(chat, agentsStore) {
+  if (!chat) return false
+  const ids = chat.groupAgentIds?.length ? chat.groupAgentIds : [chat.systemAgentId || agentsStore.defaultSystemAgent?.id]
+  return ids.some(id => id && isExternalAgent(agentsStore.getAgentById(id)))
+}
+
+/** Show the external tool and an explicitly selected model, when present. */
 export const externalModelLabel = agent => [toolOf(agent)?.name, agent?.modelId].filter(Boolean).join(' / ')
 
 /** Whether none, some or all of these chat members are driven by an external tool. */

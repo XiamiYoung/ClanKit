@@ -6,7 +6,7 @@ const { normalizeAgents } = require('../agent/dataNormalizers')
 // Every other provider type — including user-defined ones like 'custom' —
 // is treated as OpenAI-compatible. This matches applyProviderCredsToConfig's
 // fall-through else branch.
-const NON_OPENAI_COMPATIBLE_PROVIDER_TYPES = new Set(['anthropic', 'google', 'claude_subscription'])
+const NON_OPENAI_COMPATIBLE_PROVIDER_TYPES = new Set(['anthropic', 'google'])
 
 function isOpenAICompatibleProvider(type) {
   if (!type) return false
@@ -26,7 +26,6 @@ function detectModelProviderType(modelId) {
 function resolveProviderCreds(cfg, providerType) {
   if (cfg.providers && Array.isArray(cfg.providers)) {
     const provider = cfg.providers.find(item => item.type === providerType || item.id === providerType)
-    if (provider?.type === 'claude_subscription') return { type: provider.type, model: provider.model || '', executablePath: provider.settings?.executablePath || '' }
     if (provider) return { apiKey: provider.apiKey || '', baseURL: provider.baseURL || '', model: provider.model || '', type: provider.type || providerType, effort: provider.settings?.effort || null, modelSettings: provider.modelSettings || {} }
   }
   const legacy = cfg[providerType]
@@ -40,7 +39,7 @@ function isProviderActive(cfg, providerType) {
       const matches = item.type === providerType || item.id === providerType
       if (!matches) return false
       // Ollama runs locally with no auth — apiKey is optional.
-      if (item.type === 'ollama' || item.type === 'claude_subscription') return true
+      if (item.type === 'ollama') return true
       return !!item.apiKey
     })
   }
@@ -50,14 +49,8 @@ function isProviderActive(cfg, providerType) {
 }
 
 function applyProviderCredsToConfig(cfg, providerType) {
-  const { apiKey, baseURL, type: resolvedType, effort: providerEffort, modelSettings, executablePath } = resolveProviderCreds(cfg, providerType)
+  const { apiKey, baseURL, type: resolvedType, effort: providerEffort, modelSettings } = resolveProviderCreds(cfg, providerType)
   providerType = resolvedType || providerType
-
-  if (providerType === 'claude_subscription') {
-    cfg.provider = { type: providerType, executablePath }
-    for (const field of ['apiKey', 'baseURL', 'openaiApiKey', 'openaiBaseURL', '_directAuth', '_resolvedProvider', 'defaultProvider']) delete cfg[field]
-    return
-  }
 
   // Always set cfg.provider so AgentLoop constructor can detect provider type
   cfg.provider = { type: providerType, apiKey, baseURL, model: cfg.customModel }
@@ -179,7 +172,6 @@ function validateLoopConfig(cfg) {
     || detectModelProviderType(cfg.customModel)
     || 'anthropic'
 
-  if (providerType === 'claude_subscription') return cfg.customModel ? null : 'Claude subscription is missing model'
   if (providerType === 'google') return null
 
   const isOpenAICompat = isOpenAICompatibleProvider(providerType)

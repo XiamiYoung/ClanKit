@@ -15,6 +15,11 @@ export function mergeContextMetrics(existing, incoming) {
   if (!incoming) return existing || null
   if (!existing) return { ...incoming }
 
+  // External agents may report context occupancy without per-turn token counts.
+  if (incoming.effectiveInputTokens != null && incoming.inputTokens == null && incoming.outputTokens == null) {
+    return { ...existing, ...incoming }
+  }
+
   const incomingEffectiveInput =
     (incoming.inputTokens || 0) +
     (incoming.cacheReadInputTokens || 0) +
