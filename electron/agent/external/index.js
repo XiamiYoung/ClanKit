@@ -19,7 +19,7 @@ async function probeBackend({ backend, cwd, config }) {
   const runner = createExternalRunner({ backend, cwd, config })
   try {
     await runner.open()
-    return runner.configOptions
+    return { ...runner.configOptions, models: await runner.describeModels() }
   } finally {
     await runner.dispose()
   }

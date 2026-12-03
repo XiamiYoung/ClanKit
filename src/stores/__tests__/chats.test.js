@@ -61,11 +61,11 @@ describe('chatsStore', () => {
     const send = chunk => receive({ chatId: chat.id, chunk })
     send({ type: 'agent_start', agentId: 'a1', agentName: 'One' })
     send({ type: 'agent_start', agentId: 'a2', agentName: 'Two' })
-    send({ type: 'context_update', agentId: 'a1', metrics: { inputTokens: 100, effectiveInputTokens: 150, outputTokens: 20 } })
+    send({ type: 'context_update', agentId: 'a1', metrics: { inputTokens: 90, cacheCreationInputTokens: 10, cacheReadInputTokens: 50, effectiveInputTokens: 150, outputTokens: 20 } })
     send({ type: 'context_update', agentId: 'a2', metrics: { inputTokens: 200, effectiveInputTokens: 250, outputTokens: 30 } })
     expect(chat.perAgentContextMetrics.a1.effectiveInputTokens).toBe(150)
     expect(chat.perAgentContextMetrics.a2.effectiveInputTokens).toBe(250)
-    expect(chat.messages.find(m => m.agentId === 'a1').tokenUsage).toEqual({ input: 100, output: 20 })
+    expect(chat.messages.find(m => m.agentId === 'a1').tokenUsage).toEqual({ input: 100, output: 20, cacheRead: 50, cacheWrite: 10, cacheComplete: true })
     expect(chat.messages.find(m => m.agentId === 'a2').tokenUsage).toEqual({ input: 200, output: 30 })
   })
 
@@ -613,6 +613,41 @@ describe('chatsStore', () => {
       await store.setChatSettings(chat.id, { useAiDoc: false })
       expect(chat.useAiDoc).toBe(false)
       expect(storage.saveChat).toHaveBeenCalled()
+    })
+
+    it('persists agent overrides independently for each chat', async () => {
+      const store = useChatsStore()
+      const first = await store.createChat('First')
+      const second = await store.createChat('Second')
+      const overrides = { agent1: { voiceId: 'voice1', requiredSkillIds: [] } }
+      await store.setChatSettings(first.id, { agentOverrides: overrides })
+      expect(first.agentOverrides).toEqual(overrides)
+      expect(second.agentOverrides).toBeUndefined()
+      expect(storage.saveChat).toHaveBeenCalledWith(expect.objectContaining({ id: first.id, agentOverrides: overrides }))
+      expect(storage.saveChatIndex).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ id: first.id, agentOverrides: overrides })]))
+    })
+
+    it('cloned chat keeps its own copy of the agent overrides', async () => {
+      const store = useChatsStore()
+      const chat = await store.createChat('T')
+      await store.setChatSettings(chat.id, { agentOverrides: { a: { externalOptions: { sendMemory: false } } } })
+      const clone = await store.createChatFromHistory(chat.id)
+      expect(clone.agentOverrides).toEqual(chat.agentOverrides)
+      expect(clone.agentOverrides).not.toBe(chat.agentOverrides)
+    })
+
+    it('sends what this chat overrides along with a minibar message', async () => {
+      const store = useChatsStore()
+      const chat = await store.createChat('T')
+      const agentOverrides = { a: { modelId: 'chat-model' } }
+      await store.setChatSettings(chat.id, { agentOverrides })
+      const original = window.electronAPI
+      const sendMessage = vi.fn().mockResolvedValue({})
+      window.electronAPI = { ...original, sendMessage }
+      try {
+        await store.sendMinibarMessage('hi', chat.id)
+        expect(sendMessage.mock.calls[0][0].targetChatMeta.agentOverrides).toEqual(agentOverrides)
+      } finally { window.electronAPI = original }
     })
 
     it('cloned chat copies useAiDoc', async () => {

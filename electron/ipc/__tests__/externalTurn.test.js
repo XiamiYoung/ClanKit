@@ -416,3 +416,32 @@ describe('evaluation external sessions', () => {
     } finally { deps.createRunner = original; fs.rmSync(dir, { recursive: true, force: true }) }
   })
 })
+
+describe('external file placement', () => {
+  it.each(['codex', 'claude-code'])('sends shared current rules to %s on new and resumed turns', async backend => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clank-placement-'))
+    const original = deps.createRunner
+    const runner = { open: vi.fn().mockResolvedValueOnce({ sessionId: 's', resumed: false }).mockResolvedValueOnce({ sessionId: 's', resumed: true }), prompt: vi.fn().mockResolvedValue({ stopReason: 'end_turn' }), dispose: vi.fn().mockResolvedValue() }
+    deps.createRunner = () => runner
+    const config = { artifactPath: path.join(dir, 'artifacts'), DoCPath: path.join(dir, 'docs') }
+    const chatMeta = { chatWorkingPath: dir, aiDocEnabled: true }
+    const run = { agentId: 'a', agentName: 'A', external: { backend }, roster: [], messages: [{ role: 'user', content: 'make a document', _messageId: 'm1' }] }
+    const args = { run, chatId: 'c', chatMeta, config, dataDir: dir, emit: vi.fn(), registry: { registerLoop: vi.fn(), unregisterLoop: vi.fn(), consumePendingStop: () => false, isChatCancelled: () => false } }
+    try {
+      expect((await runExternalMember(args)).success).toBe(true)
+      const first = runner.prompt.mock.calls[0][0]
+      const { buildFilePlacement } = require('../../agent/filePlacement')
+      expect(first).toContain(buildFilePlacement({ ...config, dataPath: dir, aiDocEnabled: true }))
+      expect(first).toContain(path.join(dir, 'docs', 'general'))
+      expect(first).toContain('NEVER write into kb_source/ or wiki/')
+      config.artifactPath = path.join(dir, 'new-artifacts')
+      chatMeta.aiDocEnabled = false
+      run.messages.push({ role: 'user', content: 'continue', _messageId: 'm2' })
+      expect((await runExternalMember(args)).success).toBe(true)
+      const second = runner.prompt.mock.calls[1][0]
+      expect(second).toContain(buildFilePlacement({ ...config, dataPath: dir, aiDocEnabled: false }))
+      expect(second).toContain(config.artifactPath)
+      expect(second).not.toContain('AI DOC PATH')
+    } finally { deps.createRunner = original; fs.rmSync(dir, { recursive: true, force: true }) }
+  })
+})

@@ -71,7 +71,8 @@ export function useVoiceRecording({ inputText, sendMessage } = {}) {
     const agentId = (chat.groupAgentIds?.length > 0 ? chat.groupAgentIds[0] : null)
       || chat.systemAgentId
       || agentsStore.defaultSystemAgent?.id
-    const agent = agentId ? agentsStore.getAgentById(agentId) : null
+    const defaultAgent = agentId ? agentsStore.getAgentById(agentId) : null
+    const agent = defaultAgent ? { ...defaultAgent, ...chat.agentOverrides?.[agentId] } : null
 
     // Resolve user agent
     const userAgentId = chat.userAgentId || agentsStore.defaultUserAgent?.id
@@ -469,12 +470,15 @@ export function useVoiceRecording({ inputText, sendMessage } = {}) {
   // Returns a Promise that resolves to a data URL for API/local TTS, or null for browser TTS.
   async function _fetchTTSAudio(text) {
     const vc = configStore.config.voiceCall || {}
+    const agentId = voiceStore.activeAgentId
+    const chat = chatsStore.chats.find(c => c.id === voiceStore.activeChatId)
+    const defaultAgent = agentsStore.getAgentById(agentId)
+    const agent = defaultAgent ? { ...defaultAgent, ...chat?.agentOverrides?.[agentId] } : null
 
     // Local TTS (Edge-TTS) — when voice mode is 'local'
     if (vc.mode === 'local' && window.electronAPI?.voice?.localTts) {
       try {
         // Per-agent voice overrides global default
-        const agent = agentsStore.getAgentById(voiceStore.activeAgentId)
         const edgeVoice = agent?.voiceId || vc.ttsVoice || vc.local?.ttsVoice || 'zh-CN-XiaoxiaoNeural'
         const result = await window.electronAPI.voice.localTts({
           text,
@@ -492,7 +496,6 @@ export function useVoiceRecording({ inputText, sendMessage } = {}) {
     const useOpenAITTS = (vc.ttsMode === 'openai' || vc.ttsMode === 'openai-hd') && vc.whisperApiKey
     if (!useOpenAITTS || !window.electronAPI?.voice?.tts) return null
     try {
-      const agent = agentsStore.getAgentById(voiceStore.activeAgentId)
       const voiceId = agent?.voiceId || 'alloy'
       const result = await window.electronAPI.voice.tts({
         text,

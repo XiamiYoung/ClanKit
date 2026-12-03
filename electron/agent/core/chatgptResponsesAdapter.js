@@ -22,6 +22,7 @@
     }
   }
   const result = { model: params.model, instructions: instructions.join('\n\n') || 'You are a helpful assistant.', input, store: false, stream: true, include: ['reasoning.encrypted_content'] }
+  if (params.reasoning_effort) result.reasoning = { effort: params.reasoning_effort }
   if (params.tools?.length) result.tools = [{ type: 'namespace', name: 'clankit', description: 'ClanKit tools.', tools: params.tools.map(t => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters, strict: false })) }]
   if (params.webSearch && params.tool_choice !== 'none') {
     result.tools = [...(result.tools || []), { type: 'web_search' }]
@@ -36,10 +37,10 @@ function outputItemKey(item) {
   return item.id || item
 }
 
-function createChatgptClient({ providerId, auth, createSdk = opts => new (require('openai'))(opts) }) {
+function createChatgptClient({ providerId, auth, effort = null, createSdk = opts => new (require('openai'))(opts) }) {
   async function create(params, options = {}) {
     const { accessToken, resource } = await auth.getAccess(providerId)
-    const stream = await createSdk({ apiKey: accessToken, baseURL: resource }).responses.create(toResponsesRequest(params), options)
+    const stream = await createSdk({ apiKey: accessToken, baseURL: resource }).responses.create(toResponsesRequest(effort ? { reasoning_effort: effort, ...params } : params), options)
     async function* convert() {
       const items = new Map()
       const emittedCalls = new Set()

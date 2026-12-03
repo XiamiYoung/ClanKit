@@ -457,6 +457,21 @@ function lookupModelCatalog(modelId, providerType, dataDir) {
   return empty
 }
 
+/** Strict, provider-specific catalog lookup for cost estimates. No fuzzy or family matches. */
+function lookupExactModelPricing(modelId, providerType, dataDir) {
+  if (!modelId || !providerType) return null
+  const provider = ({ codex: 'openai', claude_code: 'anthropic', openrouter: 'openrouter', ...PROVIDER_TO_LITELLM })[providerType]
+  if (!provider) return null
+  const id = String(modelId).toLowerCase()
+  const { exact } = _getCatalog(dataDir)
+  const candidates = [id.startsWith(provider + '/') ? id : `${provider}/${id}`, id]
+  for (const key of candidates) {
+    const meta = exact.get(key)?.meta
+    if (meta?.litellm_provider === provider) return meta
+  }
+  return null
+}
+
 // Claude Code lists aliases such as "opus"; the version they stand for is only in the label.
 const CLAUDE_ALIAS = /^(default|opus|sonnet|haiku|fable)(\[1m\])?$/
 const CLAUDE_VERSION = /\b(Opus|Sonnet|Haiku|Fable) (\d+)(?:\.(\d+))?/
@@ -538,6 +553,7 @@ module.exports = {
   lookupModelMaxOutputTokens,
   lookupModelMaxOutputTokensDetailed,
   lookupModelCatalog,
+  lookupExactModelPricing,
   enrichModelsFromCatalog,
   getAllDefaults,
   getAllChatModelEntries,

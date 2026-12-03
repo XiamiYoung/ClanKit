@@ -77,6 +77,9 @@ class ContextManager {
     this.outputTokens = 0
     this.cacheCreationInputTokens = 0
     this.cacheReadInputTokens = 0
+    this.cacheReadAvailable = false
+    this.cacheWriteAvailable = false
+    this.cacheTotalAvailable = false
     this.compactionCount = 0
     this.warnedBeforeClearing = false
   }
@@ -88,7 +91,33 @@ class ContextManager {
       this.outputTokens = response.usage.output_tokens || 0
       this.cacheCreationInputTokens = response.usage.cache_creation_input_tokens || 0
       this.cacheReadInputTokens     = response.usage.cache_read_input_tokens || 0
+      this.cacheReadAvailable = Number.isFinite(response.usage.cache_read_input_tokens)
+      this.cacheWriteAvailable = Number.isFinite(response.usage.cache_creation_input_tokens)
+      this.cacheTotalAvailable = this.cacheReadAvailable && this.cacheWriteAvailable
     }
+  }
+
+  clearCacheUsage() {
+    this.cacheReadInputTokens = 0
+    this.cacheCreationInputTokens = 0
+    this.cacheReadAvailable = false
+    this.cacheWriteAvailable = false
+    this.cacheTotalAvailable = false
+  }
+
+  /** OpenAI-compatible prompt_tokens includes any cached tokens. */
+  updateOpenAiUsage(usage) {
+    const total = usage?.prompt_tokens || 0
+    const details = usage?.prompt_tokens_details
+    const cached = details?.cached_tokens
+    const written = details?.cache_write_tokens
+    this.cacheReadAvailable = Number.isFinite(cached) && cached >= 0 && cached <= total
+    this.cacheReadInputTokens = this.cacheReadAvailable ? cached : 0
+    this.cacheWriteAvailable = Number.isFinite(written) && written >= 0 && written <= total - this.cacheReadInputTokens
+    this.cacheCreationInputTokens = this.cacheWriteAvailable ? written : 0
+    this.cacheTotalAvailable = this.cacheReadAvailable
+    this.inputTokens = total - this.cacheReadInputTokens - this.cacheCreationInputTokens
+    this.outputTokens = usage?.completion_tokens || 0
   }
 
   // Effective context-window occupancy = the full payload the model just processed.
@@ -113,6 +142,9 @@ class ContextManager {
       percentage:               this.hasKnownContext ? Math.round((eff / this.maxContextTokens) * 100) : 0,
       cacheCreationInputTokens: this.cacheCreationInputTokens,
       cacheReadInputTokens:     this.cacheReadInputTokens,
+      cacheReadAvailable:       this.cacheReadAvailable,
+      cacheWriteAvailable:      this.cacheWriteAvailable,
+      cacheTotalAvailable:      this.cacheTotalAvailable && this.cacheReadAvailable,
       compactionCount:          this.compactionCount,
     }
   }

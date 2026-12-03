@@ -74,6 +74,24 @@ describe('external runner', () => {
     })
   })
 
+  it('estimates a complete Codex round using its reported model and exact API rates', async () => {
+    const { runner, chunks } = make({ usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, cachedWriteTokens: 0 }, quota: { model_usage: [{ model: 'gpt-4o' }] } })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(chunks.filter(chunk => chunk.type === 'context_update').at(-1).metrics.roundCostUsd).toBeCloseTo(0.0005125)
+  })
+  it('does not estimate a Codex round with an unreported model', async () => {
+    const { runner, chunks } = make({ usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, cachedWriteTokens: 0 } })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(chunks.filter(chunk => chunk.type === 'context_update').at(-1).metrics.roundCostUsd).toBeNull()
+  })
+  it('forwards the Claude-reported per-prompt USD estimate', async () => {
+    const { runner, chunks } = make({ updates: [{ sessionUpdate: 'usage_update', used: 120, size: 1000, cost: { amount: 0.0123, currency: 'USD' } }], usage: { inputTokens: 60, outputTokens: 12, cachedReadTokens: 40, cachedWriteTokens: 5 } }, { backend: 'claude-code' })
+    await runner.open()
+    await runner.prompt('hi', [])
+    expect(chunks.filter(chunk => chunk.type === 'context_update').at(-1).metrics.roundCostUsd).toBe(0.0123)
+  })
   it('reports context occupancy without inventing unavailable output usage', async () => {
     const { runner, chunks } = make({ updates: [{ sessionUpdate: 'usage_update', used: 90, size: 1000 }] })
     await runner.open()
@@ -335,6 +353,54 @@ describe('external runner', () => {
     expect(calls).toEqual([['mode', 'agent'], ['model', 'small']])
   })
 
+  it.each([['codex', 'reasoning_effort'], ['claude-code', 'effort']])('sets the thinking effort of %s after the model it belongs to', async (backend, effortId) => {
+    const { runner, text } = make({ echoLog: true, efforts: ['low', 'high'], effortId }, { backend, model: 'small', effort: 'high' })
+    await runner.open()
+    await runner.prompt('hi', [])
+    const calls = JSON.parse(text()).filter(([method]) => method === 'session/set_config_option').map(([, p]) => [p.configId, p.value])
+    expect(calls).toEqual([['model', 'small'], [effortId, 'high']])
+  })
+
+  it('refuses a thinking effort the selected model does not offer', async () => {
+    const { runner } = make({ efforts: ['low'], effortId: 'reasoning_effort' }, { model: 'small', effort: 'ultra' })
+    await expect(runner.open()).rejects.toMatchObject({ code: 'mode_failed', message: expect.stringContaining('ultra') })
+  })
+
+  it('lists the thinking levels of each model', () => {
+    const listed = runnerModule.optionList([{ id: 'model', options: [
+      { value: 'big', name: 'Big', _meta: { jetbrains: { air: { reasoningEfforts: { values: ['low', 'max'], recommended: 'low' } } } } },
+      { value: 'tiny', name: 'Tiny' },
+    ] }], 'model')
+    expect(listed).toEqual([{ id: 'big', name: 'Big', efforts: ['low', 'max'] }, { id: 'tiny', name: 'Tiny' }])
+  })
+
+  const defaults = { model: 'mid', effort: 'high', models: { mid: ['low', 'high'], small: ['low', 'medium'], big: ['medium', 'high'], tiny: [] }, afterSwitch: { small: 'medium', big: 'default', tiny: null } }
+  const described = async backend => {
+    const { runner, text } = make({ defaults, echoLog: true }, { backend })
+    await runner.open()
+    const models = await runner.describeModels()
+    return { runner, text, models: Object.fromEntries(models.map(model => [model.id, [!!model.toolDefault, model.defaultEffort ?? null]])) }
+  }
+
+  it('says which model Codex uses by default, and the level each model would get', async () => {
+    // Codex keeps the configured level on a model that has it, and takes the model's own otherwise.
+    expect((await described('codex')).models).toEqual({ mid: [true, 'high'], small: [false, 'low'], big: [false, 'high'], tiny: [false, null] })
+  })
+
+  it('asks Claude Code for the level of each model, which it keeps per model', async () => {
+    expect((await described('claude-code')).models).toEqual({ mid: [true, 'high'], small: [false, 'medium'], big: [false, 'medium'], tiny: [false, null] })
+  })
+
+  it.each([['small', 'medium'], ['default', 'high']])('leaves out the Claude Code entry that repeats another model, when the tool would use %s', async (model, level) => {
+    const claude = { model, effort: level, models: { default: ['low', 'high'], mid: ['low', 'high'], small: ['low', 'medium'] }, descriptions: { default: 'MID' }, afterSwitch: { mid: 'low', small: 'medium', default: 'high' } }
+    const { runner } = make({ defaults: claude }, { backend: 'claude-code' })
+    await runner.open()
+    const models = await runner.describeModels()
+    expect(models.map(entry => entry.id)).toEqual(['mid', 'small'])
+    // Where the recommended entry is the one in use, the model it names stands for it.
+    expect(models.filter(entry => entry.toolDefault).map(entry => [entry.id, entry.defaultEffort])).toEqual([[model === 'default' ? 'mid' : 'small', level]])
+  })
+
   it('mode set failure has code mode_failed', async () => {
     const { runner } = make({}, { mode: 'bad' })
     await expect(runner.open()).rejects.toMatchObject({ code: 'mode_failed' })
@@ -457,6 +523,7 @@ describe('external runner', () => {
 
   it('probes modes and models without sending a prompt', async () => {
     const mockRunner = { open: vi.fn().mockResolvedValue({}), dispose: vi.fn().mockResolvedValue(), prompt: vi.fn(), configOptions: { modes: [{ id: 'agent', name: 'Agent' }], models: [{ id: 'small', name: 'Small' }] } }
+    mockRunner.describeModels = vi.fn().mockResolvedValue(mockRunner.configOptions.models)
     const dispose = mockRunner.dispose
     vi.spyOn(runnerModule, 'createExternalRunner').mockReturnValue(mockRunner)
     await expect(external.probeBackend({ backend: 'codex', cwd: os.tmpdir(), config: {} })).resolves.toEqual(mockRunner.configOptions)

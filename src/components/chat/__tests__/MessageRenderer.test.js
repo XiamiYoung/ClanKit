@@ -103,6 +103,7 @@ import MessageRenderer from '../MessageRenderer.vue'
 function mountMsg(message, extraProps = {}) {
   return shallowMount(MessageRenderer, {
     props: { message, ...extraProps },
+    global: { stubs: { TokenUsageSummary: false } },
   })
 }
 
@@ -142,6 +143,43 @@ it('opens Codex Windows links with a native absolute path', () => {
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('MessageRenderer', () => {
+  it('shows cached input and percentage on hover, and marks missing historical cache data', async () => {
+    const modern = mountMsg({ role: 'assistant', content: 'Done', durationMs: 1000, tokenUsage: { input: 20, output: 5, cacheRead: 80, cacheWrite: 10, cacheComplete: true, roundCostUsd: 0.00123 } })
+    expect(modern.find('[data-testid=token-usage]').exists()).toBe(false)
+    modern.get('.usage-control').element.dispatchEvent(new Event('mouseenter'))
+    await flushPromises()
+    const summary = modern.get('[data-testid=token-usage]').text()
+    expect(summary).toContain('chats.tokenIn100')
+    expect(summary).toContain('chats.tokenUncached10')
+    expect(summary).toContain('chats.tokenCached80 80%')
+    expect(summary).toContain('chats.tokenCacheWrite10')
+    expect(summary).toContain('chats.tokenTotal105')
+    expect(summary).toContain('chats.estimatedCost$0.0012')
+    expect(summary).not.toContain('?')
+    expect(modern.findAll('.usage-row')).toHaveLength(7)
+    modern.get('.usage-control').element.dispatchEvent(new Event('mouseleave'))
+    await flushPromises()
+    expect(modern.find('[data-testid=token-usage]').exists()).toBe(false)
+    modern.get('.usage-button').element.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(modern.find('[data-testid=token-usage]').exists()).toBe(true)
+    const partial = mountMsg({ role: 'assistant', content: 'Partial', durationMs: 1000, tokenUsage: { input: 20, output: 5, cacheRead: 80, cacheComplete: true } })
+    partial.get('.usage-control').element.dispatchEvent(new Event('mouseenter'))
+    await flushPromises()
+    expect(partial.get('[data-testid=token-usage]').text()).toContain('chats.tokenOtherInput20')
+    expect(partial.get('[data-testid=token-usage]').text()).toContain('chats.tokenNotReported')
+    const unavailable = mountMsg({ role: 'assistant', content: 'New', durationMs: 1000, tokenUsage: { input: 20, output: 5, roundCostUsd: null } })
+    unavailable.get('.usage-control').element.dispatchEvent(new Event('mouseenter'))
+    await flushPromises()
+    expect(unavailable.get('[data-testid=token-usage]').text()).toContain('chats.estimatedCostN/A')
+    const legacy = mountMsg({ role: 'assistant', content: 'Old', durationMs: 1000, tokenUsage: { input: 20, output: 5 } })
+    legacy.get('.usage-control').element.dispatchEvent(new Event('mouseenter'))
+    await flushPromises()
+    expect(legacy.get('[data-testid=token-usage]').text()).toContain('chats.tokenCacheUnknown')
+    expect(legacy.get('[data-testid=token-usage]').text()).not.toContain('0%')
+    expect(legacy.get('[data-testid=token-usage]').text()).not.toContain('chats.estimatedCost')
+  })
+
   it('renders a saved local audio link as a media player', () => {
     const text = 'Done: [Download WAV](D:\\agent_dir_test\\two_second_melody.wav)'
     const wrapper = mountMsg({ role: 'assistant', content: text, segments: [{ type: 'text', content: text }] })

@@ -9,7 +9,8 @@ const path = require('path')
 const blocks = require('./promptBlocks')
 const { resolveReplyLanguage } = require('./replyLanguage')
 const { logger } = require('../logger')
-const { AIDOC_FOLDERS, resolveAiDocRoot } = require('../lib/aidocLayout')
+const { resolveAiDocRoot } = require('../lib/aidocLayout')
+const { buildFilePlacement } = require('./filePlacement')
 const { buildWikiOverview } = require('../lib/aidocOverview')
 
 // ── Memory Helpers ───────────────────────────────────────────────────────────
@@ -260,45 +261,27 @@ function buildToolSections(config, mcpServers, httpTools, enabledSkills, { syste
   // aiDocEnabled absent => on (IM bridge / scheduler / utility flows keep AI Doc guidance)
   const aiDocOn      = config.aiDocEnabled !== false
   const aidocPath    = resolveAiDocRoot({ ...config, dataPath })
-  const artifactPath = config.artifactPath || path.join(dataPath, 'artifact')
   const skillsPath   = config.skillsPath || path.join(dataPath, 'skills')
 
   system += `\n\nCLANKIT DATA DIRECTORY: ${dataPath}
 ClanKit configuration (agents, tasks, plans, tools, MCP servers, knowledge bases and their documents) is read and changed only through the manage_* and knowledge_manage tools of the clankit-config-admin skill. Those tools appear after you load that skill, so load it first. Never edit the config files or databases directly.`
 
-  const skillsRule = `- SKILLS PATH: ${skillsPath}. A skill is a whole folder with SKILL.md at its root: install it (git clone or archive) or create it as <SKILLS PATH>/<name>/${aiDocOn ? ', never among the documents,' : ''} then ask the user to click Refresh on the Skills page.`
-
-  if (aiDocOn) {
-    let docSubfolders = []
+  let wikiOverview = ''
+  if (aiDocOn && _isProductivity) {
     try {
-      docSubfolders = fs.readdirSync(path.join(aidocPath, AIDOC_FOLDERS.GENERAL), { withFileTypes: true })
-        .filter(e => e.isDirectory()).map(e => e.name).sort()
-    } catch (err) {
-      // Directory may not exist yet — that's fine
+      const overview = buildWikiOverview({ dataDir: dataPath, root: aidocPath, language: config.language })
+      if (overview) wikiOverview = `
+${overview.text}
+`
+    } catch {
+      // Registry failures must not interrupt prompt construction.
     }
-    const subfolderList = docSubfolders.length > 0
-      ? docSubfolders.map(f => `  - ${f}/`).join('\n')
-      : '  (no subfolders yet — create as needed)'
-    let wikiOverview = ''
-    if (_isProductivity) {
-      try {
-        const overview = buildWikiOverview({ dataDir: dataPath, root: aidocPath, language: config.language })
-        if (overview) wikiOverview = `\n${overview.text}\n`
-      } catch {
-        // Registry failures must not interrupt prompt construction.
-      }
-    }
-    system += `\n\nFILE PLACEMENT:
-- AI DOC PATH: ${aidocPath}. Readable documents the user asks for (md, docx, pdf, pptx, txt, xlsx, csv, html, reports, notes) go to ${path.join(aidocPath, AIDOC_FOLDERS.GENERAL)}. Current subfolders (reuse one or create a new one):
-${subfolderList}
-- ${AIDOC_FOLDERS.KB_SOURCE}/ holds the user's source files and ${AIDOC_FOLDERS.WIKI}/ holds maintained knowledge pages. NEVER write into ${AIDOC_FOLDERS.KB_SOURCE}/ or ${AIDOC_FOLDERS.WIKI}/ — never edit, move or delete anything there.
-${wikiOverview}- ARTIFACT PATH: ${artifactPath}. Scripts, intermediate files, exports, data dumps and binary output go here, even a script that only helps produce a document. Give scripts absolute output paths.
-${skillsRule}`
-  } else {
-    system += `\n\nFILE PLACEMENT:
-- ARTIFACT PATH: ${artifactPath}. Every generated file (documents, scripts, intermediate files, exports, binary output) goes here. Give scripts absolute output paths.
-${skillsRule}`
   }
+  system += `
+
+${buildFilePlacement({ ...config, dataPath }, wikiOverview)}`
+  system += `
+- SKILLS PATH: ${skillsPath}. A skill is a whole folder with SKILL.md at its root: install it (git clone or archive) or create it as <SKILLS PATH>/<name>/${aiDocOn ? ', never among the documents,' : ''} then ask the user to click Refresh on the Skills page.`
 
   // Working folder context (productivity mode)
   if (_isProductivity && config.chatWorkingPath) {

@@ -93,11 +93,11 @@ describe('useChunkHandler', () => {
     handleChunk('chat1', { type: 'agent_start', agentId: 'a1', agentName: 'Codex' })
     handleChunk('chat1', { type: 'agent_start', agentId: 'a2', agentName: 'Claude' })
     handleChunk('chat1', { type: 'context_update', agentId: 'a2', metrics: { inputTokens: 20, outputTokens: 7, effectiveInputTokens: 200 } })
-    handleChunk('chat1', { type: 'context_update', agentId: 'a1', metrics: { inputTokens: 10, outputTokens: 3, effectiveInputTokens: 100 } })
+    handleChunk('chat1', { type: 'context_update', agentId: 'a1', metrics: { inputTokens: 8, cacheCreationInputTokens: 2, cacheReadInputTokens: 90, outputTokens: 3, effectiveInputTokens: 100 } })
     const chat = mockChatsStore.chats[0]
     expect(chat.perAgentContextMetrics.a1.effectiveInputTokens).toBe(100)
     expect(chat.perAgentContextMetrics.a2.effectiveInputTokens).toBe(200)
-    expect(chat.messages.find(message => message.agentId === 'a1').tokenUsage).toEqual({ input: 10, output: 3 })
+    expect(chat.messages.find(message => message.agentId === 'a1').tokenUsage).toEqual({ input: 10, output: 3, cacheRead: 90, cacheWrite: 2, cacheComplete: true })
     expect(chat.messages.find(message => message.agentId === 'a2').tokenUsage).toEqual({ input: 20, output: 7 })
   })
   it('shows a sub-agent permission request and drops its other chunks', () => {

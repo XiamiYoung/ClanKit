@@ -125,6 +125,8 @@ describe('rowToChat / chatToRow round-trip', () => {
       isGroupChat: true,
       groupAgentIds: ['agent-x', 'agent-y'],
       groupAgentOverrides: { 'agent-x': { name: 'Override' } },
+      agentOverrides: { 'agent-x': { requiredSkillIds: [], memoryOverride: '' } },
+      agentModelOverrides: { 'agent-y': { provider: 'p1', model: 'm1' } },
       groupAudienceMode: 'manual',
       groupAudienceAgentIds: ['agent-x'],
       workingPath: '/tmp/work',
@@ -236,7 +238,7 @@ describe('rowToMessage / messageToRow round-trip', () => {
       errorCode: null,
       planData: { tasks: [{ name: 'a' }] },
       planState: 'pending',
-      tokenUsage: { input: 100, output: 50 },
+      tokenUsage: { input: 100, output: 50, cacheRead: 500, cacheWrite: 25, cacheComplete: true, roundCostUsd: 0.0025 },
     }
     const row = messageToRow(message, 'chat-1')
     expect(row.chat_id).toBe('chat-1')

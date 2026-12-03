@@ -595,7 +595,8 @@ function onContinueAfterTruncation(msg) {
 function _resolveBannerProviderModel(msg) {
   const chat = chatsStore.chats.find(ch => ch.id === props.chatId)
   const agentId = msg?.agentId || chat?.systemAgentId || agentsStore.defaultSystemAgent?.id
-  const agent = agentId ? agentsStore.getAgentById?.(agentId) : null
+  const defaultAgent = agentId ? agentsStore.getAgentById?.(agentId) : null
+  const agent = defaultAgent ? { ...defaultAgent, ...chat?.agentOverrides?.[agentId] } : null
   if (!agent?.providerId || !agent?.modelId || isExternalAgent(agent)) return null
   return { providerId: agent.providerId, modelId: agent.modelId }
 }
@@ -612,10 +613,10 @@ const voiceConfigured = computed(() => {
   const c = chatsStore.chats.find(ch => ch.id === props.chatId)
   if (!c) return false
   if (c.groupAgentIds?.length) {
-    return c.groupAgentIds.some(id => !!agentsStore.getAgentById(id)?.voiceId)
+    return c.groupAgentIds.some(id => !!({ ...agentsStore.getAgentById(id), ...c.agentOverrides?.[id] }).voiceId)
   }
   const agentId = c.systemAgentId || agentsStore.defaultSystemAgent?.id
-  return !!agentsStore.getAgentById(agentId)?.voiceId
+  return !!({ ...agentsStore.getAgentById(agentId), ...c.agentOverrides?.[agentId] }).voiceId
 })
 
 const messagesEl = ref(null)
@@ -694,8 +695,9 @@ function getMsgAssistantName(msg) {
 function getMsgAssistantProviderModel(msg) {
   const pid = resolveAgentPid(msg)
   if (!pid) return ''
-  const agent = agentsStore.getAgentById(pid)
-  if (!agent) return ''
+  const defaultAgent = agentsStore.getAgentById(pid)
+  if (!defaultAgent) return ''
+  const agent = { ...defaultAgent, ...chat.value?.agentOverrides?.[pid] }
   if (isExternalAgent(agent)) return externalModelLabel(agent)
   const providerId = agent.providerId
   const modelId = agent.modelId

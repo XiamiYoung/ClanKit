@@ -5,6 +5,7 @@ import { storage } from '../services/storage'
 import { en, zh } from '../i18n'
 import { parseToolLogBlock, cleanupEchoedToolLog } from '../utils/parseToolLog'
 import { mergeContextMetrics } from '../utils/contextMetricsMerge'
+import { messageTokenUsage } from '../utils/messageTokenUsage'
 import { PREVIEW_LIMITS, isLimitEnforced } from '../utils/guestLimits'
 import { isAiDocEnabledForChat } from '../utils/aidocMeta'
 
@@ -485,6 +486,8 @@ export const useChatsStore = defineStore('chats', () => {
       isGroupChat: source.isGroupChat,
       groupAgentIds: [...(source.groupAgentIds || [])],
       groupAgentOverrides: JSON.parse(JSON.stringify(source.groupAgentOverrides || {})),
+      agentOverrides: JSON.parse(JSON.stringify(source.agentOverrides || {})),
+      agentModelOverrides: JSON.parse(JSON.stringify(source.agentModelOverrides || {})),
       groupAudienceMode: source.groupAudienceMode || 'auto',
       groupAudienceAgentIds: JSON.parse(JSON.stringify(source.groupAudienceAgentIds || [])),
       workingPath: source.workingPath || null,
@@ -973,9 +976,12 @@ export const useChatsStore = defineStore('chats', () => {
     if ('chatDangerOverrides' in settings) chat.chatDangerOverrides = settings.chatDangerOverrides
     if ('maxAgentRounds' in settings) chat.maxAgentRounds = settings.maxAgentRounds
     if ('useAiDoc' in settings) chat.useAiDoc = settings.useAiDoc !== false
+    if ('agentOverrides' in settings) chat.agentOverrides = settings.agentOverrides
+    if ('agentModelOverrides' in settings) chat.agentModelOverrides = settings.agentModelOverrides
     chat.updatedAt = Date.now()
-    // persistChat → store:save-chat already updates the index, no separate persistIndex needed
     await persistChat(chatId)
+    // The persisted tree is loaded before individual chat records.
+    if ('agentOverrides' in settings || 'agentModelOverrides' in settings) await persistIndex()
   }
 
   async function deleteMessage(chatId, messageId) {
@@ -1425,10 +1431,8 @@ export const useChatsStore = defineStore('chats', () => {
         }
       }
       const msg = [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming && (!chunk.agentId || m.agentId === chunk.agentId))
-      const input = (chunk.metrics.inputTokens || 0) + (chunk.metrics.cacheCreationInputTokens || 0)
-      if (msg && (input > 0 || (chunk.metrics.outputTokens || 0) > 0)) {
-        msg.tokenUsage = { input, output: chunk.metrics.outputTokens || 0 }
-      }
+      const usage = messageTokenUsage(chunk.metrics)
+      if (msg && usage) msg.tokenUsage = usage
     } else if (chunk.type === 'agent_step') {
       const msg = [...chat.messages].reverse().find(m => m.role === 'assistant' && m.streaming)
       if (msg) {
@@ -1584,6 +1588,7 @@ export const useChatsStore = defineStore('chats', () => {
         mode: targetChat.mode || 'chat',
         chatWorkingPath: (targetChat.mode === 'productivity' && targetChat.workingPath) ? targetChat.workingPath : null,
         externalWorkingPath: targetChat.workingPath || null,
+        agentOverrides: JSON.parse(JSON.stringify(targetChat.agentOverrides || {})),
         aiDocEnabled: isAiDocEnabledForChat(targetChat),
         modeTransitionPending: targetChat.modeTransitionPending ? JSON.parse(JSON.stringify(targetChat.modeTransitionPending)) : null,
         userAgentId: targetChat.userAgentId || null,

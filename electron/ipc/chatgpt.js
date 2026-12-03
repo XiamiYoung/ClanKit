@@ -28,7 +28,9 @@ function createHandlers({ auth, fetch: request, openExternal }) {
         const response = await request(`${resource.replace(/\/+$/, '')}/models`, { headers: { authorization: `Bearer ${accessToken}` } })
         if (!response.ok) return { success: false, error: `Model list request failed (HTTP ${response.status})` }
         const body = await response.json()
-        return { success: true, models: (body.models || body.data || []).filter(m => m.visibility === 'list').map(m => ({ id: m.slug, name: m.display_name || m.slug, context_length: m.context_window || null })) }
+        // "ultra" is a mode of Codex's own client: the plan refuses it in a request.
+        const efforts = m => (m.supported_reasoning_levels || []).map(level => level.effort || level).filter(level => level !== 'ultra')
+        return { success: true, models: (body.models || body.data || []).filter(m => m.visibility === 'list').map(m => ({ id: m.slug, name: m.display_name || m.slug, context_length: m.context_window || null, ...(efforts(m).length ? { efforts: efforts(m) } : {}) })) }
       } catch { return { success: false, error: 'Could not load ChatGPT models. Check your connection and sign-in.' } }
     }
   }

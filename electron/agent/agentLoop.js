@@ -561,6 +561,7 @@ class AgentLoop {
       // No real API call here, so reflect the compacted size manually: after
       // compaction the conversation collapses to ~the summary. This makes the
       // bar/banner show the reduction.
+      this.contextManager.clearCacheUsage()
       this.contextManager.inputTokens = estimateTokens(assistantContent)
       this.contextManager.cacheCreationInputTokens = 0
       this.contextManager.cacheReadInputTokens = 0
@@ -584,6 +585,7 @@ class AgentLoop {
       throw new Error('Compaction did not produce a valid summary')
     }
     this.contextManager.compactionCount++
+    this.contextManager.clearCacheUsage()
     this.contextManager.inputTokens = estimateTokens(textContent)
     this.contextManager.cacheCreationInputTokens = 0
     this.contextManager.cacheReadInputTokens = 0
@@ -905,7 +907,9 @@ class AgentLoop {
         const { resolveMemoryContentForPrompt } = require('./systemPromptBuilder')
         const [u, s] = await Promise.all([
           userAgentId ? resolveMemoryContentForPrompt(userAgentId, 'users', lastUserText) : null,
-          systemAgentId ? resolveMemoryContentForPrompt(systemAgentId, 'system', lastUserText) : null,
+          Object.prototype.hasOwnProperty.call(agentPrompts || {}, 'memoryOverride')
+            ? agentPrompts.memoryOverride
+            : systemAgentId ? resolveMemoryContentForPrompt(systemAgentId, 'system', lastUserText) : null,
         ])
         relevantUserMemory = u
         relevantSystemMemory = s
@@ -1195,6 +1199,9 @@ class AgentLoop {
           ? (this.config.provider?.type || 'deepseek')
           : (this.isOpenAI ? 'openai' : 'anthropic'))
 
+    const { resolvePricing, createRoundCost } = require('./roundCost')
+    const roundCost = createRoundCost(resolvePricing({ modelId: model, providerType: this.config.provider?.type || provider, dataDir: this.config.dataPath, config: this.config }))
+
     // (Intentionally no initial context_update emit. ContextManager starts
     // each run at zero — emitting that overwrites the chat's last-known
     // metrics in the UI, flashing 0% / 0 tokens until the first real usage
@@ -1371,6 +1378,7 @@ class AgentLoop {
               conversationMessages.push(...shorter)
               createParams.messages = conversationMessages
               const tokensBefore = this.contextManager.effectiveInputTokens
+              this.contextManager.clearCacheUsage()
               this.contextManager.inputTokens = Math.max(0, tokensBefore - Math.round(freedChars / CHARS_PER_TOKEN))
               this.contextManager.cacheCreationInputTokens = 0
               this.contextManager.cacheReadInputTokens = 0
@@ -1407,6 +1415,7 @@ class AgentLoop {
             }
           }
           onChunk({ type: 'compaction_applied', kind: 'auto', message: 'Context compacted to continue conversation' })
+          this.contextManager.clearCacheUsage()
           this.contextManager.inputTokens = Math.floor(this.contextManager.inputTokens * 0.4)
         }
 
@@ -1507,6 +1516,7 @@ class AgentLoop {
           inputTokens: this.contextManager.inputTokens || 0,
         })
 
+        roundCost.begin()
         if (this.isGoogle) {
           // ── Google Gemini native API with tool calling support ──
           const gc = this.geminiClient.getClient()
@@ -1677,6 +1687,7 @@ class AgentLoop {
 
           // Rough token estimate for context tracking
           const estTokens = estimateTokens(contents)
+          this.contextManager.clearCacheUsage()
           this.contextManager.inputTokens = Math.ceil(estTokens)
           this.contextManager.outputTokens = estimateTokens(finalText)
           onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
@@ -1741,6 +1752,7 @@ class AgentLoop {
               signal: this._abortController.signal
             })
           } catch (streamErr) {
+            roundCost.invalidate()
             // ── Smart retry logic for recoverable errors ──
             let retried = false
             if (this.anthropicClient.isChatgptPlan &&
@@ -1992,12 +2004,14 @@ class AgentLoop {
             // Build conversation message and skip streaming loop
             conversationMessages.push({ role: 'assistant', content: textContent || '' })
             stopReason = response.choices?.[0]?.finish_reason || 'stop'
+            // Image generation can have charges outside token pricing.
+            roundCost.record(null)
             // Usage tracking
             if (response.usage) {
-              this.contextManager.inputTokens = response.usage.prompt_tokens || 0
-              this.contextManager.outputTokens = response.usage.completion_tokens || 0
+              this.contextManager.updateOpenAiUsage(response.usage)
             } else {
               const estTokens = estimateTokens(openaiMessages)
+              this.contextManager.clearCacheUsage()
               this.contextManager.inputTokens = Math.ceil(estTokens)
               this.contextManager.outputTokens = estimateTokens(textContent)
             }
@@ -2209,10 +2223,12 @@ class AgentLoop {
 
           // Usage tracking: prefer real usage from last chunk, fallback to estimation
           if (lastChunk?.usage) {
-            this.contextManager.inputTokens = lastChunk.usage.prompt_tokens || 0
-            this.contextManager.outputTokens = lastChunk.usage.completion_tokens || 0
+            this.contextManager.updateOpenAiUsage(lastChunk.usage)
+            roundCost.record(Number.isFinite(lastChunk.usage.prompt_tokens) && Number.isFinite(lastChunk.usage.completion_tokens) && (!lastChunk.model || lastChunk.model === model) ? this.contextManager.getMetrics() : null)
           } else {
+            roundCost.record(null)
             const estTokens = estimateTokens(openaiMessages)
+            this.contextManager.clearCacheUsage()
             this.contextManager.inputTokens = Math.ceil(estTokens)
             this.contextManager.outputTokens = estimateTokens(finalText)
           }
@@ -2482,6 +2498,7 @@ class AgentLoop {
                 })
               }
             } catch (streamErr) {
+              roundCost.invalidate()
               // Thinking-mode rejected (400). Two distinct failure modes:
               //   A) Server requires the newer adaptive+output_config.effort shape
               //      (current Opus models reject thinking.type.enabled).
@@ -2767,6 +2784,7 @@ class AgentLoop {
                 // Update context metrics from usage
                 if (finalMessage) {
                   this.contextManager.updateUsage(finalMessage)
+                  roundCost.record(Number.isFinite(finalMessage.usage?.input_tokens) && Number.isFinite(finalMessage.usage?.output_tokens) && (!finalMessage.model || finalMessage.model === model) ? { ...this.contextManager.getMetrics(), cacheWrite5mTokens: finalMessage.usage?.cache_creation?.ephemeral_5m_input_tokens, cacheWrite1hTokens: finalMessage.usage?.cache_creation?.ephemeral_1h_input_tokens } : null)
                   onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
 
                   // Debug: log finalMessage content block types (no text content)
@@ -2796,6 +2814,7 @@ class AgentLoop {
               streamOk = true // success — exit retry loop
 
             } catch (streamIterErr) {
+              roundCost.invalidate()
               // "request ended without sending any chunks" surfaces here
               if (streamIterErr.message && streamIterErr.message.includes('without sending any chunks') && streamAttempt <= MAX_STREAM_RETRIES) {
                 logger.warn(`Stream empty-response error on attempt ${streamAttempt}, will retry`, streamIterErr.message)
@@ -3037,6 +3056,7 @@ class AgentLoop {
         try {
           const summary = await this._summarizeChatgptContext(conversationMessages)
           if (!this.stopped) {
+            this.contextManager.clearCacheUsage()
             this.contextManager.inputTokens = estimateTokens(summary)
             this.contextManager.compactionCount++
             onChunk({
@@ -3052,8 +3072,8 @@ class AgentLoop {
         }
       }
 
-      // Final context metrics
-      onChunk({ type: 'context_update', metrics: this.contextManager.getMetrics() })
+      // Final context metrics include only a fully measured, priceable round.
+      onChunk({ type: 'context_update', metrics: { ...this.contextManager.getMetrics(), roundCostUsd: this.stopped || this._abortController?.signal?.aborted ? null : roundCost.value() } })
 
       // Emit completion step
       onChunk({ 
@@ -3075,6 +3095,7 @@ class AgentLoop {
 
       return finalText
     } catch (err) {
+      onChunk({ type: 'context_update', metrics: { ...this.contextManager.getMetrics(), roundCostUsd: null } })
       if (err.name === 'AbortError' || this.stopped) {
         logger.agent('AgentLoop stopped by user')
         return finalText

@@ -108,6 +108,113 @@ const say = text => async runner => { runner.options.onChunk({ type: 'text', tex
 const types = (chunks, agentId) => chunks.filter(chunk => chunk.agentId === agentId).map(chunk => chunk.type)
 
 describe('external members in chats', () => {
+  it('runs a built-in member on the model this chat chose, in new and added replies', async () => {
+    fakeRunners(say('done'))
+    const { send, invoke } = setup()
+    const models = []
+    AgentLoop.prototype.run.mockImplementation(async function (_m, _a, _s, onChunk) {
+      models.push(this.config.customModel)
+      onChunk({ type: 'text', text: 'noted' })
+      return {}
+    })
+    const meta = { agentOverrides: { b: { modelId: 'chat-model' } } }
+    const messages = [{ role: 'user', content: '@Bob plan this', _messageId: 'm1' }]
+    await send({ text: '@Bob plan this', messages }, meta)
+    await invoke('agent:run-additional', { chatId: 'ext-chat', messages, agentIds: ['b'], groupIds: ['x', 'b'], targetChatMeta: meta, enabledSkills: [] })
+    await send({ text: '@Bob plan this', messages })
+    expect(models).toEqual(['chat-model', 'chat-model', 'test-model'])
+  })
+
+  it('gives a built-in member its saved thinking level, or the one this chat chose', async () => {
+    fakeRunners(say('done'))
+    const { send, invoke } = setup()
+    const saved = agents.find(agent => agent.id === 'b')
+    const before = saved.externalOptions
+    saved.externalOptions = { effort: 'low' }
+    const levels = []
+    AgentLoop.prototype.run.mockImplementation(async function (_m, _a, _s, onChunk) {
+      levels.push(this.config.reasoningEffort ?? null)
+      onChunk({ type: 'text', text: 'noted' })
+      return {}
+    })
+    const messages = [{ role: 'user', content: '@Bob plan this', _messageId: 'm1' }]
+    const chosen = { agentOverrides: { b: { effort: 'high' } } }
+    try {
+      await send({ text: '@Bob plan this', messages })
+      await send({ text: '@Bob plan this', messages }, chosen)
+      await invoke('agent:run-additional', { chatId: 'ext-chat', messages, agentIds: ['b'], groupIds: ['x', 'b'], targetChatMeta: chosen, enabledSkills: [] })
+      // The chat can also return to the model's own default.
+      await send({ text: '@Bob plan this', messages }, { agentOverrides: { b: { effort: null } } })
+      await invoke('agent:run', { chatId: 'ext-chat', messages, config: { providers: [{ id: 'test', type: 'custom', apiKey: 'k', baseURL: 'http://localhost:1' }], defaultProvider: 'test', customModel: 'test-model' }, agentPrompts: { systemAgentId: 'b' } })
+      expect(levels).toEqual(['low', 'high', 'high', null, 'low'])
+    } finally { saved.externalOptions = before }
+  })
+
+  it('applies the switches and model of one chat without changing the member', async () => {
+    const runners = fakeRunners(say('done'))
+    const { send } = setup()
+    ds.readJSON.mockImplementation((file, fallback) => file === 'config' ? config : file === 'mcp' ? [{ id: 'assigned', name: 'Assigned', command: 'node' }] : fallback)
+    agents[0].prompt = 'You are the definition'
+    try {
+      await send({}, { agentOverrides: { x: {
+        modelId: 'chat-model', requiredMcpServerIds: ['assigned'],
+        externalOptions: { sendAgentDefinition: false, sendMemory: false, useNativeMcp: false, useNativeSkills: false, sendClanKitTools: false, sendKnowledge: false },
+      } } })
+      const { options } = runners[0]
+      expect(options.model).toBe('chat-model')
+      expect(options.nativeMcp).toBe(false)
+      expect(options.nativeSkills).toBe(false)
+      expect(options.mcpServers.map(server => server.name)).toEqual(['clankit_assigned'])
+      expect(options.systemPrompt || '').not.toContain('You are the definition')
+      expect(options.bridgeTools).toEqual([])
+
+      await send()
+      expect(runners[1].options.model).toBeNull()
+      expect(runners[1].options.nativeMcp).toBe(true)
+      expect(runners[1].options.mcpServers).toEqual([])
+      expect(runners[1].options.systemPrompt).toContain('You are the definition')
+      expect(runners[1].options.bridgeTools.map(tool => tool.name)).toContain('read_memory')
+    } finally { delete agents[0].prompt }
+  })
+
+  it('runs a member with the thinking effort of the agent or of one chat', async () => {
+    const runners = fakeRunners(say('done'))
+    const { send } = setup()
+    agents[0].externalOptions = { effort: 'low' }
+    try {
+      await send()
+      expect(runners[0].options.effort).toBe('low')
+      await send({}, { agentOverrides: { x: { effort: 'high' } } })
+      expect(runners[1].options.effort).toBe('high')
+      // Another level can be set on the session; the tool default cannot be set back on it.
+      expect(runners[1].options.sessionId).toBe('session-0')
+      await send({}, { agentOverrides: { x: { effort: null } } })
+      expect(runners[2].options.effort).toBeNull()
+      expect(runners[2].options.sessionId).toBeNull()
+    } finally { delete agents[0].externalOptions }
+  })
+
+  it('gives a member the memory of this chat in place of its own, without memory writing', async () => {
+    const runners = fakeRunners(say('done'))
+    const { send, invoke } = setup()
+    const meta = { agentOverrides: { x: { memoryOverride: 'Only this chat knows teal' } } }
+    await send({}, meta)
+    expect(runners[0].prompts[0]).toContain('Only this chat knows teal')
+    const names = runners[0].options.bridgeTools.map(tool => tool.name)
+    expect(names).not.toContain('read_memory')
+    expect(names).not.toContain('update_memory')
+
+    // The session still holds the earlier memory, so a changed one starts a new session.
+    await send({}, { agentOverrides: { x: { memoryOverride: 'Now it is amber' } } })
+    expect(runners[1].options.sessionId).toBeNull()
+    expect(runners[1].prompts[0]).toContain('Now it is amber')
+
+    // Compaction runs without the window and reads the chat from disk.
+    vi.spyOn(require('../../chat/ChatStore').ChatStore.prototype, 'getChatMeta').mockReturnValue({ groupAgentIds: ['x', 'b'], ...meta })
+    await invoke('external:compact', { chatId: 'ext-chat', agentId: 'x' })
+    expect(runners[2].options.bridgeTools.map(tool => tool.name)).not.toContain('update_memory')
+  })
+
   it('routes an ambiguous follow-up to the last group speaker in API history', async () => {
     const runners = fakeRunners(say('done'))
     const { send, builtin } = setup()

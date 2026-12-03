@@ -4,6 +4,7 @@ import { useAgentsStore } from '../stores/agents'
 import { v4 as uuidv4 } from 'uuid'
 import { cleanupEchoedToolLog } from '../utils/parseToolLog'
 import { mergeContextMetrics } from '../utils/contextMetricsMerge'
+import { messageTokenUsage } from '../utils/messageTokenUsage'
 import { useI18n } from '../i18n/useI18n'
 
 /**
@@ -572,7 +573,7 @@ export function useChunkHandler({
       if ((d.inputTokens || d.outputTokens) && targetChat) {
         const msgId = perChatStreamingMsgId.get(routeKey)
         const streamMsg = msgId ? targetChat.messages?.find(m => m.id === msgId) : targetChat.messages?.slice().reverse().find(m => m.role === 'assistant' && m.streaming)
-        if (streamMsg) streamMsg.tokenUsage = { input: d.inputTokens || 0, output: d.outputTokens || 0 }
+        if (streamMsg && streamMsg.tokenUsage?.cacheRead == null && !Object.hasOwn(streamMsg.tokenUsage || {}, 'roundCostUsd')) streamMsg.tokenUsage = { input: d.inputTokens || 0, output: d.outputTokens || 0 }
       }
     } else if (chunk.type === 'tool_call') {
       dbg(`tool_call: ${chunk.name} input=${JSON.stringify(chunk.input).slice(0,80)}`, 'warn')
@@ -689,21 +690,8 @@ export function useChunkHandler({
         const streamMsg = msgId
           ? targetChat.messages?.find(m => m.id === msgId)
           : targetChat.messages?.slice().reverse().find(m => m.role === 'assistant' && m.streaming)
-        // Per-message bubble uses the INCREMENTAL view: tokens this turn actually
-        // added to the conversation = input_tokens (new, non-cached) + cache_creation
-        // (new, written to cache). cache_read is excluded — it's the model re-reading
-        // history that was counted in earlier turns. Summing per-turn bubbles this
-        // way gives an honest total without double-counting the same content N times.
-        // Distinct from the top-bar effectiveInputTokens, which is the *full payload*
-        // for the latest turn (window-occupancy view).
-        const newInputTokens = (chunk.metrics.inputTokens || 0)
-                             + (chunk.metrics.cacheCreationInputTokens || 0)
-        if (streamMsg && (newInputTokens > 0 || (chunk.metrics.outputTokens || 0) > 0)) {
-          streamMsg.tokenUsage = {
-            input: newInputTokens,
-            output: chunk.metrics.outputTokens || 0,
-          }
-        }
+        const usage = messageTokenUsage(chunk.metrics)
+        if (streamMsg && usage) streamMsg.tokenUsage = usage
       }
       dbg(`context: ${chunk.metrics?.percentage ?? 0}% used (${chunk.metrics?.inputTokens ?? 0} in / ${chunk.metrics?.outputTokens ?? 0} out) compactions=${chunk.metrics?.compactionCount ?? 0}`, 'info')
     } else if (chunk.type === 'thinking_start') {
