@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.0](https://github.com/XiamiYoung/ClanKit/compare/v1.0.0...v1.1.0) (2026-12-03)
+
+
+### Features
+
+* **agents:** add more people avatars ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+* **chat:** delegate and hand off work with [@mentions](https://github.com/mentions), follow-ups and in-chat permission requests ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+* **providers:** use Claude Code, Codex and ChatGPT subscriptions as providers ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+* run Claude Code and Codex as agents alongside built-in ones ([#61](https://github.com/XiamiYoung/ClanKit/issues/61)) ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+* **setup:** ask for a chat model and a utility model during first-run setup ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+
+
+### Bug Fixes
+
+* **external:** read skill resources under Windows short paths ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+* **voice:** restore Edge voice preview and playback ([0271a0c](https://github.com/XiamiYoung/ClanKit/commit/0271a0cbb4ae29cfe2a618f48746448a37d2d3a4))
+
 ## [1.0.0](https://github.com/XiamiYoung/ClanKit/compare/v0.5.1...v1.0.0) (2026-11-25)
 
 
