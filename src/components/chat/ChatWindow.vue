@@ -567,7 +567,7 @@ const router = useRouter()
 const chatsStore = useChatsStore()
 const agentsStore = useAgentsStore()
 const configStore = useConfigStore()
-const { t } = useI18n()
+const { t, has } = useI18n()
 
 function openAgentBody(msg) {
   const agentId = msg?.agentId
@@ -949,10 +949,8 @@ function clearQuote() {
 // ── Error label formatting ──
 function formatErrorLabel(msg) {
   const code = msg.errorCode || 'unknown'
-  // Missing translations return the key itself.
   const i18nKey = `chats.error_${code}`
-  const label = t(i18nKey)
-  if (label !== i18nKey) return label
+  if (has(i18nKey)) return t(i18nKey)
   // Fallback: extract short summary from raw error detail
   if (msg.errorDetail) {
     const clean = msg.errorDetail.replace(/^\d{3}\s+/, '').slice(0, 80)

@@ -27,7 +27,7 @@ Requires Claude Code or Codex installed and signed in on your computer.
 <!-- evals:start -->
 ## Evaluation
 
-Changes to agent behaviour are checked with synthetic cases sent through the app's real pipeline. Latest result (`gpt-6.1-terra`, 2026-11-30, 4 of them rerun on top of an earlier run): **85 / 85** passed.
+Changes to agent behaviour are checked with synthetic cases sent through the app's real pipeline. Latest result (`gpt-6-luna`, 2026-12-03): **129 / 133** passed.
 
 [![Pass rate per category across runs](./evals/publish/trend.svg)](https://clankit.app/evals/dashboard/)
 
@@ -35,12 +35,13 @@ A dashed step means cases or grading rules changed there.
 
 | Category | Passed |
 | --- | --- |
-| Chat | 17 / 17 |
-| Tools | 16 / 16 |
+| Chat | 16 / 17 |
+| Tools | 15 / 16 |
 | History | 15 / 15 |
 | Group chat | 14 / 14 |
-| Productivity | 18 / 18 |
+| Productivity | 17 / 18 |
 | Entry points | 5 / 5 |
+| External agents | 47 / 48 |
 
 <a href="https://clankit.app/evals/dashboard/"><kbd>Open the evaluation dashboard</kbd></a>
 

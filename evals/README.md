@@ -61,6 +61,7 @@ flowchart TB
 
 - **评测和 App 共用同一个 AgentLoop 和同一套检索代码**。评测不是另写一个 Agent,而是用 `withIsolatedAgentLoop` 在隔离目录里跑产品里的真实引擎。所以评测结果反映的是产品行为。
 - **App 平时也会上报 Trace**:`runIsolatedAgentLoop.js` 调用 `enableLoopTracing`,只要 `config.json` 里 `langfuse.enabled` 为 true,正常聊天也会产生 `agent.run` Trace。评测 Trace 靠 session(`eval:<suite>/<时间>`)和 user(`clankit-eval`)与真实使用区分。
+- **外部工具的原生会话**:评测默认使用不持久化会话。需要手动压缩或停止后续答的题目(X32、X33、X42–X45)必须恢复原生会话,因此按正式聊天方式运行,题目结束后删除本题创建的会话(`driver/nativeSessions.cjs`)。子进程超时被强制结束时无法清理。
 - **Agent 在你的电脑上运行,打分在 Docker 里的 Langfuse 运行**。Langfuse 不会替你启动 Agent。
 - **判官会把问题、回复、检索到的文档片段发给判官模型的服务商**。所以私有文档必须先脱敏(`tools/redact.cjs`),且 suite 不要提交到 git(见 §8)。
 
