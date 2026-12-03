@@ -87,7 +87,8 @@
       "../suites/golden/data/2026-12-03T02-43-12-944Z-external-x37-judge-fix-20261203.js",
       "../suites/golden/data/2026-12-03T02-55-25-498Z-external-recovery-independent-20261203.js",
       "../suites/golden/data/2026-12-03T02-55-25-499Z-external-language-independent-20261203.js",
-      "../suites/golden/data/2026-12-03T02-55-25-500Z-external-x37-independent-20261203.js"
+      "../suites/golden/data/2026-12-03T02-55-25-500Z-external-x37-independent-20261203.js",
+      "../suites/golden/data/2026-12-03T07-54-07-283Z-release-1-1-0.js"
     ]
   },
   {
