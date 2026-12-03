@@ -18,6 +18,8 @@ beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clank-ext-')) })
 afterEach(() => {
   vi.restoreAllMocks()
   agentIpc.chatLoadedSkills.clear()
+  // Windows cannot delete the directory while a store still has its database open.
+  for (const store of ['../../agent/AgentStore', '../../agent/TaskStore', '../../chat/ChatStore', '../../memory/memoryStore']) require(store)._reset()
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

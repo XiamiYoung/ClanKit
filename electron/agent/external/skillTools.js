@@ -86,9 +86,10 @@ function buildSkillTools({ skills, dataDir, config, agentId, agentName }) {
       try {
         const skillsRoot = rootsBySkill.get(args.skillId)
         if (!skillsRoot) return denied()
-        const root = await fs.realpath(path.join(skillsRoot, args.skillId))
+        // Resolve like the roots above: the async realpath also expands Windows short names, so the two would not match.
+        const root = fsSync.realpathSync(path.join(skillsRoot, args.skillId))
         if (!inside(skillsRoot, root)) return denied()
-        const file = await fs.realpath(path.join(root, args.path))
+        const file = fsSync.realpathSync(path.join(root, args.path))
         if (!inside(root, file)) return denied()
         const stat = await fs.stat(file)
         if (!stat.isFile() || stat.size > 100000) return denied()

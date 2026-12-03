@@ -2,6 +2,7 @@
 import { afterEach, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 const require = createRequire(import.meta.url)
@@ -21,6 +22,16 @@ it('limits skill loading and resource reads to assigned skills', async () => {
   expect((await load.execute('1', { skillId: 'other' })).isError).toBe(true)
   expect((await read.execute('1', { skillId: 'assigned', path: 'guide.txt' })).content[0].text).toBe('guide content')
   expect((await read.execute('1', { skillId: 'assigned', path: '../../private.txt' })).isError).toBe(true)
+})
+
+it.runIf(process.platform === 'win32')('reads resources when the data directory is given as a Windows short path', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-short-path-')); dirs.push(dir)
+  const long = path.join(dir, 'a long folder name')
+  fs.mkdirSync(path.join(long, 'skills', 'assigned'), { recursive: true })
+  fs.writeFileSync(path.join(long, 'skills', 'assigned', 'guide.txt'), 'guide content')
+  const short = execFileSync('cmd', ['/d', '/s', '/c', `for %I in ("${long}") do @echo %~sI`], { windowsVerbatimArguments: true }).toString().trim()
+  const read = buildSkillTools({ dataDir: short, skills: [{ id: 'assigned' }], config: {}, agentId: 'a' }).find(tool => tool.name === 'read_skill_resource')
+  expect((await read.execute('1', { skillId: 'assigned', path: 'guide.txt' })).content[0].text).toBe('guide content')
 })
 
 it('refuses a skill manifest that points a tool outside its directory', () => {
