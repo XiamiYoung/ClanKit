@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0](https://github.com/XiamiYoung/ClanKit/compare/v1.2.0...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* show subscription usage, view images in the app and send image-only messages ([#68](https://github.com/XiamiYoung/ClanKit/issues/68)) ([f3708d2](https://github.com/XiamiYoung/ClanKit/commit/f3708d216d5e0910f14cd43647e287bcd430431e))
+
+
+### Bug Fixes
+
+* release the Codex thread before terminating the adapter so the session lease is freed ([f3708d2](https://github.com/XiamiYoung/ClanKit/commit/f3708d216d5e0910f14cd43647e287bcd430431e))
+
 ## [1.2.0](https://github.com/XiamiYoung/ClanKit/compare/v1.1.1...v1.2.0) (2026-12-03)
 
 
