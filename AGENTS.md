@@ -297,6 +297,17 @@ Details: [`evals/README.md`](./evals/README.md).
 
 ---
 
+## Worktree and Release Hygiene
+
+- The main directory stays on `master`. Develop on a branch in its own worktree under `.worktrees/`, one task per worktree. Two sessions must never edit the same directory.
+- Move work between directories only through commits and merges, never by copying uncommitted files.
+- Before releasing, check `git worktree list` and `git status` in every worktree. Everything meant for the release is committed and merged into `master` through a pull request; name anything left out to the user.
+- A release is finished only when the installers and update manifests are attached to the GitHub Release, local `master` equals `origin/master` (0 ahead, 0 behind), and the main directory is clean.
+- Remove a worktree once its branch is merged. First unlink any junctions inside it (`node_modules`, `electron/models`) without recursion, and save ignored files worth keeping, or the removal can destroy files in the main directory.
+- After switching to a revision with different dependencies, run `npm install`.
+
+---
+
 ## Coding Guidelines
 
 - Use `var(--token)` CSS custom properties for all colors, radii, and font sizes
