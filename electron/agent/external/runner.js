@@ -154,6 +154,8 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
   let prompting = false
   let contextUsage = null
   let promptCostUsd = null
+  // Smallest and largest context of the turn's model requests: a price tier applies per request.
+  let requestContext = null
   let killTimer = null
   let configOptions = []
   let bridgeFailed = false
@@ -227,6 +229,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
     if (backend === 'claude-code' && update?.sessionUpdate === 'usage_update' && update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0) promptCostUsd = update.cost.amount
     if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used) && update.used >= 0 && Number.isFinite(update.size) && update.size > 0) {
       contextUsage = { effectiveInputTokens: update.used, maxTokens: update.size, percentage: update.used / update.size * 100 }
+      requestContext = { min: Math.min(requestContext?.min ?? update.used, update.used), max: Math.max(requestContext?.max ?? update.used, update.used) }
       return
     }
     map(params.update)
@@ -434,6 +437,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
     if (stopped) return { stopReason: 'cancelled' }
     contextUsage = null
     promptCostUsd = null
+    requestContext = null
     prompting = true
     try {
       const result = await client.request('session/prompt', { sessionId: session, prompt: [{ type: 'text', text }, ...attachmentBlocks(attachments)] })
@@ -460,7 +464,11 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
           const { resolvePricing, calculateCost } = require('../roundCost')
           const selectedProvider = config?.providers?.[0]
           const pricing = resolvePricing({ modelId, providerType: 'codex', providerId: selectedProvider?.type === 'codex' ? selectedProvider.id : null, dataDir: config?.dataPath, config })
-          const estimate = calculateCost(pricing, metrics)
+          // The context counts a request's output too, so the turn's output is taken off the lower bound.
+          const requestSizes = requestContext
+            ? { min: Math.max(0, requestContext.min - metrics.outputTokens), max: requestContext.max }
+            : { min: 0 }
+          const estimate = calculateCost(pricing, metrics, requestSizes)
           if (estimate != null) metrics.roundCostUsd = estimate
         }
       }
