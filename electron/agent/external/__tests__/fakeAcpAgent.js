@@ -43,6 +43,7 @@ const handlers = {
     if (behaviour.loadFails) return send({ id, error: { code: -32602, message: 'Session not found' } })
     if (behaviour.loadInUse) return send({ id, error: { code: -32600, message: 'Invalid request: This Codex session is in use by another Codex client: thread old already has an active writer' } })
     sessionId = params.sessionId
+    for (const body of behaviour.loadUpdates || []) update(sessionId, body)
     chunk(sessionId, 'replayed history')
     send({ id, result: {} })
   },

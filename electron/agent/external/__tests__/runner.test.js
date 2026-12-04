@@ -53,6 +53,27 @@ describe('ACP client', () => {
 })
 
 describe('external runner', () => {
+  it.each(['codex', 'claude-code'])('forwards %s completed compactions and identifies replay', async backend => {
+    const onCompaction = vi.fn()
+    const complete = id => ({ sessionUpdate: 'compaction_update', compactionId: id, status: 'completed' })
+    const { runner, text } = make({ loadUpdates: [complete('old')], updates: [
+      { sessionUpdate: 'compaction_update', compactionId: 'new', status: 'in_progress' },
+      complete('new'),
+      { sessionUpdate: 'compaction_update', compactionId: 'failed', status: 'failed' },
+    ] }, { backend, sessionId: 'existing', onCompaction })
+    await runner.open()
+    expect(onCompaction).toHaveBeenCalledWith({ compactionId: 'old', replay: true })
+    await runner.prompt('hi')
+    expect(onCompaction).toHaveBeenCalledTimes(2)
+    expect(onCompaction).toHaveBeenLastCalledWith({ compactionId: 'new', replay: false })
+  })
+  it('advertises structured compaction support', async () => {
+    const { runner, text } = make({ echoLog: true })
+    await runner.open()
+    await runner.prompt('hi')
+    const initialize = JSON.parse(text()).find(([method]) => method === 'initialize')
+    expect(initialize[1].clientCapabilities.session.compaction).toEqual({})
+  })
   it('releases a Codex session before stopping its adapter', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-close-'))
     const marker = path.join(dir, 'closed')

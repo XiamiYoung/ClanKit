@@ -105,7 +105,7 @@ const optionList = (options, id) => optionEntries(options, id).map(entry => {
 })
 const thinkingLevel = options => (options || []).find(option => option.category === 'thought_level')?.currentValue
 
-function createExternalRunner({ backend, cwd, mode, model, effort, providerId, sessionId, requireResume = false, sessionPersistence = 'ephemeral', systemPrompt, nativeMcp = true, nativeSkills = true, discovery = false, onCommands, restrictedTask = false, followNativeMode = false, mcpServers = [], bridgeTools = [], bridgePermission = {}, secretSources = [], config, onChunk = () => {} }) {
+function createExternalRunner({ backend, cwd, mode, model, effort, providerId, sessionId, requireResume = false, sessionPersistence = 'ephemeral', systemPrompt, nativeMcp = true, nativeSkills = true, discovery = false, onCommands, onCompaction = () => {}, restrictedTask = false, followNativeMode = false, mcpServers = [], bridgeTools = [], bridgePermission = {}, secretSources = [], config, onChunk = () => {} }) {
   // Codex has no switch for its built-in abilities, so a task of its own is read-only and has no
   // native MCP servers or Skills.
   if (restrictedTask && backend === 'codex') {
@@ -152,6 +152,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
   let steering = false
   let stopped = false
   let prompting = false
+  let loadingSession = false
   let contextUsage = null
   let promptCostUsd = null
   // Smallest and largest context of the turn's model requests: a price tier applies per request.
@@ -193,6 +194,11 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
 
   function onUpdate(params) {
     const update = params?.update
+    if (update?.sessionUpdate === 'compaction_update' && update.status === 'completed' &&
+      params?.sessionId === (loadingSession ? sessionId : session)) {
+      onCompaction({ compactionId: update.compactionId, replay: loadingSession })
+      return
+    }
     if (update?.sessionUpdate === 'tool_call' && update.status === 'failed' && mcpServers.some(server => update.title === `mcp__${server.name}__startup`)) {
       mcpFailed = true
       if (prompting) {
@@ -347,7 +353,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
       client = createAcpClient({ ...spec, cwd, onUpdate, onRequest, onNotification: method => { if (method === 'clankit/ephemeral-ready') ephemeralReady = true }, hideStderr: mcpServers.length > 0 || !!relay || !!overrides })
 
       // Claude Code marks which of its commands are skills only for clients that declare this extension.
-      const clientCapabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } }
+      const clientCapabilities = { session: { compaction: {} }, _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } }
       const initialized = await client.request('initialize', { protocolVersion: 1, clientCapabilities }, SETUP_TIMEOUT_MS)
       if (ephemeralCodex && !ephemeralReady) throw Object.assign(new Error('Codex ephemeral sessions are unavailable; no persistent session was created.'), { code: 'ephemeral_unsupported' })
       steering = !!initialized?._meta?.steering?.supported
@@ -367,7 +373,9 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
       const sessionParams = { cwd, mcpServers: [...mcpServers, ...(relayServer ? [relayServer] : bridgeTools.length ? [{ type: 'acp', name: 'clankit', serverId: bridgeId }] : [])], ...(taskOptions ? { _meta: { claudeCode: { options: taskOptions } } } : {}), ...(systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt }] } } : {}) }
       if (sessionId) {
         try {
-          opened = await client.request('session/load', { sessionId, ...sessionParams }, SETUP_TIMEOUT_MS)
+          loadingSession = true
+          try { opened = await client.request('session/load', { sessionId, ...sessionParams }, SETUP_TIMEOUT_MS) }
+          finally { loadingSession = false }
           session = sessionId
           resumed = true
         } catch (error) {

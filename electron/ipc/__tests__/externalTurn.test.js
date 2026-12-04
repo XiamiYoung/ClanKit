@@ -147,6 +147,7 @@ describe('overlapping turns of one member', () => {
       expect(options.bridgeTools.map(tool => tool.name)).toContain('read_memory')
       expect(runner.prompt).toHaveBeenCalledWith('/compact', [])
       expect(store.get('c', 'a').delivered).toEqual(['m'])
+      expect(store.get('c', 'a').refreshContext).toBe(true)
     } finally { deps.createRunner = original; fs.rmSync(dir, { recursive: true, force: true }) }
   })
   it('rebuilds long history with a summary and retains unconfirmed state on interruption', async () => {
@@ -348,6 +349,71 @@ describe('overlapping turns of one member', () => {
       Object.assign(deps, original)
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+  it.each(['codex', 'claude-code'])('resends rules and memory after %s compaction and unconfirmed turns', async backend => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-context-'))
+    const original = { ...deps }
+    const prompts = []
+    let compact = false, fail = false
+    deps.loadMemory = async () => '- likes tea'
+    deps.createRunner = options => ({ open: async () => ({ sessionId: 's', resumed: !!options.sessionId }), prompt: async text => { prompts.push(text); if (compact) options.onCompaction(); return { stopReason: fail ? 'cancelled' : 'end_turn' } }, dispose: async () => {} })
+    const registry = { registerLoop: () => {}, unregisterLoop: () => {}, consumePendingStop: () => false, isChatCancelled: () => false }
+    let turn = 0
+    const start = () => runExternalMember({ run: { agentId: 'a', agentName: 'A', external: { backend }, roster: [], externalMemory: true, sendAgentDefinition: false, messages: [{ role: 'user', content: 'hello', _messageId: `m${++turn}` }] }, chatId: 'c', chatMeta: { chatWorkingPath: dir }, config: {}, dataDir: dir, emit: () => {}, registry })
+    try {
+      await start(); await start()
+      expect(prompts[0]).toContain('FILE PLACEMENT:')
+      expect(prompts[1]).not.toContain('FILE PLACEMENT:')
+      compact = true; await start(); compact = false; await start()
+      expect(prompts[3]).toContain('FILE PLACEMENT:')
+      expect(prompts[3]).toContain('likes tea')
+      fail = true; await start(); fail = false; await start()
+      expect(prompts[5]).toContain('FILE PLACEMENT:')
+      expect(prompts[5]).toContain('likes tea')
+    } finally { Object.assign(deps, original); fs.rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('recognizes a new replayed compaction without resending for old replay events', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-replay-'))
+    const original = { ...deps }, prompts = []
+    let replay = 'old'
+    deps.loadMemory = async () => '- likes tea'
+    deps.createRunner = options => ({ open: async () => { if (options.sessionId) options.onCompaction({ replay: true, compactionId: replay }); return { sessionId: 's', resumed: !!options.sessionId } }, prompt: async text => { prompts.push(text); return { stopReason: 'end_turn' } }, dispose: async () => {} })
+    const registry = { registerLoop: () => {}, unregisterLoop: () => {}, consumePendingStop: () => false, isChatCancelled: () => false }
+    let turn = 0
+    const start = () => runExternalMember({ run: { agentId: 'a', agentName: 'A', external: { backend: 'codex' }, roster: [], externalMemory: true, sendAgentDefinition: false, messages: [{ role: 'user', content: 'hello', _messageId: `m${++turn}` }] }, chatId: 'c', chatMeta: { chatWorkingPath: dir }, config: {}, dataDir: dir, emit: () => {}, registry })
+    try {
+      await start(); await start(); await start()
+      expect(prompts[1]).toContain('FILE PLACEMENT:')
+      expect(prompts[2]).not.toContain('FILE PLACEMENT:')
+      replay = 'new'; await start()
+      expect(prompts[3]).toContain('FILE PLACEMENT:')
+      expect(prompts[3]).toContain('likes tea')
+    } finally { Object.assign(deps, original); fs.rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('removes empty memory sections and generated metadata without discarding facts', () => {
+    const { cleanMemory } = require('../externalTurn')
+    expect(cleanMemory('# Memory: A\n> Last updated: today\n\n## Identity\n- Type: user\n\n## Preferences\n')).toBeNull()
+    expect(cleanMemory('# Memory: A\n> Last updated: today\n\n## Identity\n- Type: user\n\n## Preferences\n- likes tea')).toContain('- likes tea')
+  })
+  it('distinguishes an unavailable memory read from a confirmed clear', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-memory-clear-'))
+    const original = { ...deps }
+    const prompts = []
+    let memory = '- likes tea'
+    deps.loadMemory = async () => { if (memory === 'error') throw new Error('unavailable'); return memory }
+    deps.createRunner = options => ({ open: async () => ({ sessionId: 's', resumed: !!options.sessionId }), prompt: async text => { prompts.push(text); return { stopReason: 'end_turn' } }, dispose: async () => {} })
+    const registry = { registerLoop: () => {}, unregisterLoop: () => {}, consumePendingStop: () => false, isChatCancelled: () => false }
+    let turn = 0
+    const start = () => runExternalMember({ run: { agentId: 'a', agentName: 'A', external: { backend: 'codex' }, roster: [], externalMemory: true, messages: [{ role: 'user', content: 'hello', _messageId: `m${++turn}` }] }, chatId: 'c', chatMeta: { chatWorkingPath: dir }, config: {}, dataDir: dir, emit: () => {}, registry })
+    try {
+      await start()
+      memory = 'error'; await start()
+      expect(prompts[1]).not.toContain('cleared')
+      memory = null; await start()
+      expect(prompts[2]).toContain('ClanKit memory has been cleared')
+      await start()
+      expect(prompts[3]).not.toContain('ClanKit memory has been cleared')
+    } finally { Object.assign(deps, original); fs.rmSync(dir, { recursive: true, force: true }) }
   })
   it('follows the tool permissions and says why a session was not continued', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-resume-'))
