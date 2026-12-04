@@ -46,6 +46,10 @@ const handlers = {
     chunk(sessionId, 'replayed history')
     send({ id, result: {} })
   },
+  'session/close': (id, params) => {
+    if (behaviour.closeMarker) require('fs').writeFileSync(behaviour.closeMarker, params.sessionId)
+    send({ id, result: {} })
+  },
   'session/set_config_option': (id, params) => {
     if (params.value === 'bad') return send({ id, error: { code: -32602, message: 'Unknown value' } })
     if (behaviour.defaults && params.configId === 'model') return send({ id, result: { configOptions: defaultOptions(params.value, behaviour.defaults.afterSwitch[params.value]) } })

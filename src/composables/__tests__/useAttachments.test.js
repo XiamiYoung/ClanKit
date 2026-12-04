@@ -76,3 +76,15 @@ describe('useAttachments', () => {
     expect(inputText.value).toBe('/test.txt')
   })
 })
+
+describe('pasted screenshot', () => {
+  it('adds a thumbnail and writes nothing into the input', () => {
+    const mentionInputRef = ref({ insertTextAtCursor: vi.fn() })
+    const inputText = ref('')
+    const state = useAttachments({ inputText, mentionInputRef, dbg: vi.fn() })
+    state.handleAttachResults([{ id: 's', type: 'image', name: 'screenshot-1.png', path: null }])
+    expect(state.attachments.value).toHaveLength(1)
+    expect(mentionInputRef.value.insertTextAtCursor).not.toHaveBeenCalled()
+    expect(inputText.value).toBe('')
+  })
+})

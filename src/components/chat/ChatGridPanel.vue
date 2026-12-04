@@ -309,6 +309,7 @@ import ChatMentionInput from './ChatMentionInput.vue'
 import ConfirmProductivityModal from './ConfirmProductivityModal.vue'
 import { parseMentions } from '../../utils/mentions'
 import { useI18n } from '../../i18n/useI18n'
+import { IMAGE_ONLY_TEXT } from '../../utils/chatSendPayload.mjs'
 import { useInterrupt } from '../../composables/useInterrupt'
 import { isAiDocEnabledForChat } from '../../utils/aidocMeta'
 import { chatModelChoice, knowledgeInChat, effortInChat } from '../../utils/chatAgentOverride.mjs'
@@ -917,8 +918,9 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   // Build display content with attachment labels
   let displayContent = text || ''
   if (pendingAttachments.length > 0) {
-    const labels = pendingAttachments.map(a => `[${t('chats.gridAttached', { name: a.name })}]`).join(' ')
-    displayContent = displayContent ? `${displayContent}\n${labels}` : labels
+    // Pictures show as thumbnails; only other files are named.
+    const labels = pendingAttachments.filter(a => a.type !== 'image').map(a => `[${t('chats.gridAttached', { name: a.name })}]`).join(' ')
+    displayContent = [displayContent, labels].filter(Boolean).join('\n')
   }
   const attachmentMeta = pendingAttachments.map(a => ({
     id: a.id, name: a.name, type: a.type, path: a.path, size: a.size, preview: a.preview, mediaType: a.mediaType
@@ -936,7 +938,7 @@ async function onSend(text, pendingAttachments = [], longBlobs = {}) {
   await chatsStore.addMessage(chatId, { id: streamingMsgId, role: 'assistant', content: '', streaming: true, streamingStartedAt: Date.now(), segments: [] })
   targetChat.isRunning = true
   const apiMessages = targetChat.messages.filter(m => m.role === 'user' || (m.role === 'assistant' && !m.streaming && m.content)).map(m => {
-    let content = m.content || ''
+    let content = m.content || (m.attachments?.length ? IMAGE_ONLY_TEXT : '')
     if (m.longBlobs && Object.keys(m.longBlobs).length > 0) {
       content = content.replace(/\{\{BLOB:([a-z0-9-]+)\}\}/g, (_, id) => m.longBlobs[id] ?? '')
     }

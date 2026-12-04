@@ -87,7 +87,6 @@ vi.mock('../../../i18n/useI18n', () => ({
 vi.stubGlobal('window', {
   ...globalThis.window,
   electronAPI: {
-    openImageDataUri: vi.fn(),
     openFile: vi.fn(),
     showInFolder: vi.fn(),
     openExternal: vi.fn(),

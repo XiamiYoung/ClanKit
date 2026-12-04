@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import fs from 'node:fs'
 const require = createRequire(import.meta.url)
 const { createAcpClient } = require('../acpClient')
 const external = require('../index')
@@ -52,6 +53,18 @@ describe('ACP client', () => {
 })
 
 describe('external runner', () => {
+  it('releases a Codex session before stopping its adapter', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-close-'))
+    const marker = path.join(dir, 'closed')
+    try {
+      const { runner } = make({ closeMarker: marker })
+      await runner.open()
+      await runner.dispose()
+      expect(fs.readFileSync(marker, 'utf8')).toBe('new-session')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
   it.each(['codex', 'claude-code'])('forwards %s retry warnings to the chat', async backend => {
     const update = { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { sessionFailure: { severity: 'warning', title: 'Retrying', details: 'Service busy' } } } } }
     const { runner, chunks } = make({ updates: [update] }, { backend })

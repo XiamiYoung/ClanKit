@@ -343,8 +343,10 @@ class AgentLoop {
 
   _readSteers(conversationMessages, onChunk) {
     for (const message of this._steers.splice(0)) {
-      const blocks = [{ type: 'text', text: message.text }, ...attachmentBlocks(message.attachments)]
-      const content = blocks.length > 1 ? blocks : message.text
+      const files = attachmentBlocks(message.attachments)
+      // A message can be files only, and providers refuse an empty text block.
+      const blocks = [...(message.text ? [{ type: 'text', text: message.text }] : []), ...files]
+      const content = files.length ? blocks : message.text
       const last = conversationMessages[conversationMessages.length - 1]
       // Tool results in this format already form a user message, which the new text joins.
       if (last?.role === 'user' && Array.isArray(last.content)) {

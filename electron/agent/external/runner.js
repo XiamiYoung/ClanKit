@@ -506,6 +506,12 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
     clearTimeout(killTimer)
     for (const blockId of [...permissions.keys()]) answerPermission(blockId, { outcome: 'cancelled' })
     await relay?.close()
+    // Release the Codex thread before terminating the adapter. Killing the adapter alone can
+    // leave a managed app-server holding the session's writer lease.
+    if (backend === 'codex' && session && client && !prompting) {
+      await client.request('session/close', { sessionId: session }, 5000).catch(() => {})
+      session = null
+    }
     await client?.kill()
   }
 

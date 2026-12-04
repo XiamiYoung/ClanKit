@@ -97,6 +97,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     locate: (backend, options) => ipcRenderer.invoke('external:locate', backend, options),
     probe: (backend, options) => ipcRenderer.invoke('external:probe', backend, options),
     test: (backend, options) => ipcRenderer.invoke('external:test', backend, options),
+    subscriptionUsage: providerId => ipcRenderer.invoke('external:subscription-usage', providerId),
     testTask: (providerId, model) => ipcRenderer.invoke('external:test-task', providerId, model),
     nativeSources: (providerId, options) => ipcRenderer.invoke('external:native-sources', providerId, options),
     session: (chatId, agentId) => ipcRenderer.invoke('external:session', chatId, agentId),
@@ -154,7 +155,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── Shell ─────────────────────────────────────────────────────────────────
   execShell: (cmd, args) => ipcRenderer.invoke('shell:exec', { cmd, args }),
   openFile: (filePath) => ipcRenderer.invoke('shell:open-file', filePath),
-  openImageDataUri: (dataUri, name) => ipcRenderer.invoke('files:open-image-data-uri', { dataUri, name }),
   showInFolder: (filePath) => ipcRenderer.invoke('shell:show-in-folder', filePath),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   getClipboardImage: () => ipcRenderer.invoke('clipboard:get-image'),

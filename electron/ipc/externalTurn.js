@@ -10,6 +10,7 @@ const { createSessionStore, mcpFingerprint: fingerprintMcp } = require('../agent
 const { materializeMedia } = require('../agent/external/mediaFiles')
 const { summarizeRebuild } = require('../agent/external/rebuildHistory')
 const { buildFilePlacement } = require('../agent/filePlacement')
+const { logger } = require('../logger')
 
 // By provider type.
 const TOOLS = {
@@ -221,9 +222,14 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   let member = null
   let store = null
   let turnId = null
+  let promptStartedAt = null
+  let toolCalls = 0
+  let toolResults = 0
   // Where in the reply the messages added to it were read.
   const steers = []
   const onChunk = chunk => {
+    if (chunk.type === 'tool_call') toolCalls++
+    if (chunk.type === 'tool_result') toolResults++
     if (chunk.type === 'text') text += chunk.text || ''
     if (chunk.type === 'media') {
       const files = materializeMedia(chunk.files, dataDir)
@@ -387,10 +393,13 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     store.set(chatId, agentId, { backend: external.backend, sessionId, cwd, providerId, model, effort, promptFingerprint, knowledgeFingerprint, skillFingerprint, mcpFingerprint, toolFingerprint, nativeMcp, nativeSkills,
       memoryFingerprint: resumed ? record.memoryFingerprint || null : null, delivered: confirmed, pending: { turnId, ids: pendingIds, ...(summarized ? { rebuild: true } : {}) } })
 
+    promptStartedAt = Date.now()
+    logger.debug('[external-turn] prompt started', { chatId, agentId, backend: external.backend, sessionId, model, resumed })
     const { stopReason } = await runner.prompt(
       [replyLanguage === 'latin' ? "Reply in the user's language." : `Reply in ${{ zh: 'Chinese', en: 'English', ja: 'Japanese', ko: 'Korean' }[replyLanguage] || replyLanguage}, unless the user requests another language.`, retrying ? '[Some messages below were sent in an interrupted turn and are being submitted again because delivery could not be confirmed. Avoid repeating completed actions.]' : '', buildFilePlacement({ ...config, dataPath: dataDir, aiDocEnabled: chatMeta?.aiDocEnabled !== false }), input.text, memoryNote, knowledgeNote, replyExamples, memoryConfirmation, ...turnNotes(run)].filter(Boolean).join('\n\n'),
       uniqueFiles([...input.attachments, ...(run.attachments || [])]),
     )
+    logger.debug('[external-turn] prompt returned', { chatId, agentId, backend: external.backend, stopReason, elapsedMs: Date.now() - promptStartedAt, toolCalls, toolResults, textChars: text.length })
     if (stopReason !== 'end_turn') { send({ type: 'external_session_notice', kind: 'unconfirmed' }); return result(false, stopReason === 'cancelled' ? 'Cancelled' : `External turn ended: ${stopReason}`) }
     const current = store.get(chatId, agentId)
     if (current?.pending?.turnId === turnId) {
@@ -401,6 +410,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     }
     return result(true)
   } catch (error) {
+    if (promptStartedAt) logger.debug('[external-turn] prompt failed', { chatId, agentId, backend: external.backend, errorCode: error.code || 'unknown', cancelled: cancelled(), elapsedMs: Date.now() - promptStartedAt, toolCalls, toolResults, textChars: text.length })
     if (turnId) send({ type: 'external_session_notice', kind: 'unconfirmed' })
     if (cancelled()) return result(false, 'Cancelled')
     // Codex's sandbox can fail to start and take the process with it.
@@ -416,6 +426,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
       registry.unregisterLoop(key)
     }
     await runner?.dispose().catch(() => {})
+    if (promptStartedAt && external.toolProviderId) send({ type: 'external_usage_refresh', providerId: external.toolProviderId })
     send({ type: 'agent_end' })
   }
 }

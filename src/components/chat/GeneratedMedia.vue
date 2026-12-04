@@ -26,32 +26,18 @@
         </button>
       </figcaption>
     </figure>
-    <Teleport to="body">
-      <dialog v-if="preview" ref="imageDialog" class="image-dialog" :aria-label="t('chats.enlargeImage', { name: t('chats.image') })"
-        aria-modal="true" @cancel.prevent="preview = null">
-        <div class="image-dialog-bar">
-          <span>{{ t('chats.image') }}</span>
-          <button type="button" class="close-button" :aria-label="t('common.close')" @click="preview = null">×</button>
-        </div>
-        <img :src="preview.url" :alt="t('chats.image')" class="image-large">
-      </dialog>
-    </Teleport>
+    <ImageViewer :src="preview?.url || null" @close="preview = null" />
   </div>
 </template>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from '../../i18n/useI18n'
+import ImageViewer from '../common/ImageViewer.vue'
 
 defineProps({ files: { type: Array, default: () => [] } })
 const { t } = useI18n()
 const preview = ref(null)
-const imageDialog = ref(null)
-watch(preview, async file => {
-  if (!file) return
-  await nextTick()
-  imageDialog.value?.showModal()
-})
 function showInFolder(path) { window.electronAPI?.showInFolder?.(path) }
 </script>
 
@@ -68,14 +54,10 @@ function showInFolder(path) { window.electronAPI?.showInFolder?.(path) }
 .audio-preview { display: block; width: 100%; }
 .file-caption { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; color: var(--text-secondary); font-size: var(--fs-caption); }
 .file-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.folder-button, .close-button { border: 0; border-radius: var(--radius-sm); cursor: pointer; }
+.folder-button { border: 0; border-radius: var(--radius-sm); cursor: pointer; }
 .folder-button { padding: 0.3rem 0.5rem; color: var(--text-primary); background: var(--bg-hover); white-space: nowrap; }
 .image-folder { position: absolute; top: 0; right: 0; z-index: 1; transform: translate(50%, -50%); display: flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border-radius: var(--radius-md); background: var(--primary); color: var(--bg-card); box-shadow: 0 1px 3px rgb(0 0 0 / 12%); opacity: 0; transition: background 0.15s, opacity 0.15s; }
 .image-folder:hover { background: var(--primary-hover); }
 .generated-file:hover .image-folder, .image-folder:focus-visible { opacity: 1; }
 @media (hover: none) { .image-folder { opacity: 1; } }
-.image-dialog { position: fixed; inset: 0; z-index: 10000; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 1rem; border: 0; background: rgb(0 0 0 / 92%); color: white; }
-.image-dialog-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; height: 2.5rem; }
-.close-button { padding: 0.25rem 0.75rem; background: transparent; color: white; font-size: var(--fs-section); }
-.image-large { display: block; max-width: 100%; max-height: calc(100% - 2.5rem); margin: auto; object-fit: contain; }
 </style>
