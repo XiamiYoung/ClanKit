@@ -951,6 +951,16 @@ function clearQuote() {
 // ── Error label formatting ──
 function formatErrorLabel(msg) {
   const code = msg.errorCode || 'unknown'
+  if (code === 'session_in_use') {
+    const match = msg.errorDetail?.match(/\[clankit-session-processes:(\[[^\n]*\])\]/)
+    if (match) {
+      try {
+        const processes = JSON.parse(match[1]).filter(p => typeof p.name === 'string' && Number.isSafeInteger(p.pid))
+        const detail = processes.length ? t('chats.sessionRelatedProcesses', { processes: processes.map(p => `${p.name} (PID ${p.pid})`).join(', ') }) : t('chats.sessionProcessUnknown')
+        return `${t('chats.error_session_in_use')} ${detail}`
+      } catch { /* Ignore malformed persisted error details. */ }
+    }
+  }
   const i18nKey = `chats.error_${code}`
   if (has(i18nKey)) return t(i18nKey)
   // Fallback: extract short summary from raw error detail

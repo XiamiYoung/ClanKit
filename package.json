@@ -61,6 +61,7 @@
       "electron/agent/external/runAsNodePreload.js",
       "electron/agent/external/codexEphemeralPreload.js",
       "electron/agent/external/bridgeProxy.js",
+      "electron/agent/external/windowsTerminalSupervisor.ps1",
       "node_modules/@agentclientprotocol/claude-agent-acp/**/*",
       "node_modules/@agentclientprotocol/codex-acp/**/*",
       "node_modules/@agentclientprotocol/sdk/**/*",

@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import fs from 'node:fs'
+import path from 'node:path'
 const require = createRequire(import.meta.url)
-const { createHandlers } = require('../externalAgents')
+const { createHandlers, launchTerminal } = require('../externalAgents')
 const { getBackend } = require('../../agent/external/backends')
 
 const id = '0199a1b2-1234-7abc-8def-0123456789ab'
@@ -23,6 +24,37 @@ function handlers(record, over = {}) {
 }
 
 describe('external agent IPC', () => {
+  it.skipIf(process.platform !== 'win32')('cleans up a terminal descendant after the terminal process exits', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-terminal-'))
+    const root = path.join(dir, 'root.js')
+    const child = path.join(dir, 'child.js')
+    const pidFile = path.join(dir, 'pid')
+    const rootPidFile = path.join(dir, 'root-pid')
+    fs.writeFileSync(child, 'setInterval(() => {}, 1000)')
+    fs.writeFileSync(root, `const { spawn } = require('child_process'); const fs = require('fs'); const child = spawn(process.execPath, [${JSON.stringify(child)}], { stdio: 'ignore' }); fs.writeFileSync(${JSON.stringify(rootPidFile)}, String(process.pid)); fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid)); setInterval(() => {}, 1000)`)
+    let pid
+    let rootPid
+    const exists = () => { try { process.kill(pid, 0); return true } catch { return false } }
+    try {
+      await launchTerminal({ executable: process.execPath, args: [root], cwd: dir })
+      for (let i = 0; i < 50 && !fs.existsSync(pidFile); i++) await new Promise(resolve => setTimeout(resolve, 100))
+      expect(fs.existsSync(pidFile)).toBe(true)
+      pid = Number(fs.readFileSync(pidFile, 'utf8'))
+      rootPid = Number(fs.readFileSync(rootPidFile, 'utf8'))
+      expect(exists()).toBe(true)
+      process.kill(rootPid)
+      rootPid = null
+      for (let i = 0; i < 70 && exists(); i++) await new Promise(resolve => setTimeout(resolve, 100))
+      expect(exists()).toBe(false)
+    } finally {
+      if (rootPid) { try { process.kill(rootPid) } catch {} }
+      if (pid && exists()) process.kill(pid)
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+    }
+  }, 20000)
+  it.skipIf(process.platform !== 'win32')('reports failure to start a terminal program', async () => {
+    await expect(launchTerminal({ executable: path.join(os.tmpdir(), 'clankit-no-such-terminal.exe'), args: [], cwd: os.tmpdir() })).rejects.toThrow()
+  }, 20000)
   it('tests only a configured Claude Code provider with the restricted task runner', async () => {
     const runTask = vi.fn().mockResolvedValue('OK')
     const api = createHandlers({ config: () => ({ providers: [{ id: 'cc', type: 'claude_code' }] }), runTask })
@@ -43,7 +75,7 @@ describe('external agent IPC', () => {
   it('opens a terminal with the resume arguments', async () => {
     const { api, launch } = handlers({ backend: 'codex', sessionId: id, cwd: os.tmpdir() })
     await expect(api.openTerminal('c', 'a')).resolves.toEqual({ success: true })
-    expect(launch).toHaveBeenCalledWith({ executable: 'C:/tools/codex.exe', args: ['resume', id], cwd: os.tmpdir() })
+    expect(launch).toHaveBeenCalledWith({ executable: 'C:/tools/codex.exe', args: ['resume', id], cwd: os.tmpdir(), backend: 'codex' })
   })
 
   it('rejects a malformed session id', async () => {

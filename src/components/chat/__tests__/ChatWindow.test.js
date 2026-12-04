@@ -50,7 +50,7 @@ vi.mock('../../../stores/config', () => ({
   }),
 }))
 vi.mock('../../../i18n/useI18n', () => ({
-  useI18n: () => ({ t: (key) => key, has: () => false, locale: ref('en') }),
+  useI18n: () => ({ t: (key, params) => key === 'chats.sessionRelatedProcesses' ? `${key}: ${params.processes}` : key, has: () => false, locale: ref('en') }),
 }))
 vi.mock('../../agents/agentAvatars', () => ({
   getAvatarDataUri: vi.fn(() => ''),
@@ -190,6 +190,12 @@ describe('ChatWindow', () => {
     expect(wrapper.vm.formatErrorLabel({ errorCode: 'no_working_folder', errorDetail: 'Set a working folder.' })).toBe('Set a working folder.')
     expect(wrapper.vm.formatErrorLabel({ errorCode: 'adapter_crashed', errorDetail: 'Adapter exited.' })).toBe('Adapter exited.')
     expect(wrapper.vm.formatErrorLabel({ errorCode: 'claude_subscription.unrecognized', errorDetail: 'Subscription failed.' })).toBe('Subscription failed.')
+  })
+  it('shows related process names and IDs for a session conflict', () => {
+    const wrapper = mountWindow()
+    const label = wrapper.vm.formatErrorLabel({ errorCode: 'session_in_use', errorDetail: 'busy\n[clankit-session-processes:[{"name":"codex.exe","pid":35108}]]' })
+    expect(label).toContain('codex.exe (PID 35108)')
+    expect(wrapper.vm.formatErrorLabel({ errorCode: 'session_in_use', errorDetail: 'busy\n[clankit-session-processes:[]]' })).toContain('chats.sessionProcessUnknown')
   })
 
   // 7. Mode-transition dividers
