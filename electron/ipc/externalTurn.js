@@ -11,6 +11,7 @@ const { materializeMedia } = require('../agent/external/mediaFiles')
 const { summarizeRebuild } = require('../agent/external/rebuildHistory')
 const { buildFilePlacement } = require('../agent/filePlacement')
 const { logger } = require('../logger')
+const terminalSessions = require('../agent/external/terminalSessions')
 
 // By provider type.
 const TOOLS = {
@@ -250,6 +251,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
   let member = null
   let store = null
   let turnId = null
+  let sessionForError = null
   let promptStartedAt = null
   let toolCalls = 0
   let toolResults = 0
@@ -319,6 +321,7 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
       // A resumed session would keep the memory it was sent before.
       ...(chatMemory === null ? [] : [chatMemory])]))
     const record = store.get(chatId, agentId)
+    sessionForError = record?.sessionId || null
     const reusable = !!record && record.backend === external.backend && record.cwd === cwd &&
       (record.providerId || null) === providerId && (record.model || null) === model &&
       // Another level can be set on a session, but not a return to the tool's own default.
@@ -345,12 +348,13 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
       dangerBlockList: (sandbox.dangerBlockList || []).filter(entry => !overrides.includes(entry.pattern)),
       chatMode: chatMeta?.permissionMode || 'inherit', chatAllowList: chatMeta?.chatAllowList || [],
     }
-    runner = deps.createRunner({
+    const runnerOptions = {
       backend: external.backend, cwd, model, effort, providerId, systemPrompt, nativeMcp, nativeSkills, mcpServers, bridgeTools, bridgePermission,
       sessionPersistence: ephemeral ? 'ephemeral' : 'persistent',
       secretSources: toolSecretSources(assignedTools),
       sessionId: reusable ? record.sessionId : null, config: runnerConfig, onChunk, onCompaction: event => { if (event?.replay) replayCompactionId = event.compactionId || null; else compacted = true }, followNativeMode: true,
-    })
+    }
+    runner = deps.createRunner(runnerOptions)
     // Messages steered in belong to what this member has been sent; other members see them later.
     const steered = []
     member = {
@@ -367,7 +371,29 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     registry.registerLoop(key, runner, { chatId, agentId, agentName, isGroup: run.isGroup, external: true })
     running.set(key, member)
 
-    const { sessionId, resumed, resumeError } = await runner.open()
+    let opened
+    let openAttempts = 0
+    const openStarted = Date.now()
+    while (true) {
+      openAttempts++
+      logger.debug('[external-turn] open attempt', { chatId, agentId, attempt: openAttempts, elapsedMs: Date.now() - openStarted })
+      try { opened = await runner.open(); break } catch (error) {
+        const deadline = external.backend === 'codex' && reusable && error.code === 'session_in_use'
+          ? terminalSessions.retryDeadline(record.sessionId) : 0
+        logger.debug('[external-turn] open failed', { chatId, agentId, attempt: openAttempts, elapsedMs: Date.now() - openStarted, errorCode: error.code || 'unknown', retryRemainingMs: deadline ? Math.max(0, deadline - Date.now()) : 0 })
+        if (!deadline || Date.now() >= deadline || cancelled() || runner.isStopped || running.get(key) !== member) throw error
+        await runner.dispose().catch(() => {})
+        await new Promise(resolve => setTimeout(resolve, Math.min(2000, Math.max(0, deadline - Date.now()))))
+        if (cancelled() || runner.isStopped || running.get(key) !== member) return result(false, 'Cancelled')
+        if (!terminalSessions.retryDeadline(record.sessionId)) throw error
+        runner = deps.createRunner(runnerOptions)
+        member.runner = runner
+        registry.registerLoop(key, runner, { chatId, agentId, agentName, isGroup: run.isGroup, external: true })
+      }
+    }
+    logger.debug('[external-turn] open completed', { chatId, agentId, attempts: openAttempts, elapsedMs: Date.now() - openStarted })
+    const { sessionId, resumed, resumeError } = opened
+    if (resumed && terminalSessions.retryDeadline(sessionId)) terminalSessions.released(sessionId)
     if (cancelled()) return result(false, 'Cancelled')
     if (running.get(key) !== member) return result(false, 'Superseded')
     send({ type: 'steering_support', supported: !!runner.supportsSteering })
@@ -460,7 +486,12 @@ async function runExternalMember({ run, chatId, chatMeta, config, dataDir, emit,
     const hint = external.backend === 'codex' && error.code === 'adapter_crashed'
       ? ' If this repeats, check the Codex configuration and sandbox on this computer.'
       : ''
-    send({ type: 'agent_error', errorCode: error.code || 'unknown', error: `${error.message}${hint}` })
+    let detail = `${error.message}${hint}`
+    if (error.code === 'session_in_use') {
+      const processes = await require('../agent/external/sessionProcesses').findSessionProcesses(sessionForError)
+      detail += `\n[clankit-session-processes:${JSON.stringify(processes)}]`
+    }
+    send({ type: 'agent_error', errorCode: error.code || 'unknown', error: detail })
     return result(false, error.message)
   } finally {
     // A turn stopped to make way for the next one can end after that one has registered.
