@@ -66,7 +66,9 @@ fs.mkdirSync(path.join(targetDir, 'onnx'), { recursive: true })
 
 function fetchOnce(url, dest) {
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest + '.part')
+    // Opened only for a 200 response: a redirect hop must not create or delete
+    // the .part file, or its late unlink can remove the next hop's download.
+    let file = null
     const u = new URL(url)
     const req = https.get({
       hostname: u.hostname,
@@ -75,16 +77,14 @@ function fetchOnce(url, dest) {
     }, (res) => {
       // Follow redirects (HF returns 302 to CDN)
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        file.close()
-        fs.unlink(dest + '.part', () => {})
+        res.resume()
         const next = res.headers.location.startsWith('http')
           ? res.headers.location
           : new URL(res.headers.location, url).toString()
         return fetchOnce(next, dest).then(resolve, reject)
       }
       if (res.statusCode !== 200) {
-        file.close()
-        fs.unlink(dest + '.part', () => {})
+        res.resume()
         return reject(new Error(`HTTP ${res.statusCode} ${res.statusMessage} for ${url}`))
       }
 
@@ -101,6 +101,7 @@ function fetchOnce(url, dest) {
         }
       })
 
+      file = fs.createWriteStream(dest + '.part')
       res.pipe(file)
       file.on('finish', () => {
         file.close(() => {
@@ -115,7 +116,7 @@ function fetchOnce(url, dest) {
       })
     })
     req.on('error', (err) => {
-      file.close()
+      file?.close()
       fs.unlink(dest + '.part', () => {})
       reject(err)
     })
