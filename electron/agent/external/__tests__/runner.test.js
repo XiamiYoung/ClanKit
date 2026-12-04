@@ -93,6 +93,32 @@ describe('external runner', () => {
     await runner.prompt('hi', [])
     expect(chunks.filter(chunk => chunk.type === 'context_update').at(-1).metrics.roundCostUsd).toBeCloseTo(0.0005125)
   })
+  describe('Codex rounds whose total passes a long-context price threshold', () => {
+    const round = async used => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-tier-'))
+      fs.writeFileSync(path.join(dir, 'litellm-models.json'), JSON.stringify({ 'gpt-tiered': { litellm_provider: 'openai', input_cost_per_token: 0.001, output_cost_per_token: 0.002, cache_read_input_token_cost: 0.0001, input_cost_per_token_above_100k_tokens: 0.002, output_cost_per_token_above_100k_tokens: 0.003, cache_read_input_token_cost_above_100k_tokens: 0.0002 } }))
+      const updates = used.map(value => ({ sessionUpdate: 'usage_update', used: value, size: 500000 }))
+      const { runner, chunks } = make({ updates, usage: { inputTokens: 1000, outputTokens: 100, cachedReadTokens: 250000, cachedWriteTokens: 0 }, quota: { model_usage: [{ model: 'gpt-tiered' }] } }, { config: { dataPath: dir } })
+      try {
+        await runner.open()
+        await runner.prompt('hi', [])
+        return chunks.filter(chunk => chunk.type === 'context_update').at(-1).metrics.roundCostUsd
+      } finally {
+        await runner.dispose()
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    it('uses base rates when every request stayed below it', async () => {
+      expect(await round([80000, 90000, 81100])).toBeCloseTo(1 + 0.2 + 25)
+    })
+    it('uses long-context rates when every request was above it', async () => {
+      expect(await round([120000, 131100])).toBeCloseTo(2 + 0.3 + 50)
+    })
+    it('stays unknown when requests fell on both sides or none were reported', async () => {
+      expect(await round([90000, 140000])).toBeNull()
+      expect(await round([])).toBeNull()
+    })
+  })
   it('does not estimate a Codex round with an unreported model', async () => {
     const { runner, chunks } = make({ usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, cachedWriteTokens: 0 } })
     await runner.open()

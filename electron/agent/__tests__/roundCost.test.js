@@ -10,6 +10,7 @@ let dir
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clank-pricing-'))
   fs.writeFileSync(path.join(dir, 'litellm-models.json'), JSON.stringify({
+    'gpt-tiered': { litellm_provider: 'openai', input_cost_per_token: 0.001, output_cost_per_token: 0.002, cache_read_input_token_cost: 0.0001, input_cost_per_token_above_100k_tokens: 0.002, output_cost_per_token_above_100k_tokens: 0.003, cache_read_input_token_cost_above_100k_tokens: 0.0002, input_cost_per_token_above_100k_tokens_priority: 0.9 },
     'gpt-test': { litellm_provider: 'openai', input_cost_per_token: 0.001, output_cost_per_token: 0.002, cache_read_input_token_cost: 0.0001, cache_creation_input_token_cost: 0.00125, input_cost_per_token_above_100k_tokens: 0.005 },
     'claude-test': { litellm_provider: 'anthropic', input_cost_per_token: 0.003, output_cost_per_token: 0.01, cache_read_input_token_cost: 0.0003, cache_creation_input_token_cost: 0.004, cache_creation_input_token_cost_above_1hr: 0.006 },
   }))
@@ -18,7 +19,7 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 const metrics = { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 20, cacheCreationInputTokens: 0, cacheReadAvailable: true, cacheWriteAvailable: true, cacheTotalAvailable: true }
 describe('round cost', () => {
   it('requires an exact model and provider, including external provider aliases', () => {
-    expect(resolvePricing({ modelId: 'gpt-test', providerType: 'codex', dataDir: dir })).toMatchObject({ input: 0.001, cacheRead: 0.0001, threshold: 100000 })
+    expect(resolvePricing({ modelId: 'gpt-test', providerType: 'codex', dataDir: dir })).toMatchObject({ input: 0.001, cacheRead: 0.0001, tiers: [{ threshold: 100000, input: 0.005 }] })
     expect(resolvePricing({ modelId: 'gpt-test-new', providerType: 'codex', dataDir: dir })).toBeNull()
     expect(resolvePricing({ modelId: 'gpt-test', providerType: 'claude_code', dataDir: dir })).toBeNull()
   })
@@ -37,7 +38,7 @@ describe('round cost', () => {
     expect(calculateCost(pricing, metrics)).toBeNull()
     expect(resolvePricing({ modelId: 'unknown', providerType: 'custom', providerId: 'other', dataDir: dir, config })).toBeNull()
   })
-  it('prices all non-overlapping categories and rejects unknown split, TTL and long tiers', () => {
+  it('prices all non-overlapping categories and rejects unknown split, TTL and unlisted long-tier rates', () => {
     const pricing = resolvePricing({ modelId: 'gpt-test', providerType: 'codex', dataDir: dir })
     expect(calculateCost(pricing, metrics)).toBeCloseTo(0.022)
     expect(calculateCost(pricing, { ...metrics, cacheReadAvailable: false })).toBeNull()
@@ -45,6 +46,23 @@ describe('round cost', () => {
     expect(calculateCost(pricing, { ...metrics, cacheCreationInputTokens: 1 })).toBeNull()
     expect(calculateCost(pricing, { ...metrics, inputTokens: 100000 })).toBeNull()
     expect(calculateCost({ ...pricing, output: null }, metrics)).toBeNull()
+  })
+  it('prices a request above the threshold at the long-context rates', () => {
+    const pricing = resolvePricing({ modelId: 'gpt-tiered', providerType: 'codex', dataDir: dir })
+    expect(calculateCost(pricing, { ...metrics, cacheReadInputTokens: 99990 })).toBeCloseTo(0.01 + 0.01 + 9.999)
+    expect(calculateCost(pricing, { ...metrics, cacheReadInputTokens: 100000 })).toBeCloseTo(0.02 + 0.015 + 20)
+  })
+  it('picks the tier of a multi-request total from the range of request sizes', () => {
+    const pricing = resolvePricing({ modelId: 'gpt-tiered', providerType: 'codex', dataDir: dir })
+    const total = { ...metrics, cacheReadInputTokens: 250000 }
+    expect(calculateCost(pricing, total, { min: 60000, max: 90000 })).toBeCloseTo(0.01 + 0.01 + 25)
+    expect(calculateCost(pricing, total, { min: 110000, max: 140000 })).toBeCloseTo(0.02 + 0.015 + 50)
+    expect(calculateCost(pricing, total, { min: 90000, max: 140000 })).toBeNull()
+  })
+  it('does not apply catalog long-context rates over user-set rates', () => {
+    const config = { providers: [{ id: 'one', type: 'codex', modelSettings: { 'gpt-tiered': { inputCostPerToken: 0.01, outputCostPerToken: 0.02 } } }] }
+    const pricing = resolvePricing({ modelId: 'gpt-tiered', providerType: 'codex', providerId: 'one', dataDir: dir, config })
+    expect(calculateCost(pricing, { ...metrics, cacheReadInputTokens: 0, inputTokens: 100001 })).toBeNull()
   })
   it('prices cache writes only with a complete observed Claude TTL breakdown', () => {
     const pricing = resolvePricing({ modelId: 'claude-test', providerType: 'claude_code', dataDir: dir })
