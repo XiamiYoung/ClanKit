@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.1](https://github.com/XiamiYoung/ClanKit/compare/v1.3.0...v1.3.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* price long-context tiers instead of showing no cost estimate ([#72](https://github.com/XiamiYoung/ClanKit/issues/72)) ([8aae5f3](https://github.com/XiamiYoung/ClanKit/commit/8aae5f32c00c5e6c27d15c785502daf7bdbeb078))
+
+
+### Documentation
+
+* add worktree and release hygiene rules ([#70](https://github.com/XiamiYoung/ClanKit/issues/70)) ([f072548](https://github.com/XiamiYoung/ClanKit/commit/f0725483bc9b989b753f76af882c63c8794dca19))
+
 ## [1.3.0](https://github.com/XiamiYoung/ClanKit/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
