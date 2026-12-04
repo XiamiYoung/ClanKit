@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.2](https://github.com/XiamiYoung/ClanKit/compare/v1.3.1...v1.3.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* preserve external context and recover terminal sessions ([9b2df9c](https://github.com/XiamiYoung/ClanKit/commit/9b2df9c3e5514f1ff9b992c4bde8edbc201493ea))
+
 ## [1.3.1](https://github.com/XiamiYoung/ClanKit/compare/v1.3.0...v1.3.1) (2026-12-04)
 
 
