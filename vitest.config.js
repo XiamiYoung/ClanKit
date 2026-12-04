@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config'
 import { resolve, dirname } from 'path'
+import { availableParallelism } from 'os'
 import { fileURLToPath } from 'url'
 import viteConfig from './vite.config.js'
 
@@ -18,6 +19,10 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
+      // Cap parallelism: on high-core machines the default (one worker per core)
+      // slows import-heavy tests about tenfold and pushes them past their
+      // timeouts. Smaller machines keep Vitest's usual cores-minus-one.
+      maxWorkers: Math.max(1, Math.min(8, availableParallelism() - 1)),
       exclude: [...configDefaults.exclude, '**/.claude/worktrees/**', 'evals/lambda/**', '**/.worktrees/**'],
       // Hook Module.prototype.require BEFORE every test file's top-level body
       // so `require('electron')` is intercepted regardless of whether it goes
