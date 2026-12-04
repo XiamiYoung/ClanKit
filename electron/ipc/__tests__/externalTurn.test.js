@@ -7,6 +7,7 @@ import path from 'node:path'
 const require = createRequire(import.meta.url)
 const { buildExternalInput, runExternalMember, runExternalCompact, steerMember, deps } = require('../externalTurn')
 const { createSessionStore } = require('../../agent/external/sessionStore')
+const terminalSessions = require('../../agent/external/terminalSessions')
 
 const roster = [{ id: 'a', name: 'Alice', description: 'Planner' }, { id: 'b', name: 'Bob', description: 'Reviewer' }]
 const input = (messages, over = {}) => buildExternalInput({
@@ -131,6 +132,33 @@ describe('overlapping turns of one member', () => {
       expect(createSessionStore(dir).get('c', 'a').pending).toBeUndefined()
     } finally { deps.createRunner = original; fs.rmSync(dir, { recursive: true, force: true }) }
   })
+  it('retries a busy Codex session only after its supervised terminal closes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-retry-'))
+    const original = deps.createRunner
+    const disposed = vi.fn().mockResolvedValue()
+    let attempts = 0
+    deps.createRunner = options => ({
+      open: async () => {
+        if (options.sessionId && ++attempts === 1) throw Object.assign(new Error('busy'), { code: 'session_in_use' })
+        return { sessionId: 's', resumed: !!options.sessionId }
+      },
+      prompt: async () => ({ stopReason: 'end_turn' }), dispose: disposed,
+    })
+    const registry = { registerLoop: vi.fn(), unregisterLoop: vi.fn(), consumePendingStop: () => false, isChatCancelled: () => false }
+    const args = { chatId: 'c', chatMeta: { chatWorkingPath: dir, aiDocEnabled: false }, config: {}, dataDir: dir, emit: vi.fn(), registry,
+      run: { agentId: 'a', agentName: 'A', external: { backend: 'codex' }, roster: [], sendAgentDefinition: false, externalKnowledge: false, externalClanKitTools: false, messages: [{ role: 'user', content: 'hello', _messageId: 'm' }] } }
+    try {
+      await runExternalMember(args)
+      const terminal = terminalSessions.opened('s')
+      terminalSessions.closed('s', terminal)
+      args.run.messages.push({ role: 'user', content: 'again', _messageId: 'm2' })
+      const result = await runExternalMember(args)
+      expect(result.success).toBe(true)
+      expect(attempts).toBe(2)
+      expect(disposed).toHaveBeenCalledTimes(3)
+      expect(terminalSessions.retryDeadline('s')).toBe(0)
+    } finally { terminalSessions.released('s'); deps.createRunner = original; fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 10000)
   it('compacts an existing native session without changing its delivery ledger', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-compact-'))
     const original = deps.createRunner

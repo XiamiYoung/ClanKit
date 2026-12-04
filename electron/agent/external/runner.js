@@ -321,6 +321,19 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
   }
 
   async function open() {
+    const started = Date.now()
+    async function timed(stage, run) {
+      const stageStarted = Date.now()
+      logger.debug('[external-open] stage started', { backend, sessionId, stage })
+      try {
+        const result = await run()
+        logger.debug('[external-open] stage finished', { backend, sessionId, stage, elapsedMs: Date.now() - stageStarted, totalMs: Date.now() - started })
+        return result
+      } catch (error) {
+        logger.debug('[external-open] stage failed', { backend, sessionId, stage, elapsedMs: Date.now() - stageStarted, totalMs: Date.now() - started, errorCode: error.code || null, rpcCode: error.rpcCode || null })
+        throw error
+      }
+    }
     try {
       if (sessionPersistence !== 'persistent' && sessionId) throw Object.assign(new Error('Ephemeral sessions cannot be resumed.'), { code: 'task_unsupported' })
       if (restrictedTask && (mcpServers.length || sessionId)) throw Object.assign(new Error('This restricted task configuration is unsupported.'), { code: 'task_unsupported' })
@@ -330,12 +343,12 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
       let relayServer = null
       if (bridgeTools.length && backend === 'codex') {
         relay = createBridgeRelay({ bridge })
-        relayServer = await relay.start()
+        relayServer = await timed('bridge-start', () => relay.start())
         // Longest first: the token is longer than any assigned credential is likely to be.
         secrets.unshift(relay.token)
       }
       const overrides = backend === 'codex' && (!nativeMcp || !nativeSkills)
-        ? await nativeSources.codexOverrides({ nativeMcp, nativeSkills, cwd, executable: getBackend(backend).locateExecutable(config) || 'codex' })
+        ? await timed('native-overrides', () => nativeSources.codexOverrides({ nativeMcp, nativeSkills, cwd, executable: getBackend(backend).locateExecutable(config) || 'codex' }))
         : null
       if (stopped) throw Object.assign(new Error('Stopped'), { code: 'unknown' })
       const spec = deps.launchSpec({ backend, config, route })
@@ -348,7 +361,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
 
       // Claude Code marks which of its commands are skills only for clients that declare this extension.
       const clientCapabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } }
-      const initialized = await client.request('initialize', { protocolVersion: 1, clientCapabilities }, SETUP_TIMEOUT_MS)
+      const initialized = await timed('initialize', () => client.request('initialize', { protocolVersion: 1, clientCapabilities }, SETUP_TIMEOUT_MS))
       if (ephemeralCodex && !ephemeralReady) throw Object.assign(new Error('Codex ephemeral sessions are unavailable; no persistent session was created.'), { code: 'ephemeral_unsupported' })
       steering = !!initialized?._meta?.steering?.supported
       const mcpCapabilities = initialized?.agentCapabilities?.mcpCapabilities || {}
@@ -358,7 +371,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
       if (bridgeTools.length && !relay && !mcpCapabilities.acp) {
         throw Object.assign(new Error('This external agent does not support the ClanKit tool bridge.'), { code: 'bridge_unsupported' })
       }
-      if (route?.setProvider) await client.request('providers/set', route.setProvider, SETUP_TIMEOUT_MS)
+      if (route?.setProvider) await timed('set-provider', () => client.request('providers/set', route.setProvider, SETUP_TIMEOUT_MS))
 
       let resumed = false
       let resumeError = null
@@ -367,7 +380,7 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
       const sessionParams = { cwd, mcpServers: [...mcpServers, ...(relayServer ? [relayServer] : bridgeTools.length ? [{ type: 'acp', name: 'clankit', serverId: bridgeId }] : [])], ...(taskOptions ? { _meta: { claudeCode: { options: taskOptions } } } : {}), ...(systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: systemPrompt }] } } : {}) }
       if (sessionId) {
         try {
-          opened = await client.request('session/load', { sessionId, ...sessionParams }, SETUP_TIMEOUT_MS)
+          opened = await timed('session-load', () => client.request('session/load', { sessionId, ...sessionParams }, SETUP_TIMEOUT_MS))
           session = sessionId
           resumed = true
         } catch (error) {
@@ -381,20 +394,20 @@ function createExternalRunner({ backend, cwd, mode, model, effort, providerId, s
       }
       if (!resumed) {
         if (requireResume) throw Object.assign(new Error('No session to resume'), { code: 'no_session' })
-        opened = await client.request('session/new', sessionParams, SETUP_TIMEOUT_MS)
+        opened = await timed('session-new', () => client.request('session/new', sessionParams, SETUP_TIMEOUT_MS))
         session = opened.sessionId
       }
       if (bridgeFailed) throw Object.assign(new Error('The ClanKit tool bridge failed to start.'), { code: 'bridge_failed' })
       if (mcpFailed) throw Object.assign(new Error('An assigned MCP server failed to start.'), { code: 'mcp_failed' })
       // Codex silently skips a server it considers a duplicate; a bridge it never reads is a failure.
-      if (relay) await relay.listed(deps.bridgeStartMs)
-      if (!nativeMcp && backend === 'codex') await confirmNativeMcpOff()
+      if (relay) await timed('bridge-list', () => relay.listed(deps.bridgeStartMs))
+      if (!nativeMcp && backend === 'codex') await timed('confirm-native-mcp-off', () => confirmNativeMcpOff())
       configOptions = opened?.configOptions || []
-      const selected = mode || (followNativeMode && backend === 'codex' && !restrictedTask ? await nativeMode() : null)
-      if (selected) await setOption('mode', selected)
+      const selected = mode || (followNativeMode && backend === 'codex' && !restrictedTask ? await timed('read-native-mode', () => nativeMode()) : null)
+      if (selected) await timed('set-mode', () => setOption('mode', selected))
       // With a provider the model is part of the route: it need not be in the tool's own list.
-      if (model && !providerId) configOptions = (await setOption('model', model))?.configOptions || configOptions
-      if (effort) await setEffort(effort)
+      if (model && !providerId) configOptions = (await timed('set-model', () => setOption('model', model)))?.configOptions || configOptions
+      if (effort) await timed('set-effort', () => setEffort(effort))
       return { sessionId: session, resumed, ...(resumeError ? { resumeError } : {}) }
     } catch (error) {
       if (error.message) error.message = redact(error.message)

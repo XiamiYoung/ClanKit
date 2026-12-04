@@ -11,8 +11,9 @@ const { ipcMain, app } = require('electron')
 const { logger } = require('../logger')
 const ds = require('../lib/dataStore')
 const external = require('../agent/external')
-const { getBackend, cleanEnv } = require('../agent/external/backends')
+const { getBackend, cleanEnv, unpacked } = require('../agent/external/backends')
 const { createSessionStore } = require('../agent/external/sessionStore')
+const terminalSessions = require('../agent/external/terminalSessions')
 
 // Both tools use UUIDs. Anything else never reaches a command line.
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -20,14 +21,33 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const isDirectory = folder => { try { return fs.statSync(folder).isDirectory() } catch { return false } }
 
 /** Open a new terminal window running the tool. */
-function launchTerminal({ executable, args, cwd, platform = process.platform }) {
+function launchTerminal({ executable, args, cwd, backend, platform = process.platform }) {
   const options = { cwd, env: cleanEnv(), detached: true, stdio: 'ignore' }
   let child
   if (platform === 'win32') {
-    // `start` gives the program a console window of its own. The arguments are a fixed word and a
-    // validated session id, and the program path is quoted, so cmd has nothing to interpret.
-    child = spawn('cmd.exe', ['/d', '/s', '/c', `"start "ClanKit" "${executable}" ${args.join(' ')}"`],
-      { ...options, detached: false, windowsHide: true, windowsVerbatimArguments: true })
+    // A job object keeps only this terminal's descendants together, even when the console closes.
+    // The supervisor owns the job until the console process exits, then Windows closes the job.
+    const script = unpacked(path.join(__dirname, '../agent/external/windowsTerminalSupervisor.ps1'))
+    child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
+      '-Executable', executable, '-Arguments', args.join(' '), '-WorkingDirectory', cwd, ...(backend === 'codex' ? ['-DedicatedCodex'] : [])],
+      { ...options, detached: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    return new Promise((resolve, reject) => {
+      const sessionId = args.at(-1)
+      const tracked = SESSION_ID.test(sessionId || '')
+      const terminalRecord = tracked ? terminalSessions.opened(sessionId) : null
+      let ready = false
+      let output = ''
+      let errorOutput = ''
+      const timeout = setTimeout(() => { child.kill(); reject(new Error('Terminal supervisor did not start in time.')) }, 30000)
+      child.stdout.on('data', data => {
+        if (ready) return
+        output += data.toString()
+        if (output.includes('READY')) { ready = true; clearTimeout(timeout); child.unref(); resolve() }
+      })
+      child.stderr.on('data', data => { errorOutput = (errorOutput + data.toString()).slice(-2000) })
+      child.once('error', error => { clearTimeout(timeout); reject(error) })
+      child.once('close', code => { clearTimeout(timeout); if (tracked) ready ? terminalSessions.closed(sessionId, terminalRecord) : terminalSessions.released(sessionId, terminalRecord); if (!ready) reject(new Error(errorOutput.trim() || `Terminal supervisor exited (${code}).`)) })
+    })
   } else if (platform === 'darwin') {
     const script = [
       'on run argv',
@@ -177,7 +197,7 @@ function createHandlers({ store, config, backend, probeBackend, createRunner, la
         const tool = backend(record.backend)
         const executable = tool.locateExecutable(config())
         if (!executable) return { success: false, error: `${tool.name} was not found on this computer.` }
-        await launch({ executable, args: tool.resumeArgs(record.sessionId), cwd: record.cwd })
+        await launch({ executable, args: tool.resumeArgs(record.sessionId), cwd: record.cwd, backend: record.backend })
         return { success: true }
       } catch (error) {
         return { success: false, error: error.message }
