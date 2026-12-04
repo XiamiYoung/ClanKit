@@ -56,6 +56,19 @@ function createHandlers({ store, config, backend, probeBackend, createRunner, la
   }
 
   return {
+    async subscriptionUsage(providerId) {
+      try {
+        const settings = config()
+        const provider = (settings.providers || []).find(item => item.id === providerId && ['codex', 'claude_code'].includes(item.type))
+        if (!provider) return { success: false }
+        const backendId = provider.type === 'codex' ? 'codex' : 'claude-code'
+        const ordered = { ...settings, providers: [provider, ...settings.providers.filter(item => item !== provider)] }
+        const usage = await require('../agent/external/subscriptionUsage').readSubscriptionUsage(backendId, ordered)
+        return { success: true, ...usage }
+      } catch {
+        return { success: false }
+      }
+    },
     async testTask(providerId, model) {
       const settings = config()
       const providers = settings.providers || []
@@ -187,6 +200,7 @@ function register() {
   ipcMain.handle('external:locate', (_, id, options) => handlers.locate(id, options))
   ipcMain.handle('external:probe', (_, id, options) => handlers.probe(id, options))
   ipcMain.handle('external:test', (_, id, options) => handlers.test(id, options))
+  ipcMain.handle('external:subscription-usage', (_, providerId) => handlers.subscriptionUsage(providerId))
   ipcMain.handle('external:test-task', (_, providerId, model) => handlers.testTask(providerId, model))
   ipcMain.handle('external:native-sources', (_, providerId, options) => handlers.nativeSources(providerId, options))
   ipcMain.handle('external:session', (_, chatId, agentId) => handlers.session(chatId, agentId))

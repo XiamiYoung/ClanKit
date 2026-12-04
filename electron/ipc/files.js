@@ -4,9 +4,8 @@
  */
 const path = require('path')
 const fs = require('fs')
-const os = require('os')
 const { v4: uuidv4 } = require('uuid')
-const { ipcMain, dialog, shell } = require('electron')
+const { ipcMain, dialog } = require('electron')
 const { execFile } = require('child_process')
 const { logger } = require('../logger')
 const ds = require('../lib/dataStore')
@@ -138,29 +137,6 @@ function register() {
       .map(p => p.trim())
       .filter(Boolean)
       .map(p => readAttachment(p))
-  })
-
-  // files:open-image-data-uri -- write a base64 data URI to a temp file and open with the OS viewer
-  ipcMain.handle('files:open-image-data-uri', async (_, { dataUri, name }) => {
-    try {
-      // Extract base64 payload from data URI (data:<mediaType>;base64,<data>)
-      const match = dataUri.match(/^data:(image\/[^;]+);base64,(.+)$/s)
-      if (!match) return { error: 'Invalid data URI' }
-      const ext = match[1].split('/')[1] || 'png'
-      // Use a short hash of the image data as filename so each unique image gets its own file
-      // and re-clicking never re-writes the same content
-      const crypto = require('crypto')
-      const hash = crypto.createHash('md5').update(match[2]).digest('hex').slice(0, 10)
-      const tmpPath = path.join(os.tmpdir(), `clankit-img-${hash}.${ext}`)
-      if (!fs.existsSync(tmpPath)) {
-        fs.writeFileSync(tmpPath, Buffer.from(match[2], 'base64'))
-      }
-      const result = await shell.openPath(tmpPath)
-      if (result) return { error: result }
-      return { success: true }
-    } catch (err) {
-      return { error: err.message }
-    }
   })
 
   // Get image from Windows clipboard via PowerShell.

@@ -1,6 +1,7 @@
 <template>
   <div class="xp">
     <p class="hint">{{ t('external.driverNote', { tool: tool.name }) }}</p>
+    <SubscriptionUsage :provider-id="provider.id" :name="tool.name" :provider-type="provider.type" />
 
     <div class="form-group">
       <label class="form-label" for="xp-program">{{ t('external.programPath') }}</label>
@@ -47,6 +48,7 @@ import { useI18n } from '../../i18n/useI18n'
 import { externalTool } from '../../utils/externalAgents'
 import AppButton from '../common/AppButton.vue'
 import AppTooltip from '../common/AppTooltip.vue'
+import SubscriptionUsage from '../common/SubscriptionUsage.vue'
 
 // The settings are edited in place; the provider page saves them like those of any other provider.
 const props = defineProps({

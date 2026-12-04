@@ -666,7 +666,6 @@ async function onPaste(e) {
         const mediaType = item.type
         const ext = mediaType.split('/')[1] || 'png'
         const name = `screenshot-${Date.now()}.${ext}`
-        const placeholder = `[${name}]`
         const reader = new FileReader()
         reader.onload = (ev) => {
           const dataUri = ev.target.result
@@ -674,9 +673,8 @@ async function onPaste(e) {
           emit('attach', [{
             id: uuidv4(), name, type: 'image',
             base64, mediaType, preview: dataUri,
-            size: file.size, path: null, placeholderText: placeholder,
+            size: file.size, path: null,
           }])
-          appendTextAtEnd(placeholder)
         }
         reader.readAsDataURL(file)
         return

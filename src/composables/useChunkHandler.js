@@ -200,6 +200,10 @@ export function useChunkHandler({
   }
 
   async function handleChunk(cId, chunk) {
+    if (chunk.type === 'external_usage_refresh') {
+      import('./subscriptionUsage').then(({ refreshSubscriptionUsage }) => refreshSubscriptionUsage(chunk.providerId, true))
+      return
+    }
     // Sub-agent chunks are tagged with `subagentId` by SubAgentManager so the
     // renderer can keep them OUT of the parent agent's msg.content. Dropping
     // them here serves two purposes:

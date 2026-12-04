@@ -63,6 +63,10 @@ export function buildToolLog(toolSegs) {
 const PRIVATE_TOOLS = new Set(['load_skill', 'read_skill_resource', 'read_memory', 'update_memory', 'search_chat_history', 'knowledge_manage', 'clankit_knowledge'])
 const isPrivateTool = name => PRIVATE_TOOLS.has((name || '').replace(/^mcp__(?:clankit|clankit_tools)__/, '').replace(/^mcp\.(?:clankit|clankit_tools)\./, ''))
 
+// A message can be nothing but a screenshot; the model and the history still need some text for it.
+export const IMAGE_ONLY_TEXT = '[Image]'
+const hasImage = m => !!m.attachments?.some(a => a.type === 'image')
+
 /**
  * Project stored chat messages into the history sent to the main process.
  * Keeps _agentId/_userAgentId so the single-agent path can prefix messages
@@ -72,12 +76,12 @@ export function buildApiHistory(messages, { resolveBlobs = true } = {}) {
   const rejected = rejectedFileMessages(messages)
   return messages
     .filter(m => {
-      if (m.role === 'user') return !!m.content
+      if (m.role === 'user') return !!(m.content || hasImage(m))
       if (m.role === 'assistant' && !m.streaming) return !!(m.content || m.segments?.length)
       return false
     })
     .map(m => {
-      let content = m.content || ''
+      let content = m.content || (m.role === 'user' && hasImage(m) ? IMAGE_ONLY_TEXT : '')
       // Resolve long-blob markers so the LLM sees the full content
       if (resolveBlobs && m.longBlobs && Object.keys(m.longBlobs).length > 0) {
         content = content.replace(/\{\{BLOB:([a-z0-9-]+)\}\}/g, (_, id) => m.longBlobs[id] ?? '')

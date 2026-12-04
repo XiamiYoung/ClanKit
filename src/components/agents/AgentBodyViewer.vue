@@ -396,7 +396,7 @@
                           {{ !draftModelId ? t('agents.selectModelAndTest') : t('agents.testBeforeSave') }}
                         </span>
                       </label>
-                      <p v-if="isExternal" class="bv-external-model-note">{{ t('external.driverNote', { tool: externalTool(draftProviderType)?.name }) }}</p>
+                      <SubscriptionUsage v-if="isExternal && draftProviderKey" :provider-id="draftProviderKey" :name="externalTool(draftProviderType).name" :provider-type="draftProviderType" />
                       <div v-if="isExternal" class="bv-test-row">
                         <AppButton size="compact" :loading="modelsLoading" :disabled="modelsLoading" @click="modelsStore.fetchModelsForProvider(draftProviderKey)">{{ t('external.refreshModels') }}</AppButton>
                         <span v-if="modelsStore.modelFetchErrors?.[draftProviderKey]" class="bv-test-result error" role="status">{{ modelsStore.modelFetchErrors[draftProviderKey] }}</span>
@@ -776,9 +776,10 @@
                   <span class="bv-summary-icon">🤖</span>
                   <div class="bv-summary-content">
                     <span class="bv-summary-label">{{ t('agents.aiModel') }} <span v-if="isChatOverride('model')" class="bv-chat-badge">{{ t('agents.chatOverrideBadge') }}</span></span>
-                    <span class="bv-summary-value" :class="{ muted: !draftModelId }">
-                      {{ draftModelId ? currentModelLabel : (locale.value === 'zh' ? '未设置' : 'Not set') }}
-                    </span>
+                    <div class="bv-summary-model-value">
+                      <span class="bv-summary-value" :class="{ muted: !draftModelId }">{{ draftModelId ? currentModelLabel : (locale.value === 'zh' ? '未设置' : 'Not set') }}</span>
+                      <SubscriptionUsage v-if="isExternal && draftProviderKey" :provider-id="draftProviderKey" :name="externalTool(draftProviderType).name" :provider-type="draftProviderType" />
+                    </div>
                   </div>
                   <svg class="bv-summary-chevron" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
                 </div>
@@ -900,6 +901,7 @@
 
 <script setup>
 import NativeSourceList from './NativeSourceList.vue'
+import SubscriptionUsage from '../common/SubscriptionUsage.vue'
 import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue'
 import { useAgentsStore, BUILTIN_SYSTEM_AGENT_ID } from '../../stores/agents'
 import { useModelsStore } from '../../stores/models'
@@ -2896,6 +2898,7 @@ function saveAll() {
   gap: 0.25rem;
   min-width: 0;
 }
+.bv-summary-model-value { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 
 .bv-summary-label {
   font-family: 'Inter', sans-serif;

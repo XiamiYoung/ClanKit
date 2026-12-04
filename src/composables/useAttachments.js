@@ -88,9 +88,9 @@ export function useAttachments({ inputText, mentionInputRef, dbg }) {
     const pathTexts = []
     for (const att of results) {
       if (att.type === 'image') {
-        const placeholder = att.path || att.name
-        imageAtts.push({ ...att, placeholderText: placeholder })
-        pathTexts.push(placeholder)
+        // A picture without a file has no path to write; its thumbnail is enough.
+        imageAtts.push({ ...att, placeholderText: att.path })
+        if (att.path) pathTexts.push(att.path)
       } else {
         if (att.path) pathTexts.push(att.path)
       }

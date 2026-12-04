@@ -645,7 +645,7 @@
                   @escape="onEscape"
                   @focus="inputFocused = true"
                   @blur="onInputBlur"
-                  @attach="atts => handleAttachResults(atts)"
+                  @attach="atts => attachments.push(...atts)"
                   @preview-blob="content => viewingBlobContent = content"
                 />
                 <!-- Escape retrieve button (visible while running) -->
@@ -683,6 +683,7 @@
               <div class="flex items-center justify-between mt-1.5 px-1">
                 <!-- Permission Mode Selector & Status (left) -->
                 <div class="flex items-center gap-1.5">
+                  <SubscriptionUsage v-for="provider in externalUsageProviders" :key="provider.id" :provider-id="provider.id" :name="provider.name" :provider-type="provider.type" />
                   <button v-if="hasChatgptPlanAgent" type="button" class="chatgpt-usage-indicator" v-tooltip="t('chatgpt.viewUsageInBrowser')" :aria-label="t('chatgpt.viewUsageInBrowser')" @click="openChatgptUsage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8v-6"/></svg></button>
                   <!-- Permission Mode Label & Selector -->
                   <span v-if="chatRuntimeMix === 'all'" class="text-xs" style="color:#6B7280;">{{ t('external.allExternalPermission') }}</span>
@@ -971,6 +972,7 @@
 
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, onErrorCaptured, watch, toRaw, provide } from 'vue'
+import SubscriptionUsage from '../components/common/SubscriptionUsage.vue'
 defineOptions({ name: 'ChatsView', inheritAttrs: false })
 import { useRoute, useRouter } from 'vue-router'
 import { useChatsStore } from '../stores/chats'
@@ -1599,6 +1601,16 @@ function systemAgentIdsOf(chat) {
   return id ? [id] : []
 }
 const activeSystemAgentIds = computed(() => systemAgentIdsOf(chatsStore.activeChat))
+const externalUsageProviders = computed(() => {
+  const providers = configStore.config?.providers || []
+  const matches = activeSystemAgentIds.value.map(id => {
+    const agent = agentsStore.getAgentById(id)
+    const provider = providers.find(item => item.id === agent?.providerId || item.type === agent?.providerId)
+    if (!provider || !['codex', 'claude_code'].includes(provider.type)) return null
+    return { id: provider.id, name: provider.alias || provider.name || provider.type, type: provider.type }
+  }).filter(Boolean)
+  return [...new Map(matches.map(provider => [provider.id, provider])).values()]
+})
 const externalMemberRunning = computed(() => activeSystemAgentIds.value.some(id => isExternalAgent(agentsStore.getAgentById(id)) && runningAgentKeys.has(`${chatsStore.activeChatId}:${id}`)))
 const hasExternalMember = computed(() => activeSystemAgentIds.value.some(id => isExternalAgent(agentsStore.getAgentById(id))))
 

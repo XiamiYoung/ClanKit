@@ -96,6 +96,23 @@ describe('createSessionStore', () => {
 })
 
 describe('overlapping turns of one member', () => {
+  it('requests a usage refresh after an external task ends', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-usage-'))
+    const original = deps.createRunner
+    const emit = vi.fn()
+    deps.createRunner = () => ({ open: async () => ({ sessionId: 's', resumed: false }), prompt: async () => ({ stopReason: 'end_turn' }), dispose: async () => {} })
+    try {
+      await runExternalMember({
+        run: { agentId: 'a', agentName: 'A', external: { backend: 'codex', toolProviderId: 'provider' }, roster: [], messages: [{ role: 'user', content: 'go', _messageId: 'm' }] },
+        chatId: 'c', chatMeta: { chatWorkingPath: dir }, config: {}, dataDir: dir, emit,
+        registry: { registerLoop: vi.fn(), unregisterLoop: vi.fn(), consumePendingStop: () => false, isChatCancelled: () => false },
+      })
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'external_usage_refresh', providerId: 'provider' }))
+    } finally {
+      deps.createRunner = original
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
   it('keeps an interrupted delivery pending and confirms it after retry', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clankit-pending-'))
     const original = deps.createRunner

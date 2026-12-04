@@ -1,5 +1,6 @@
 ﻿<template>
   <div>
+    <ImageViewer :src="viewerSrc" @close="viewerSrc = null" />
     <!-- ── User message ─────────────────────────────────────────────────────── -->
     <template v-if="message.role === 'user'">
       <!-- Image attachments -->
@@ -13,8 +14,8 @@
           :src="att.preview"
           :alt="att.name"
           style="max-width:280px; max-height:200px; border-radius:10px; object-fit:contain; display:block; background:rgba(255,255,255,0.12); cursor:pointer;"
-          v-tooltip="t('common.clickToOpen') + ' ' + att.name"
-          @click="openImage(att)"
+          v-tooltip="t('chats.enlargeImage', { name: t('chats.image') })"
+          @click="viewerSrc = att.preview"
         />
       </div>
       <!-- Inline content: text segments interleaved with blob chips -->
@@ -332,7 +333,7 @@
             <img
               :src="resolveImageSrc(img)"
               class="inline-image"
-              @click="openImageFullscreen(resolveImageSrc(img), img)"
+              @click="viewerSrc = resolveImageSrc(img)"
             />
             <button
               class="inline-image-quote-btn"
@@ -467,6 +468,7 @@
 </template>
 
 <script setup>
+import ImageViewer from '../common/ImageViewer.vue'
 import { ref, computed, reactive, watch, watchEffect, onUpdated, onBeforeUnmount, toRaw, nextTick, defineAsyncComponent } from 'vue'
 import { marked } from 'marked'
 import { replaceChatDiagrams } from '../../utils/mermaidDiagrams'
@@ -584,11 +586,7 @@ const imageAttachments = computed(() =>
   (props.message.attachments || []).filter(a => a.type === 'image' && a.preview)
 )
 
-function openImage(att) {
-  if (window.electronAPI?.openImageDataUri) {
-    window.electronAPI.openImageDataUri(att.preview, att.name)
-  }
-}
+const viewerSrc = ref(null)
 
 // ── 3D asset detection ────────────────────────────────────────────────────────
 const MODEL_EXT_RE = /\.(glb|gltf|obj|stl|babylon|fbx)(\?[^\s)]*)?$/i
@@ -1553,26 +1551,6 @@ function resolveImageSrc(img) {
   if (img.data) return `data:image/png;base64,${img.data}`
   return ''
 }
-
-// Open image with the OS default image viewer (or fallback to a new browser window)
-function openImageFullscreen(dataUri, imgObj) {
-  if (window.electronAPI?.openImageDataUri) {
-    const ext = imgObj?.mimeType?.split('/')[1] || 'png'
-    window.electronAPI.openImageDataUri(dataUri, `image.${ext}`)
-    return
-  }
-  // Fallback for non-Electron environments
-  const win = window.open('', '_blank')
-  if (!win) return
-  const style = win.document.createElement('style')
-  style.textContent = 'body{margin:0;background:#1A1A1A;display:flex;align-items:center;justify-content:center;min-height:100vh;}img{max-width:100%;max-height:100vh;object-fit:contain;}'
-  win.document.head.appendChild(style)
-  win.document.title = 'Image'
-  const imgEl = win.document.createElement('img')
-  imgEl.src = dataUri
-  win.document.body.appendChild(imgEl)
-}
-
 
 // ── File diff ────────────────────────────────────────────────────────────────
 function getDiff(i, seg) {

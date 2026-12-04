@@ -33,7 +33,7 @@ function ensureTipEl() {
     // text wrap at max-width keeps the box == visible content.
     'width: max-content',
     'max-width: min(18rem, calc(100vw - 16px))',
-    'white-space: normal',
+    'white-space: pre-line',
     'word-break: break-word',
     'box-sizing: border-box',
     'box-shadow: 0 4px 12px rgba(0,0,0,0.18)',
@@ -52,6 +52,7 @@ function showTip(el) {
   // Clear any pending hide so rapid re-enter doesn't get swallowed
   if (_hideTimer) { clearTimeout(_hideTimer); _hideTimer = null }
   tip.textContent = text
+  tip.style.maxWidth = el.hasAttribute('data-tooltip-wide') ? 'min(30rem, calc(100vw - 16px))' : 'min(18rem, calc(100vw - 16px))'
 
   // Measure after writing text so getBoundingClientRect is accurate
   // (briefly make visible but off-screen for measurement)

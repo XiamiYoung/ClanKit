@@ -1,6 +1,9 @@
 export const en = {
   providerCategories: { category: 'Provider category', subscription: 'Subscription', api: 'API Key', subscriptionHint: 'Connect with a signed-in subscription or a locally installed coding tool.', apiHint: 'Connect using an API credential. Local API-compatible providers can run without a key.', claudeCodeNote: 'Passes requests through to locally installed Claude Code. Requires installation and sign-in; its own instructions, tools and permissions apply.', codexNote: 'Passes requests through to locally installed Codex. Requires installation and sign-in; its own instructions, tools and permissions apply.' },
   external: {
+    usageUnavailable: 'Unavailable',
+    usageDescription: '5-hour remaining {fiveHour} · resets {fiveHourReset}\nWeekly remaining {weekly} · resets {weeklyReset}',
+    usageShort: '5h {fiveHour} · week {weekly}',
     modeShared: 'Every agent that uses this provider runs in this mode.',
     codexModeHint: 'On Windows, some sandboxed modes can take very long to prepare or fail to start. If a reply never begins, stop it and choose another mode.',
     programPath: 'Program path',
@@ -3091,6 +3094,9 @@ Always reply in the same language as the user's most recent message.`,
 export const zh = {
   providerCategories: { category: '提供商分类', subscription: '订阅', api: 'API Key', subscriptionHint: '\u4f7f\u7528\u5df2\u767b\u5f55\u7684\u8ba2\u9605\u6216\u672c\u673a\u5b89\u88c5\u7684\u7f16\u7a0b\u5de5\u5177\u8fde\u63a5\u3002', apiHint: '\u4f7f\u7528 API \u51ed\u8bc1\u8fde\u63a5\uff1b\u672c\u5730 API \u517c\u5bb9\u670d\u52a1\u53ef\u4e0d\u9700\u5bc6\u94a5\u3002', claudeCodeNote: '将请求透传给本机的 Claude Code。需先安装并登录，使用它自己的指令、工具和权限。', codexNote: '将请求透传给本机的 Codex。需先安装并登录，使用它自己的指令、工具和权限。' },
   external: {
+    usageUnavailable: '不可用',
+    usageDescription: '5 小时剩余 {fiveHour} · {fiveHourReset} 重置\n每周剩余 {weekly} · {weeklyReset} 重置',
+    usageShort: '5小时 {fiveHour} · 每周 {weekly}',
     modeShared: '使用此 provider 的所有 Agent 都以这个模式运行。',
     codexModeHint: '在 Windows 上，部分沙箱模式准备时间很长或无法启动。如果一直没有回复，请停止并换一个模式。',
     programPath: '程序路径',
