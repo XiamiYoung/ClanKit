@@ -753,7 +753,7 @@ function stripBase64(text) {
 // (1F600-1F64F), Misc Symbols (2600-27BF), ZWJ + variation selectors. Without
 // these, a single emoji in a filename breaks the entire path match and the
 // open/folder buttons never appear.
-const _P_FILE  = '\\w\\u00C0-\\u024F\\u4E00-\\u9FFF\\u3400-\\u4DBF.\\-\\u{1F000}-\\u{1FFFF}\\u{2600}-\\u{27BF}\\u{FE00}-\\u{FE0F}\\u{200D}'
+const _P_FILE  = '\\w$\\u00C0-\\u024F\\u4E00-\\u9FFF\\u3400-\\u4DBF.\\-\\u{1F000}-\\u{1FFFF}\\u{2600}-\\u{27BF}\\u{FE00}-\\u{FE0F}\\u{200D}'
 const _P_DIR   = _P_FILE + ' '   // directory segments may contain spaces
 const _P_DIR_S = _P_FILE         // Unix/posix segments (no spaces)
 const FILE_PATH_RE = new RegExp(
@@ -829,9 +829,15 @@ function convertLocalLinks(html) {
     const href = link.getAttribute('href')
     if (!href || /^(?:https?:|mailto:|#)/i.test(href)) continue
     let path
-    try { path = decodeURIComponent(href) } catch { continue }
+    try {
+      if (/^file:\/\//i.test(href)) {
+        const url = new URL(href)
+        path = decodeURIComponent(url.hostname && url.hostname !== 'localhost' ? `//${url.hostname}${url.pathname}` : url.pathname)
+      } else path = decodeURIComponent(href)
+    } catch { continue }
     // Codex may format Windows paths as /C:/... in Markdown links.
     if (/^\/[a-z]:[\\/]/i.test(path)) path = path.slice(1)
+    if (/^\/\/(?:wsl\$|wsl\.localhost)\//i.test(path)) path = path.replace(/\//g, '\\')
     if (/^[a-z]:[\\/]/i.test(path)) path = path.replace(/\//g, '\\')
     if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) continue
     if (!/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path)) {
@@ -930,21 +936,68 @@ function renderMarkdown(text) {
     const withRecommendButtons = expandRecommendAgentTags(stripped)
     const clean = stripBase64(withRecommendButtons)
     let raw = marked.parse(clean, { breaks: true, gfm: true })
-    if (svgArtifacts.value.length && raw.includes('<img')) {
+    const localImages = []
+    const localLinks = []
+    if (raw.includes('<img') || raw.includes('<a ')) {
       // Match local paths before DOMPurify removes drive-letter image sources.
       const template = document.createElement('template')
       template.innerHTML = raw
+      for (const link of template.content.querySelectorAll('a[data-clankit-local-link]')) link.removeAttribute('data-clankit-local-link')
+      for (const link of template.content.querySelectorAll('a[href]')) {
+        const href = link.getAttribute('href')
+        if (!/^(?:file:\/\/|[a-z]:[\\/]|\\\\)/i.test(href)) continue
+        link.removeAttribute('href')
+        link.setAttribute('data-clankit-local-link', String(localLinks.push(href) - 1))
+      }
+      for (const img of template.content.querySelectorAll('img[data-clankit-local-image]')) {
+        img.removeAttribute('data-clankit-local-image')
+      }
       for (const img of template.content.querySelectorAll('img[src]')) {
         let source = img.getAttribute('src')
+        const isUncPath = /^\\\\/.test(source) || /^file:\/\/(?!localhost(?:\/|$))[^/]+\//i.test(source)
+        if (/^file:\/\//i.test(source)) {
+          try {
+            const url = new URL(source)
+            source = url.hostname && url.hostname !== 'localhost' ? `//${url.hostname}${url.pathname}` : url.pathname
+          } catch { continue }
+        }
         try { source = decodeURIComponent(source) } catch { continue }
         source = source.replace(/\\/g, '/').replace(/^\.\//, '')
         if (svgArtifacts.value.some(file => source === file.name || source === file.path.replace(/\\/g, '/'))) {
           img.remove()
+          continue
         }
+        if (/^\/[a-z]:\//i.test(source)) source = source.slice(1)
+        if (/^[a-z][a-z\d+.-]*:/i.test(source) && !/^[a-z]:\//i.test(source)) continue
+        if (source.startsWith('//') && !isUncPath && !/^\/\/(?:wsl\$|wsl\.localhost)\//i.test(source)) continue
+        if (!/^(?:[a-z]:\/|\/)/i.test(source)) {
+          const workingPath = chatsStore.chats.find(chat => chat.id === props.chatId)?.workingPath
+          if (!workingPath) continue
+          source = `${workingPath.replace(/[\\/]+$/, '').replace(/\\/g, '/')}/${source}`
+        }
+        const encoded = source.split('/').map((part, index) => index === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join('/')
+        img.removeAttribute('src')
+        const url = source.startsWith('//') ? `vault-asset:${encoded}` : `vault-asset://${source.startsWith('/') ? '' : '/'}${encoded}`
+        img.setAttribute('data-clankit-local-image', String(localImages.push(url) - 1))
       }
       raw = template.innerHTML
     }
-    const sanitized = DOMPurify.sanitize(raw)
+    let sanitized = DOMPurify.sanitize(raw)
+    if (localImages.length || localLinks.length) {
+      const template = document.createElement('template')
+      template.innerHTML = sanitized
+      for (const img of template.content.querySelectorAll('img[data-clankit-local-image]')) {
+        const index = img.getAttribute('data-clankit-local-image')
+        img.removeAttribute('data-clankit-local-image')
+        if (/^\d+$/.test(index) && localImages[Number(index)]) img.setAttribute('src', localImages[Number(index)])
+      }
+      for (const link of template.content.querySelectorAll('a[data-clankit-local-link]')) {
+        const index = link.getAttribute('data-clankit-local-link')
+        link.removeAttribute('data-clankit-local-link')
+        if (/^\d+$/.test(index) && localLinks[Number(index)]) link.setAttribute('href', localLinks[Number(index)])
+      }
+      sanitized = template.innerHTML
+    }
     // Highlight @mentions using exact agent names from the store.
     // Sorted longest-first so "Yeo Bo Jun" matches before "Bo Jun" if both exist.
     const allAgents = agentsStore.agents || []

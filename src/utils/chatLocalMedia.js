@@ -12,11 +12,10 @@ export function extractLocalMedia(text) {
     if (/^file:\/\//i.test(path)) {
       try {
         const url = new URL(path)
-        if (url.hostname && url.hostname !== 'localhost') return match
-        path = decodeURIComponent(url.pathname).replace(/^\/(?=[A-Za-z]:\/)/, '')
+        path = decodeURIComponent(url.hostname && url.hostname !== 'localhost' ? `//${url.hostname}${url.pathname}` : url.pathname).replace(/^\/(?=[A-Za-z]:\/)/, '')
       } catch { return match }
     }
-    if (!/^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(path)) return match
+    if (!/^(?:[A-Za-z]:[\\/]|\/(?!\/)|\\\\|\/\/(?:wsl\$|wsl\.localhost)\/)/i.test(path)) return match
     const extension = path.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase()
     const mimeType = TYPES[extension]
     if (!mimeType) return match
@@ -25,7 +24,8 @@ export function extractLocalMedia(text) {
     if (!seen.has(key)) {
       seen.add(key)
       const encoded = normalized.split('/').map((part, index) => index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join('/')
-      files.push({ path, name: normalized.split('/').pop(), mimeType, url: `vault-asset://${normalized.startsWith('/') ? '' : '/'}${encoded}` })
+      const url = normalized.startsWith('//') ? `vault-asset:${encoded}` : `vault-asset://${normalized.startsWith('/') ? '' : '/'}${encoded}`
+      files.push({ path, name: normalized.split('/').pop(), mimeType, url })
     }
     return label
   })
