@@ -37,12 +37,19 @@ describe('ImageViewer', () => {
     expect(transform()).toContain('translate(0px, 0px)')
   })
 
-  it('closes only from its button', async () => {
+  it('closes on Escape and background clicks, but not image clicks', async () => {
     wrapper = mount(ImageViewer, { attachTo: document.body, props: { src: 'data:image/png;base64,AA' } })
     await nextTick()
-    document.body.querySelector('.image-stage').click()
+    const dialog = document.body.querySelector('.image-dialog')
+    document.body.querySelector('.image-large').click()
     expect(wrapper.emitted('close')).toBeUndefined()
-    document.body.querySelector('.close-button').click()
+    document.body.querySelector('.image-stage').click()
     expect(wrapper.emitted('close')).toHaveLength(1)
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(wrapper.emitted('close')).toHaveLength(2)
+    dialog.click()
+    expect(wrapper.emitted('close')).toHaveLength(3)
+    document.body.querySelector('.close-button').click()
+    expect(wrapper.emitted('close')).toHaveLength(4)
   })
 })
