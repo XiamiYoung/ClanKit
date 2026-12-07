@@ -1108,9 +1108,9 @@ function _playChunkAudio(audioUrl) {
 }
 
 function _fileToVaultUrl(filePath) {
-  // Convert OS path to vault-asset:// URL (handles Windows backslashes)
   const normalized = filePath.replace(/\\/g, '/')
-  return `vault-asset://${normalized.startsWith('/') ? '' : '/'}${normalized}`
+  const encoded = normalized.split('/').map((part, index) => index === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join('/')
+  return normalized.startsWith('//') ? `vault-asset:${encoded}` : `vault-asset://${normalized.startsWith('/') ? '' : '/'}${encoded}`
 }
 
 function _ttsPlayNext() {
