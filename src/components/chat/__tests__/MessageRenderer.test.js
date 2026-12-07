@@ -13,13 +13,15 @@ import { createPinia, setActivePinia } from 'pinia'
 
 // ── Module mocks (before imports) ──────────────────────────────────────────
 
-vi.mock('marked', () => ({
-  marked: {
-    parse: (text) => `<p>${text}</p>`,
+const markdownState = vi.hoisted(() => ({ real: false }))
+vi.mock('marked', async (importOriginal) => {
+  const original = await importOriginal()
+  return { marked: {
+    parse: (text, options) => markdownState.real ? original.marked.parse(text, options) : `<p>${text}</p>`,
     setOptions: vi.fn(),
     use: vi.fn(),
-  },
-}))
+  } }
+})
 const sanitizerState = vi.hoisted(() => ({ useRealSanitizer: false }))
 vi.mock('dompurify', async (importOriginal) => {
   const { default: createDOMPurify } = await importOriginal()
@@ -111,6 +113,8 @@ function mountMsg(message, extraProps = {}) {
 beforeEach(() => {
   setActivePinia(createPinia())
   sanitizerState.useRealSanitizer = false
+  markdownState.real = false
+  vi.clearAllMocks()
   mockState.docPath = ''
   mockState.probeCache = {}
   mockState.chats = []
@@ -140,6 +144,54 @@ it('opens Codex Windows links with a native absolute path', () => {
 })
 
 // ── Tests ──────────────────────────────────────────────────────────────────
+
+it('opens and copies real Markdown file links after sanitization', async () => {
+  markdownState.real = true
+  sanitizerState.useRealSanitizer = true
+  const content = '[Review](<D:/ObsidianVault/general/Year-End Performance Review.xlsx>)'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  const path = 'D:\\ObsidianVault\\general\\Year-End Performance Review.xlsx'
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  wrapper.get('.file-link-name').element.click()
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith(path)
+  wrapper.get('.file-path-folder').element.click()
+  expect(window.electronAPI.showInFolder).toHaveBeenCalledWith(path)
+  wrapper.get('.file-path-copy').element.click()
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith(path)
+})
+
+it('opens file URLs containing encoded spaces', () => {
+  markdownState.real = true
+  sanitizerState.useRealSanitizer = true
+  const content = '[Review](file:///D:/My%20Files/review.xlsx)'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  wrapper.get('.file-link-name').element.click()
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith('D:\\My Files\\review.xlsx')
+})
+
+it('provides file actions for a plain Windows spreadsheet path', () => {
+  const content = 'D:\\ObsidianVault\\general\\Year-End Performance Review.xlsx'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  wrapper.get('.file-path-open').element.click()
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith(content)
+  expect(wrapper.get('.file-path-copy').attributes('data-path')).toBe(content)
+})
+
+it('copies web links and opens them externally', async () => {
+  markdownState.real = true
+  sanitizerState.useRealSanitizer = true
+  const content = '[Website](https://example.com/test)'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  wrapper.get('a').element.click()
+  expect(window.electronAPI.openExternal).toHaveBeenCalledWith('https://example.com/test')
+  wrapper.get('.file-path-copy').element.click()
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith('https://example.com/test')
+})
 
 describe('MessageRenderer', () => {
   it('shows cached input and percentage on hover, and marks missing historical cache data', async () => {
