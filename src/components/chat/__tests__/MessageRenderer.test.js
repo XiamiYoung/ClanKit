@@ -139,6 +139,57 @@ it('opens Codex Windows links with a native absolute path', () => {
   expect(window.electronAPI.showInFolder).toHaveBeenCalledWith(path)
 })
 
+it('renders local Markdown image sources through the local media protocol after sanitizing', () => {
+  sanitizerState.useRealSanitizer = true
+  mockState.chats = [{ id: 'c1', workingPath: 'D:/project' }]
+  const content = '<img alt="local" src="C:/My%20Files/a%23b.png"><img alt="relative" src="images/pic.png"><img alt="web" src="https://example.com/image.png">'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] }, { chatId: 'c1' })
+  const images = wrapper.findAll('.prose-clankit img')
+  expect(images.map(img => img.attributes('src'))).toEqual([
+    'vault-asset:///C:/My%20Files/a%23b.png',
+    'vault-asset:///D:/project/images/pic.png',
+    'https://example.com/image.png',
+  ])
+})
+
+it('preserves WSL image, link and file button paths', () => {
+  sanitizerState.useRealSanitizer = true
+  const path = '\\\\wsl$\\Ubuntu\\home\\young\\report.txt'
+  const content = `<img src="file://wsl$/Ubuntu/home/young/pin.png"><a href="file://wsl$/Ubuntu/home/young/report.txt">Report</a> ${path}`
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  expect(wrapper.get('.prose-clankit img').attributes('src')).toBe('vault-asset://wsl%24/Ubuntu/home/young/pin.png')
+  const buttons = wrapper.findAll('.file-path-open')
+  expect(buttons).toHaveLength(2)
+  for (const button of buttons) {
+    button.element.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(window.electronAPI.openFile).toHaveBeenLastCalledWith(path)
+  }
+  for (const button of wrapper.findAll('.file-path-folder')) {
+    button.element.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(window.electronAPI.showInFolder).toHaveBeenLastCalledWith(path)
+  }
+})
+
+it('supports the wsl.localhost alias and non-Ubuntu distributions', () => {
+  sanitizerState.useRealSanitizer = true
+  const content = '<img src="file://wsl.localhost/Debian/home/user/pin.png"><a href="file://wsl.localhost/Debian/home/user/report.txt">Report</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  expect(wrapper.get('.prose-clankit img').attributes('src')).toBe('vault-asset://wsl.localhost/Debian/home/user/pin.png')
+  wrapper.get('.file-path-open').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenLastCalledWith('\\\\wsl.localhost\\Debian\\home\\user\\report.txt')
+})
+
+it('keeps macOS local images and file links usable', () => {
+  sanitizerState.useRealSanitizer = true
+  const content = '<img src="/Users/alex/My%20Files/pin%23one.png"><a href="file:///Volumes/External%20Disk/report.txt">Report</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  expect(wrapper.get('.prose-clankit img').attributes('src')).toBe('vault-asset:///Users/alex/My%20Files/pin%23one.png')
+  wrapper.get('.file-path-open').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenLastCalledWith('/Volumes/External Disk/report.txt')
+  wrapper.get('.file-path-folder').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.showInFolder).toHaveBeenLastCalledWith('/Volumes/External Disk/report.txt')
+})
+
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('MessageRenderer', () => {
