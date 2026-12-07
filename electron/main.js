@@ -510,8 +510,7 @@ app.whenReady().then(async () => {
   // Handle vault-asset:// requests -> serve files from disk
   // URL format: vault-asset:///absolute/path/to/file
   protocol.handle('vault-asset', (request) => {
-    const filePath = decodeURIComponent(new URL(request.url).pathname)
-    return net.fetch('file://' + filePath)
+    return net.fetch(request.url.replace(/^vault-asset:/i, 'file:'))
   })
 
   ensureDataDir()

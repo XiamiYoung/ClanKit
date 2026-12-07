@@ -14,4 +14,9 @@ describe('local media links', () => {
     expect(result.text).toContain('[web](https://example.com/a.mp3)')
     expect(result.text).toContain('[doc](/tmp/a.pdf)')
   })
+
+  it('preserves WSL hosts and distro names for local media links', () => {
+    const result = extractLocalMedia('[audio](file://wsl.localhost/Debian/home/user/test%20audio.wav)')
+    expect(result.files).toEqual([{ path: '//wsl.localhost/Debian/home/user/test audio.wav', name: 'test audio.wav', mimeType: 'audio/wav', url: 'vault-asset://wsl.localhost/Debian/home/user/test%20audio.wav' }])
+  })
 })

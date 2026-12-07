@@ -1,11 +1,11 @@
 <template>
   <Teleport to="body">
-    <dialog v-if="src" ref="dialog" class="image-dialog" :aria-label="title" aria-modal="true" @cancel.prevent="emit('close')">
+    <dialog v-if="src" ref="dialog" class="image-dialog" :aria-label="title" aria-modal="true" @cancel.prevent="emit('close')" @keydown.esc.stop.prevent="emit('close')" @click.self="emit('close')">
       <div class="image-dialog-bar">
         <span>{{ t('chats.image') }} <span class="zoom-level">{{ Math.round(scale * 100) }}%</span></span>
         <button type="button" class="close-button" :aria-label="t('common.close')" @click="emit('close')">×</button>
       </div>
-      <div class="image-stage" @wheel.prevent="zoom" @pointerdown="startDrag" @pointermove="drag" @pointerup="endDrag" @pointercancel="endDrag" @dblclick="reset">
+      <div class="image-stage" @wheel.prevent="zoom" @pointerdown="startDrag" @pointermove="drag" @pointerup="endDrag" @pointercancel="endDrag" @click="onStageClick" @dblclick="reset">
         <img :src="src" :alt="t('chats.image')" class="image-large" draggable="false"
           :style="{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }">
       </div>
@@ -28,6 +28,8 @@ const dialog = ref(null)
 const scale = ref(1)
 const offset = ref({ x: 0, y: 0 })
 let last = null
+let pointerStartedOnImage = false
+let pointerMoved = false
 
 function reset() {
   scale.value = 1
@@ -45,17 +47,26 @@ function zoom(event) {
 
 function startDrag(event) {
   if (event.button !== 0) return
+  pointerStartedOnImage = event.target.closest('.image-large') !== null
+  pointerMoved = false
   last = { x: event.clientX, y: event.clientY }
   event.currentTarget.setPointerCapture?.(event.pointerId)
 }
 
 function drag(event) {
   if (!last) return
+  if (event.clientX !== last.x || event.clientY !== last.y) pointerMoved = true
   offset.value = { x: offset.value.x + event.clientX - last.x, y: offset.value.y + event.clientY - last.y }
   last = { x: event.clientX, y: event.clientY }
 }
 
 function endDrag() { last = null }
+
+function onStageClick(event) {
+  if (event.target === event.currentTarget && !pointerStartedOnImage && !pointerMoved) emit('close')
+  pointerStartedOnImage = false
+  pointerMoved = false
+}
 
 watch(() => props.src, async src => {
   reset()

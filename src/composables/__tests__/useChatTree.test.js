@@ -73,6 +73,45 @@ beforeEach(() => {
 })
 
 describe('useChatTree', () => {
+  it('validates and saves the folder working directory', async () => {
+    window.electronAPI = { obsidian: { isDirEmpty: vi.fn().mockResolvedValue({ isDir: false }) } }
+    const tree = createTree()
+    tree.openCtxDialog('newFolder', '', 'f1')
+    tree.folderModal.value.workingPath = 'D:/missing'
+    await tree.onFolderModalConfirm({ name: 'Project', emoji: 'X' })
+    expect(tree.folderModal.value.visible).toBe(true)
+    expect(tree.folderModal.value.workingPathError).toBe('chats.workingFolderInvalid')
+    expect(mockChatsStore.createFolder).not.toHaveBeenCalled()
+    window.electronAPI.obsidian.isDirEmpty.mockResolvedValue({ isDir: true })
+    await tree.onFolderModalConfirm({ name: 'Project', emoji: 'X' })
+    expect(mockChatsStore.createFolder).toHaveBeenCalledWith('Project', 'f1', 'X', 'D:/missing')
+  })
+
+  it('uses the selected folder directory until the user overrides it', () => {
+    mockChatsStore.getFolderWorkingPath = vi.fn(id => ({ f1: 'D:/one', f2: 'D:/two' }[id] || null))
+    const tree = createTree()
+    tree.newChat('f1')
+    expect(tree.newChatWorkingPath.value).toBe('D:/one')
+    tree.selectNewChatFolder('f2')
+    expect(tree.newChatWorkingPath.value).toBe('D:/two')
+    tree.setNewChatWorkingPath('D:/custom')
+    tree.selectNewChatFolder('f1')
+    expect(tree.newChatWorkingPath.value).toBe('D:/custom')
+    tree.cancelNewChat()
+    tree.newChat('f1')
+    expect(tree.newChatWorkingPath.value).toBe('D:/one')
+  })
+
+  it('uses the selected folder when creating a chat from the toolbar', () => {
+    mockChatsStore.activeFolderId = 'f2'
+    mockChatsStore.getFolderWorkingPath = vi.fn(id => id === 'f1' ? 'D:/one' : 'D:/two')
+    const tree = createTree()
+    tree.selectedFolderId.value = 'f1'
+    tree.newChat()
+    expect(tree.newChatFolderId.value).toBe('f1')
+    expect(tree.newChatWorkingPath.value).toBe('D:/one')
+  })
+
   it('requires a valid working folder before creating an external chat', async () => {
     mockAgentsStore.getAgentById = vi.fn(id => ({ id, name: id, providerId: id === 'external' ? 'cx' : null }))
     const tree = createTree()
@@ -201,14 +240,24 @@ describe('useChatTree', () => {
       const tree = createTree()
       tree.folderModal.value = { visible: true, mode: 'create', parentFolderId: null, editFolderId: null }
       await tree.onFolderModalConfirm({ name: 'New Folder', emoji: '📁' })
-      expect(mockChatsStore.createFolder).toHaveBeenCalledWith('New Folder', null, '📁')
+      expect(mockChatsStore.createFolder).toHaveBeenCalledWith('New Folder', null, '📁', '')
+    })
+
+    it('loads and updates an existing folder default directory', async () => {
+      mockChatsStore.chatTree = [{ id: 'f1', type: 'folder', name: 'Work', workingPath: 'D:/old', children: [] }]
+      const tree = useChatTree()
+      tree.openCtxDialog('rename', 'Work', 'f1')
+      expect(tree.folderModal.value.workingPath).toBe('D:/old')
+      tree.folderModal.value.workingPath = 'D:/new'
+      await tree.onFolderModalConfirm({ name: 'Work', emoji: 'folder' })
+      expect(mockChatsStore.renameFolder).toHaveBeenCalledWith('f1', 'Work', 'folder', 'D:/new')
     })
 
     it('onFolderModalConfirm renames folder', async () => {
       const tree = createTree()
       tree.folderModal.value = { visible: true, mode: 'rename', parentFolderId: null, editFolderId: 'f1' }
       await tree.onFolderModalConfirm({ name: 'Renamed', emoji: '🗂️' })
-      expect(mockChatsStore.renameFolder).toHaveBeenCalledWith('f1', 'Renamed', '🗂️')
+      expect(mockChatsStore.renameFolder).toHaveBeenCalledWith('f1', 'Renamed', '🗂️', '')
     })
 
     it('doDeleteFolder blocks non-empty folders', () => {

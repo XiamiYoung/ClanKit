@@ -13,13 +13,15 @@ import { createPinia, setActivePinia } from 'pinia'
 
 // ── Module mocks (before imports) ──────────────────────────────────────────
 
-vi.mock('marked', () => ({
-  marked: {
-    parse: (text) => `<p>${text}</p>`,
+const markdownState = vi.hoisted(() => ({ real: false }))
+vi.mock('marked', async (importOriginal) => {
+  const original = await importOriginal()
+  return { marked: {
+    parse: (text, options) => markdownState.real ? original.marked.parse(text, options) : `<p>${text}</p>`,
     setOptions: vi.fn(),
     use: vi.fn(),
-  },
-}))
+  } }
+})
 const sanitizerState = vi.hoisted(() => ({ useRealSanitizer: false }))
 vi.mock('dompurify', async (importOriginal) => {
   const { default: createDOMPurify } = await importOriginal()
@@ -111,6 +113,8 @@ function mountMsg(message, extraProps = {}) {
 beforeEach(() => {
   setActivePinia(createPinia())
   sanitizerState.useRealSanitizer = false
+  markdownState.real = false
+  vi.clearAllMocks()
   mockState.docPath = ''
   mockState.probeCache = {}
   mockState.chats = []
@@ -139,7 +143,106 @@ it('opens Codex Windows links with a native absolute path', () => {
   expect(window.electronAPI.showInFolder).toHaveBeenCalledWith(path)
 })
 
+it('renders local Markdown image sources through the local media protocol after sanitizing', () => {
+  sanitizerState.useRealSanitizer = true
+  mockState.chats = [{ id: 'c1', workingPath: 'D:/project' }]
+  const content = '<img alt="local" src="C:/My%20Files/a%23b.png"><img alt="relative" src="images/pic.png"><img alt="web" src="https://example.com/image.png">'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] }, { chatId: 'c1' })
+  const images = wrapper.findAll('.prose-clankit img')
+  expect(images.map(img => img.attributes('src'))).toEqual([
+    'vault-asset:///C:/My%20Files/a%23b.png',
+    'vault-asset:///D:/project/images/pic.png',
+    'https://example.com/image.png',
+  ])
+})
+
+it('preserves WSL image, link and file button paths', () => {
+  sanitizerState.useRealSanitizer = true
+  const path = '\\\\wsl$\\Ubuntu\\home\\young\\report.txt'
+  const content = `<img src="file://wsl$/Ubuntu/home/young/pin.png"><a href="file://wsl$/Ubuntu/home/young/report.txt">Report</a> ${path}`
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  expect(wrapper.get('.prose-clankit img').attributes('src')).toBe('vault-asset://wsl%24/Ubuntu/home/young/pin.png')
+  const buttons = wrapper.findAll('.file-path-open')
+  expect(buttons).toHaveLength(2)
+  for (const button of buttons) {
+    button.element.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(window.electronAPI.openFile).toHaveBeenLastCalledWith(path)
+  }
+  for (const button of wrapper.findAll('.file-path-folder')) {
+    button.element.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(window.electronAPI.showInFolder).toHaveBeenLastCalledWith(path)
+  }
+})
+
+it('supports the wsl.localhost alias and non-Ubuntu distributions', () => {
+  sanitizerState.useRealSanitizer = true
+  const content = '<img src="file://wsl.localhost/Debian/home/user/pin.png"><a href="file://wsl.localhost/Debian/home/user/report.txt">Report</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  expect(wrapper.get('.prose-clankit img').attributes('src')).toBe('vault-asset://wsl.localhost/Debian/home/user/pin.png')
+  wrapper.get('.file-path-open').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenLastCalledWith('\\\\wsl.localhost\\Debian\\home\\user\\report.txt')
+})
+
+it('keeps macOS local images and file links usable', () => {
+  sanitizerState.useRealSanitizer = true
+  const content = '<img src="/Users/alex/My%20Files/pin%23one.png"><a href="file:///Volumes/External%20Disk/report.txt">Report</a>'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  expect(wrapper.get('.prose-clankit img').attributes('src')).toBe('vault-asset:///Users/alex/My%20Files/pin%23one.png')
+  wrapper.get('.file-path-open').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.openFile).toHaveBeenLastCalledWith('/Volumes/External Disk/report.txt')
+  wrapper.get('.file-path-folder').element.dispatchEvent(new Event('click', { bubbles: true }))
+  expect(window.electronAPI.showInFolder).toHaveBeenLastCalledWith('/Volumes/External Disk/report.txt')
+})
+
 // ── Tests ──────────────────────────────────────────────────────────────────
+
+it('opens and copies real Markdown file links after sanitization', async () => {
+  markdownState.real = true
+  sanitizerState.useRealSanitizer = true
+  const content = '[Review](<D:/ObsidianVault/general/Year-End Performance Review.xlsx>)'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  const path = 'D:\\ObsidianVault\\general\\Year-End Performance Review.xlsx'
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  wrapper.get('.file-link-name').element.click()
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith(path)
+  wrapper.get('.file-path-folder').element.click()
+  expect(window.electronAPI.showInFolder).toHaveBeenCalledWith(path)
+  wrapper.get('.file-path-copy').element.click()
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith(path)
+})
+
+it('opens file URLs containing encoded spaces', () => {
+  markdownState.real = true
+  sanitizerState.useRealSanitizer = true
+  const content = '[Review](file:///D:/My%20Files/review.xlsx)'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  wrapper.get('.file-link-name').element.click()
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith('D:\\My Files\\review.xlsx')
+})
+
+it('provides file actions for a plain Windows spreadsheet path', () => {
+  const content = 'D:\\ObsidianVault\\general\\Year-End Performance Review.xlsx'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  wrapper.get('.file-path-open').element.click()
+  expect(window.electronAPI.openFile).toHaveBeenCalledWith(content)
+  expect(wrapper.get('.file-path-copy').attributes('data-path')).toBe(content)
+})
+
+it('copies web links and opens them externally', async () => {
+  markdownState.real = true
+  sanitizerState.useRealSanitizer = true
+  const content = '[Website](https://example.com/test)'
+  const wrapper = mountMsg({ role: 'assistant', content, segments: [{ type: 'text', content }] })
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  wrapper.get('a').element.click()
+  expect(window.electronAPI.openExternal).toHaveBeenCalledWith('https://example.com/test')
+  wrapper.get('.file-path-copy').element.click()
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith('https://example.com/test')
+})
 
 describe('MessageRenderer', () => {
   it('shows cached input and percentage on hover, and marks missing historical cache data', async () => {

@@ -753,11 +753,11 @@ function stripBase64(text) {
 // (1F600-1F64F), Misc Symbols (2600-27BF), ZWJ + variation selectors. Without
 // these, a single emoji in a filename breaks the entire path match and the
 // open/folder buttons never appear.
-const _P_FILE  = '\\w\\u00C0-\\u024F\\u4E00-\\u9FFF\\u3400-\\u4DBF.\\-\\u{1F000}-\\u{1FFFF}\\u{2600}-\\u{27BF}\\u{FE00}-\\u{FE0F}\\u{200D}'
+const _P_FILE  = '\\w$\\u00C0-\\u024F\\u4E00-\\u9FFF\\u3400-\\u4DBF.\\-\\u{1F000}-\\u{1FFFF}\\u{2600}-\\u{27BF}\\u{FE00}-\\u{FE0F}\\u{200D}'
 const _P_DIR   = _P_FILE + ' '   // directory segments may contain spaces
 const _P_DIR_S = _P_FILE         // Unix/posix segments (no spaces)
 const FILE_PATH_RE = new RegExp(
-  `(?:(?:~\\/[${_P_DIR_S}\\/]+|(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|\\/(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\)*[${_P_DIR_S}]+|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+)\\.(?:md|txt|json|jsx|tsx|toml|yaml|yml|html|scss|sass|bash|conf|java|svelte|vue|ts|js|py|rb|go|rs|cpp|hpp|css|xml|ini|cfg|log|csv|sql|zsh|env|sh|c|h)|(?:~\\/(?:[${_P_DIR_S}]+\\/)+|\\/(?:[${_P_DIR_S}]+\\/){2,}|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\){2,}|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+\\\\)(?=[\\s.,;:!?)'"\\]}]|$))`,
+  `(?:(?:~\\/[${_P_DIR_S}\\/]+|(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|\\/(?:[${_P_DIR_S}]+\\/)+[${_P_DIR_S}]+|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\)*[${_P_DIR}]+|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+)\\.(?:xlsx|xls|pdf|docx|pptx|md|txt|json|jsx|tsx|toml|yaml|yml|html|scss|sass|bash|conf|java|svelte|vue|ts|js|py|rb|go|rs|cpp|hpp|css|xml|ini|cfg|log|csv|sql|zsh|env|sh|c|h)|(?:~\\/(?:[${_P_DIR_S}]+\\/)+|\\/(?:[${_P_DIR_S}]+\\/){2,}|[A-Z]:\\\\(?:[${_P_DIR}]+\\\\){2,}|\\\\\\\\[${_P_DIR_S}]+(?:\\\\[${_P_DIR_S}]+)+\\\\)(?=[\\s.,;:!?)'"\\]}]|$))`,
   'gu'
 )
 
@@ -815,7 +815,7 @@ function injectFilePathChips(html) {
       const focusBtn = showAidoc
         ? `<button class="file-path-btn file-path-focus" data-action="open-in-focus" data-path="${escaped}" data-app-tooltip title="${t('common.openInFocusMode')}"><span class="focus-bulb-emoji">📑</span></button>`
         : ''
-      return `${path}${aidocBtn}${focusBtn}<button class="file-path-btn file-path-open" data-action="open-file" data-path="${escaped}" data-app-tooltip title="${t('common.openFile')}">📄</button><button class="file-path-btn file-path-folder" data-action="open-folder" data-path="${escaped}" data-app-tooltip title="${t('common.openFolder')}">📁</button>`
+      return `${path}${aidocBtn}${focusBtn}<button class="file-path-btn file-path-open" data-action="open-file" data-path="${escaped}" data-app-tooltip title="${t('common.openFile')}">📄</button><button class="file-path-btn file-path-folder" data-action="open-folder" data-path="${escaped}" data-app-tooltip title="${t('common.openFolder')}">📁</button><button class="file-path-btn file-path-copy" data-action="copy-link" data-path="${escaped}" title="${t('common.copy')}" aria-label="${t('common.copy')}">&#10697;</button>`
     })
   }
   return parts.join('')
@@ -829,9 +829,17 @@ function convertLocalLinks(html) {
     const href = link.getAttribute('href')
     if (!href || /^(?:https?:|mailto:|#)/i.test(href)) continue
     let path
-    try { path = decodeURIComponent(href) } catch { continue }
+    try {
+      if (/^file:\/\//i.test(href)) {
+        const url = new URL(href)
+        path = url.hostname && url.hostname !== 'localhost'
+          ? `\\\\${url.hostname}${decodeURIComponent(url.pathname).replace(/\//g, '\\')}`
+          : decodeURIComponent(url.pathname)
+      } else path = decodeURIComponent(href)
+    } catch { continue }
     // Codex may format Windows paths as /C:/... in Markdown links.
     if (/^\/[a-z]:[\\/]/i.test(path)) path = path.slice(1)
+    if (/^\/\/(?:wsl\$|wsl\.localhost)\//i.test(path)) path = path.replace(/\//g, '\\')
     if (/^[a-z]:[\\/]/i.test(path)) path = path.replace(/\//g, '\\')
     if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) continue
     if (!/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path)) {
@@ -849,10 +857,10 @@ function convertLocalLinks(html) {
     name.title = t('common.openFile')
     name.append(...link.childNodes)
     label.append(name)
-    for (const [action, icon, title] of [['open-file', '📄', 'common.openFile'], ['open-folder', '📁', 'common.openFolder']]) {
+    for (const [action, icon, title] of [['open-file', '📄', 'common.openFile'], ['open-folder', '📁', 'common.openFolder'], ['copy-link', '\u29c9', 'common.copy']]) {
       const button = document.createElement('button')
       button.type = 'button'
-      button.className = `file-path-btn file-path-${action === 'open-file' ? 'open' : 'folder'}`
+      button.className = `file-path-btn file-path-${action === 'open-file' ? 'open' : action === 'open-folder' ? 'folder' : 'copy'}`
       button.dataset.action = action
       button.dataset.path = path
       button.setAttribute('data-app-tooltip', '')
@@ -861,6 +869,25 @@ function convertLocalLinks(html) {
       label.append(button)
     }
     link.replaceWith(label)
+  }
+  return template.innerHTML
+}
+
+function addWebLinkCopyButtons(html) {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  for (const link of template.content.querySelectorAll('a[href]')) {
+    const href = link.getAttribute('href')
+    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) continue
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'file-path-btn file-path-copy'
+    button.dataset.action = 'copy-link'
+    button.dataset.path = href
+    button.title = t('common.copy')
+    button.setAttribute('aria-label', t('common.copy'))
+    button.textContent = '\u29c9'
+    link.after(button)
   }
   return template.innerHTML
 }
@@ -930,21 +957,68 @@ function renderMarkdown(text) {
     const withRecommendButtons = expandRecommendAgentTags(stripped)
     const clean = stripBase64(withRecommendButtons)
     let raw = marked.parse(clean, { breaks: true, gfm: true })
-    if (svgArtifacts.value.length && raw.includes('<img')) {
+    const localImages = []
+    const localLinks = []
+    if (raw.includes('<img') || raw.includes('<a ')) {
       // Match local paths before DOMPurify removes drive-letter image sources.
       const template = document.createElement('template')
       template.innerHTML = raw
+      for (const link of template.content.querySelectorAll('a[data-clankit-local-link]')) link.removeAttribute('data-clankit-local-link')
+      for (const link of template.content.querySelectorAll('a[href]')) {
+        const href = link.getAttribute('href')
+        if (!/^(?:file:\/\/|[a-z]:[\\/]|\\\\)/i.test(href)) continue
+        link.removeAttribute('href')
+        link.setAttribute('data-clankit-local-link', String(localLinks.push(href) - 1))
+      }
+      for (const img of template.content.querySelectorAll('img[data-clankit-local-image]')) {
+        img.removeAttribute('data-clankit-local-image')
+      }
       for (const img of template.content.querySelectorAll('img[src]')) {
         let source = img.getAttribute('src')
+        const isUncPath = /^\\\\/.test(source) || /^file:\/\/(?!localhost(?:\/|$))[^/]+\//i.test(source)
+        if (/^file:\/\//i.test(source)) {
+          try {
+            const url = new URL(source)
+            source = url.hostname && url.hostname !== 'localhost' ? `//${url.hostname}${url.pathname}` : url.pathname
+          } catch { continue }
+        }
         try { source = decodeURIComponent(source) } catch { continue }
         source = source.replace(/\\/g, '/').replace(/^\.\//, '')
         if (svgArtifacts.value.some(file => source === file.name || source === file.path.replace(/\\/g, '/'))) {
           img.remove()
+          continue
         }
+        if (/^\/[a-z]:\//i.test(source)) source = source.slice(1)
+        if (/^[a-z][a-z\d+.-]*:/i.test(source) && !/^[a-z]:\//i.test(source)) continue
+        if (source.startsWith('//') && !isUncPath && !/^\/\/(?:wsl\$|wsl\.localhost)\//i.test(source)) continue
+        if (!/^(?:[a-z]:\/|\/)/i.test(source)) {
+          const workingPath = chatsStore.chats.find(chat => chat.id === props.chatId)?.workingPath
+          if (!workingPath) continue
+          source = `${workingPath.replace(/[\\/]+$/, '').replace(/\\/g, '/')}/${source}`
+        }
+        const encoded = source.split('/').map((part, index) => index === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join('/')
+        img.removeAttribute('src')
+        const url = source.startsWith('//') ? `vault-asset:${encoded}` : `vault-asset://${source.startsWith('/') ? '' : '/'}${encoded}`
+        img.setAttribute('data-clankit-local-image', String(localImages.push(url) - 1))
       }
       raw = template.innerHTML
     }
-    const sanitized = DOMPurify.sanitize(raw)
+    let sanitized = DOMPurify.sanitize(raw)
+    if (localImages.length || localLinks.length) {
+      const template = document.createElement('template')
+      template.innerHTML = sanitized
+      for (const img of template.content.querySelectorAll('img[data-clankit-local-image]')) {
+        const index = img.getAttribute('data-clankit-local-image')
+        img.removeAttribute('data-clankit-local-image')
+        if (/^\d+$/.test(index) && localImages[Number(index)]) img.setAttribute('src', localImages[Number(index)])
+      }
+      for (const link of template.content.querySelectorAll('a[data-clankit-local-link]')) {
+        const index = link.getAttribute('data-clankit-local-link')
+        link.removeAttribute('data-clankit-local-link')
+        if (/^\d+$/.test(index) && localLinks[Number(index)]) link.setAttribute('href', localLinks[Number(index)])
+      }
+      sanitized = template.innerHTML
+    }
     // Highlight @mentions using exact agent names from the store.
     // Sorted longest-first so "Yeo Bo Jun" matches before "Bo Jun" if both exist.
     const allAgents = agentsStore.agents || []
@@ -977,7 +1051,7 @@ function renderMarkdown(text) {
       })
       .replace(/<\/code><\/pre>/g, '</code></pre></div>')
     // Inject file-path chips (skipping paths inside code/pre/a)
-    return convertLocalLinks(injectFilePathChips(withCodeBlocks))
+    return addWebLinkCopyButtons(convertLocalLinks(injectFilePathChips(withCodeBlocks)))
   } catch { return String(text) }
 }
 
@@ -988,7 +1062,7 @@ async function handleContentClick(e) {
     e.preventDefault()
     e.stopPropagation()
     const href = link.getAttribute('href') || ''
-    if (/^https?:\/\//i.test(href)) window.electronAPI?.openExternal?.(href)
+    if (/^(?:https?:\/\/|mailto:)/i.test(href)) window.electronAPI?.openExternal?.(href)
     return
   }
   // Diagram: only the enlarge button opens the preview, so the diagram text stays selectable.
@@ -1041,7 +1115,13 @@ async function handleContentClick(e) {
     const action = fpBtn.dataset.action
     const filePath = fpBtn.dataset.path
     if (!filePath) return
-    if (action === 'open-in-aidoc') {
+    if (action === 'copy-link') {
+      try {
+        await navigator.clipboard.writeText(filePath)
+        fpBtn.textContent = '\u2713'
+        setTimeout(() => { fpBtn.textContent = '\u29c9' }, 2000)
+      } catch { window.alert(t('common.copyFailed')) }
+    } else if (action === 'open-in-aidoc') {
       const fileName = filePath.split(/[/\\]/).pop()
       obsidianStore.openFile(filePath, fileName)
       router.push('/notes')
@@ -1053,7 +1133,8 @@ async function handleContentClick(e) {
         chatId: chatsStore.activeChatId
       })
     } else if (action === 'open-file' && window.electronAPI?.openFile) {
-      window.electronAPI.openFile(filePath)
+      const result = await window.electronAPI.openFile(filePath)
+      if (result?.error) window.alert(`${t('common.openFileFailed')}: ${result.error}`)
     } else if (action === 'open-folder' && window.electronAPI?.showInFolder) {
       window.electronAPI.showInFolder(filePath)
     }
