@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/XiamiYoung/ClanKit/compare/v1.3.2...v1.4.0) (2026-12-07)
+
+
+### Features
+
+* improve chat folders and local file handling ([ca723e8](https://github.com/XiamiYoung/ClanKit/commit/ca723e8278778f99f76f58d88310f9f84bd058f6))
+
 ## [1.3.2](https://github.com/XiamiYoung/ClanKit/compare/v1.3.1...v1.3.2) (2026-12-04)
 
 
