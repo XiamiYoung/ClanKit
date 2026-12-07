@@ -67,6 +67,7 @@
               <span v-if="nameError" class="cat-name-error">{{ nameError }}</span>
             </div>
           </div>
+          <slot />
         </div>
 
         <!-- Footer -->

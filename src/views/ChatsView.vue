@@ -239,7 +239,21 @@
       :showTypeSelector="false"
       @confirm="onFolderModalConfirm"
       @close="folderModal.visible = false"
-    />
+    >
+      <div class="folder-working-field">
+        <label for="folder-working-path">{{ t('chats.workingFolder') }} <span>{{ t('chats.workingFolderOptional') }}</span></label>
+        <div class="folder-working-row">
+          <input id="folder-working-path" v-model="folderModal.workingPath" type="text" :placeholder="t('chats.workingFolderNone')" @input="folderModal.workingPathError = ''" />
+          <AppTooltip :text="t('common.selectFolder')">
+            <AppButton class="folder-working-picker" variant="primary" size="icon" :aria-label="t('common.selectFolder')" @click="pickFolderWorkingPath">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            </AppButton>
+          </AppTooltip>
+        </div>
+        <p>{{ t('chats.folderWorkingPathHint') }}</p>
+        <p v-if="folderModal.workingPathError" role="alert" class="folder-working-error">{{ folderModal.workingPathError }}</p>
+      </div>
+    </CategoryModal>
 
     <!-- Resize handle -->
     <div
@@ -830,11 +844,11 @@
     @confirm="confirmNewChat"
     @update:new-chat-name="newChatName = $event"
     @update:new-chat-icon="newChatIcon = $event"
-    @update:new-chat-folder-id="newChatFolderId = $event"
+    @update:new-chat-folder-id="selectNewChatFolder"
     @update:new-chat-agent-search="newChatAgentSearch = $event"
     @update:new-chat-user-search="newChatUserSearch = $event"
     @update:new-chat-mode="newChatMode = $event"
-    @update:new-chat-working-path="newChatWorkingPath = $event; newChatWorkingPathError = ''"
+    @update:new-chat-working-path="setNewChatWorkingPath"
     @update:show-new-chat-icon-picker="showNewChatIconPicker = $event"
     @select-new-chat-agent-category="selectNewChatAgentCategory($event)"
     @select-new-chat-user-category="selectNewChatUserCategory($event)"
@@ -1373,6 +1387,7 @@ const {
   newChatAgentIds, newChatAgentSearch, newChatAgentCategoryId,
   newChatUserSearch, newChatUserCategoryId,
   newChatFolderTreeExpanded, newChatMode, newChatWorkingPath, newChatWorkingPathError, newChatNeedsWorkingPath,
+  selectNewChatFolder, setNewChatWorkingPath,
   filteredNewChatAgents, filteredNewChatUsers,
   activeNewChatUserAgent, effectiveNewChatUserAgentId, displayedSystemPersonaAgents,
   onNewChatIconSelect, selectNewChatUserAgent, isNewChatUserSelected,
@@ -1382,6 +1397,14 @@ const {
   confirmDeleteTarget, requestDeleteChat, requestRemoveGroupAgent, executeConfirmedDelete,
   showPreviewLimitModal, previewLimitMessage,
 } = useChatTree({ mentionInputRef })
+
+async function pickFolderWorkingPath() {
+  const folder = await window.electronAPI?.obsidian?.pickFolder?.()
+  if (folder) {
+    folderModal.value.workingPath = folder
+    folderModal.value.workingPathError = ''
+  }
+}
 
 const messagesEl = ref(null)
 const chatWindowRef = ref(null)
@@ -2875,6 +2898,16 @@ defineExpose({ chatSidebarCollapsed, chatHeaderRef })
 .chat-ctx-danger { color: #FF453A; }
 .chat-ctx-danger:hover { background: rgba(255,69,58,0.15) !important; color: #FF453A !important; }
 /* Rename / new dialog */
+.folder-working-field { margin-top: 1rem; }
+.folder-working-field label { display: block; margin-bottom: 0.375rem; font-size: var(--fs-caption); font-weight: 600; color: var(--text-secondary); }
+.folder-working-field label span, .folder-working-field p { color: var(--text-muted); font-weight: 400; }
+.folder-working-field p { margin: 0.375rem 0 0; font-size: var(--fs-small); }
+.folder-working-field p.folder-working-error { color: var(--danger, #dc2626); }
+.folder-working-row { position: relative; display: flex; align-items: center; --folder-field-bg: #1A1A1A; --folder-field-border: #2A2A2A; --folder-field-text: #FFFFFF; --folder-field-muted: #4B5563; }
+.folder-working-row input { width: 100%; min-width: 0; height: 2.75rem; box-sizing: border-box; padding: 0 3rem 0 0.75rem; border: 1px solid var(--folder-field-border); border-radius: var(--radius-sm); background: var(--folder-field-bg); color: var(--folder-field-text); font-size: var(--fs-body); outline: none; }
+.folder-working-row input::placeholder { color: var(--folder-field-muted); }
+.folder-working-row input:focus { border-color: var(--folder-field-muted); }
+.folder-working-row :deep(.folder-working-picker) { position: absolute; right: 0.375rem; top: 50%; transform: translateY(-50%); }
 .chat-ctx-dialog {
   position: fixed;
   z-index: 9999;

@@ -16,9 +16,9 @@ const usage = computed(() => subscriptionUsage[props.providerId])
 const percent = value => Number.isFinite(value) ? `${Math.round(value)}%` : t('external.usageUnavailable')
 const reset = value => {
   if (!value) return t('external.usageUnavailable')
-  if (!/^\d{4}-\d\d-\d\dT/.test(value)) return value
+  if (!/^\d{4}-\d\d-\d\dT/.test(value)) return value.replace(/\s*\((?:[A-Za-z_+-]+(?:\/[A-Za-z_+-]+)+|(?:UTC|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?|[A-Z]{2,5})\)\s*$/i, '')
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? t('external.usageUnavailable') : `${new Intl.DateTimeFormat(locale?.value === 'zh' ? 'zh-CN' : 'en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date)} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`
+  return Number.isNaN(date.getTime()) ? t('external.usageUnavailable') : new Intl.DateTimeFormat(locale?.value === 'zh' ? 'zh-CN' : 'en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date)
 }
 const values = computed(() => ({ fiveHourReset: reset(usage.value?.fiveHourReset), weeklyReset: reset(usage.value?.weeklyReset) }))
 const description = computed(() => t('external.usageDescription', { name: props.name, fiveHour: percent(usage.value?.fiveHour), weekly: percent(usage.value?.weekly), ...values.value }))

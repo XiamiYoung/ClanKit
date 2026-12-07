@@ -394,6 +394,7 @@ export const useChatsStore = defineStore('chats', () => {
     const chatType = options?.chatType || 'chat'
     const analysisTargetAgentId = options?.analysisTargetAgentId || null
     const mode = options?.mode === 'productivity' ? 'productivity' : 'chat'
+    const targetFolderId = folderId !== undefined ? folderId : activeFolderId.value
     // Anthropic thinking effort tier — snapshotted from provider settings at
     // create time when caller passes options.effort. Null means "inherit from
     // provider"; IPC layer falls back via chat → provider → 'medium'.
@@ -424,7 +425,9 @@ export const useChatsStore = defineStore('chats', () => {
       groupAgentOverrides: {},
       groupAudienceMode: 'auto',
       groupAudienceAgentIds: [],
-      workingPath: typeof options?.workingPath === 'string' ? options.workingPath.trim() || null : null,
+      workingPath: options && 'workingPath' in options
+        ? (typeof options.workingPath === 'string' ? options.workingPath.trim() || null : null)
+        : getFolderWorkingPath(targetFolderId),
       mode,
       useAiDoc: true,
       modeTransitions: [],
@@ -439,7 +442,6 @@ export const useChatsStore = defineStore('chats', () => {
       chat.groupAgentIds = [...agentConfig]
     }
     // Insert at top of target folder (or active folder if no explicit folderId)
-    const targetFolderId = folderId !== undefined ? folderId : activeFolderId.value
     const target = _getTargetChildren(targetFolderId)
     target.unshift(chat)
     activeChatId.value = chat.id
@@ -608,7 +610,7 @@ export const useChatsStore = defineStore('chats', () => {
     return count
   }
 
-  async function createFolder(name, parentFolderId = null, emoji = '📁') {
+  async function createFolder(name, parentFolderId = null, emoji = '📁', workingPath = null) {
     if (isLimitEnforced() && _countFolders(chatTree.value) >= PREVIEW_LIMITS.maxFolders) {
       throw new Error('preview_limit:maxFolders')
     }
@@ -617,6 +619,7 @@ export const useChatsStore = defineStore('chats', () => {
       id: uuidv4(),
       name: name || 'New Folder',
       emoji,
+      workingPath: typeof workingPath === 'string' ? workingPath.trim() || null : null,
       expanded: true,
       children: [],
     }
@@ -626,11 +629,27 @@ export const useChatsStore = defineStore('chats', () => {
     return folder
   }
 
-  async function renameFolder(folderId, newName, emoji = null) {
+  function getFolderWorkingPath(folderId) {
+    if (!folderId) return null
+    function search(nodes, inherited) {
+      for (const node of nodes) {
+        if (node.type !== 'folder') continue
+        const path = node.workingPath || inherited
+        if (node.id === folderId) return { path }
+        const found = search(node.children || [], path)
+        if (found) return found
+      }
+      return null
+    }
+    return search(chatTree.value, null)?.path || null
+  }
+
+  async function renameFolder(folderId, newName, emoji = null, workingPath = undefined) {
     const found = _findNode(folderId, chatTree.value)
     if (found && found.node.type === 'folder') {
       found.node.name = newName
       if (emoji !== null) found.node.emoji = emoji
+      if (workingPath !== undefined) found.node.workingPath = typeof workingPath === 'string' ? workingPath.trim() || null : null
       await persistIndex()
     }
   }
@@ -1103,6 +1122,7 @@ export const useChatsStore = defineStore('chats', () => {
           name: node.name,
           emoji: node.emoji || '📁',
           expanded: node.expanded,
+          workingPath: node.workingPath || null,
           children: _serializeTree(node.children || []),
         }
       } else {
@@ -1639,7 +1659,7 @@ export const useChatsStore = defineStore('chats', () => {
     setGroupAgents, toggleGroupMode, setGroupAgentOverride,
     removeGroupAgent, addGroupAgent, reorderChats,
     getChatFolderPath,
-    createFolder, renameFolder, deleteFolder, toggleFolder, expandFolder, setAllFoldersExpanded,
+    createFolder, getFolderWorkingPath, renameFolder, deleteFolder, toggleFolder, expandFolder, setAllFoldersExpanded,
     moveNodeToFolder, reorderNode,
     initChunkListener, setUiChunkCallback, clearUiChunkCallback, setTaskChunkCallback, clearTaskChunkCallback, markAsRead, markCompleted,
     markPermissionPending, clearPermissionPending,

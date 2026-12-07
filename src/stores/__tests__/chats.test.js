@@ -410,6 +410,46 @@ describe('chatsStore', () => {
       expect(store.chatTree[0].emoji).toBe('📁')
     })
 
+    it('persists folder working directories and applies the nearest default to new chats', async () => {
+      const store = useChatsStore()
+      const parent = await store.createFolder('Work', null, 'folder', 'D:/project')
+      const child = await store.createFolder('Child', parent.id, 'folder')
+      expect(storage.saveChatIndex).toHaveBeenLastCalledWith([
+        expect.objectContaining({ workingPath: 'D:/project', children: [expect.objectContaining({ workingPath: null })] }),
+      ])
+      expect(store.getFolderWorkingPath(child.id)).toBe('D:/project')
+      expect((await store.createChat('Inherited', null, child.id)).workingPath).toBe('D:/project')
+      expect((await store.createChat('Override', null, child.id, { workingPath: 'D:/other' })).workingPath).toBe('D:/other')
+      expect((await store.createChat('Cleared', null, child.id, { workingPath: '' })).workingPath).toBeNull()
+      const nested = await store.createFolder('Nested', child.id, 'folder', 'D:/nested')
+      expect(store.getFolderWorkingPath(nested.id)).toBe('D:/nested')
+    })
+
+    it('restores folder working directories after reloading the tree', async () => {
+      const store = useChatsStore()
+      const folder = await store.createFolder('Work', null, 'folder', 'D:/project')
+      const savedTree = storage.saveChatIndex.mock.calls.at(-1)[0]
+      setActivePinia(createPinia())
+      storage.getChatIndex.mockResolvedValueOnce(savedTree)
+      const restored = useChatsStore()
+      await restored.loadChats()
+      expect(restored.getFolderWorkingPath(folder.id)).toBe('D:/project')
+      expect((await restored.createChat('New', null, folder.id)).workingPath).toBe('D:/project')
+    })
+
+    it('changes the folder default without changing existing chat directories', async () => {
+      const store = useChatsStore()
+      const folder = await store.createFolder('Work')
+      const existing = await store.createChat('Existing', null, folder.id, { workingPath: 'D:/previous' })
+      await store.renameFolder(folder.id, 'Work', null, 'D:/new')
+      expect(existing.workingPath).toBe('D:/previous')
+      expect((await store.createChat('New', null, folder.id)).workingPath).toBe('D:/new')
+      expect(storage.saveChatIndex).toHaveBeenLastCalledWith([expect.objectContaining({ workingPath: 'D:/new' })])
+      await store.renameFolder(folder.id, 'Work', null, '')
+      expect(store.getFolderWorkingPath(folder.id)).toBeNull()
+      expect(existing.workingPath).toBe('D:/previous')
+    })
+
     it('renameFolder updates folder name', async () => {
       const store = useChatsStore()
       await store.createFolder('Old', null, '📁')
