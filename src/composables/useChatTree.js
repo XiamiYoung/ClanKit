@@ -301,13 +301,13 @@ export function useChatTree({ mentionInputRef } = {}) {
   function openCtxDialog(type, defaultValue, folderId, x, y) {
     closeTreeCtxMenu()
     if (type === 'newFolder') {
-      folderModal.value = { visible: true, mode: 'create', initial: { name: '', emoji: pickRandomFolderEmoji() }, parentFolderId: folderId, editFolderId: null }
+      folderModal.value = { visible: true, mode: 'create', initial: { name: '', emoji: pickRandomFolderEmoji() }, workingPath: '', workingPathError: '', parentFolderId: folderId, editFolderId: null }
       return
     }
     if (type === 'rename') {
       // Find the folder node to get current emoji
       const found = chatsStore.chatTree ? _findFolderNode(folderId, chatsStore.chatTree) : null
-      folderModal.value = { visible: true, mode: 'rename', initial: { name: defaultValue || '', emoji: found?.emoji || '📁' }, parentFolderId: null, editFolderId: folderId }
+      folderModal.value = { visible: true, mode: 'rename', initial: { name: defaultValue || '', emoji: found?.emoji || '📁' }, workingPath: found?.workingPath || '', originalWorkingPath: found?.workingPath || '', workingPathError: '', parentFolderId: null, editFolderId: folderId }
       return
     }
     // newChat — keep old inline dialog path
@@ -354,16 +354,24 @@ export function useChatTree({ mentionInputRef } = {}) {
 
   async function onFolderModalConfirm({ name, emoji }) {
     const { mode, parentFolderId, editFolderId } = folderModal.value
+    const workingPath = folderModal.value.workingPath?.trim() || ''
+    if (workingPath && (mode === 'create' || workingPath !== folderModal.value.originalWorkingPath) && window.electronAPI?.obsidian?.isDirEmpty) {
+      const result = await window.electronAPI.obsidian.isDirEmpty(workingPath).catch(() => null)
+      if (!result?.isDir) {
+        folderModal.value.workingPathError = t('chats.workingFolderInvalid')
+        return
+      }
+    }
     folderModal.value.visible = false
     if (mode === 'create') {
       try {
-        await chatsStore.createFolder(name, parentFolderId, emoji)
+        await chatsStore.createFolder(name, parentFolderId, emoji, workingPath)
       } catch (e) {
         if (_handlePreviewLimitError(e)) return
         throw e
       }
     } else {
-      await chatsStore.renameFolder(editFolderId, name, emoji)
+      await chatsStore.renameFolder(editFolderId, name, emoji, workingPath)
     }
   }
 
@@ -440,6 +448,7 @@ export function useChatTree({ mentionInputRef } = {}) {
   const newChatFolderTreeExpanded = ref(new Set())
   const newChatMode = ref('productivity')
   const newChatWorkingPath = ref('')
+  let newChatWorkingPathOverridden = false
   const newChatWorkingPathError = ref('')
   const newChatNeedsWorkingPath = computed(() => displayedSystemPersonaAgents.value.some(isExternalAgent))
 
@@ -562,10 +571,11 @@ export function useChatTree({ mentionInputRef } = {}) {
   function newChat(folderId) {
     // Block chat creation if no user agent OR no system agent exists
     if (newChatGuard.blockIfNeeded()) return
-    const resolvedFolder = folderId !== undefined ? folderId : (chatsStore.activeFolderId?.value ?? null)
+    const resolvedFolder = folderId !== undefined ? folderId : (selectedFolderId.value ?? chatsStore.activeFolderId ?? null)
     showNewChatModal.value = true
     newChatName.value = ''
-    newChatWorkingPath.value = ''
+    newChatWorkingPathOverridden = false
+    newChatWorkingPath.value = chatsStore.getFolderWorkingPath?.(resolvedFolder) || ''
     newChatWorkingPathError.value = ''
     newChatIcon.value = pickRandomNewChatIcon()
     newChatUserAgentId.value = ''
@@ -583,6 +593,20 @@ export function useChatTree({ mentionInputRef } = {}) {
     // Pre-expand ancestors of pre-selected folder
     newChatFolderTreeExpanded.value = new Set(getAncestorFolderIds(resolvedFolder, chatsStore.chatTree))
     nextTick(() => newChatNameInputRef.value?.focus())
+  }
+
+  function selectNewChatFolder(folderId) {
+    newChatFolderId.value = folderId
+    if (!newChatWorkingPathOverridden) {
+      newChatWorkingPath.value = chatsStore.getFolderWorkingPath?.(folderId) || ''
+      newChatWorkingPathError.value = ''
+    }
+  }
+
+  function setNewChatWorkingPath(path) {
+    newChatWorkingPathOverridden = true
+    newChatWorkingPath.value = path
+    newChatWorkingPathError.value = ''
   }
 
   function getAncestorFolderIds(targetId, nodes, path = []) {
@@ -787,6 +811,8 @@ export function useChatTree({ mentionInputRef } = {}) {
     newChatFolderTreeExpanded,
     newChatMode,
     newChatWorkingPath,
+    selectNewChatFolder,
+    setNewChatWorkingPath,
     newChatWorkingPathError,
     newChatNeedsWorkingPath,
     filteredNewChatAgents,
