@@ -88,12 +88,13 @@ jobs:
           # The update manifest goes last, so it never points at a file that failed to upload.
           aws s3 cp dist-release/ "s3://clankit-releases/${R2_PREFIX}/" \
             --recursive --endpoint-url "$R2_ENDPOINT" \
+            --checksum-algorithm CRC32 \
             --exclude '*' \
             --include '*.exe' \
             --include '*.exe.blockmap' \
             --exclude 'win-unpacked/*'
           aws s3 cp dist-release/latest.yml "s3://clankit-releases/${R2_PREFIX}/latest.yml" \
-            --endpoint-url "$R2_ENDPOINT"
+            --endpoint-url "$R2_ENDPOINT" --checksum-algorithm CRC32
 
   build-macos:
     runs-on: macos-latest
@@ -149,13 +150,14 @@ jobs:
           # The update manifest goes last, so it never points at a file that failed to upload.
           aws s3 cp dist-release/ "s3://clankit-releases/${R2_PREFIX}/" \
             --recursive --endpoint-url "$R2_ENDPOINT" \
+            --checksum-algorithm CRC32 \
             --exclude '*' \
             --include '*.dmg' \
             --include '*.dmg.blockmap' \
             --include '*-mac.zip' \
             --include '*-mac.zip.blockmap'
           aws s3 cp dist-release/latest-mac.yml "s3://clankit-releases/${R2_PREFIX}/latest-mac.yml" \
-            --endpoint-url "$R2_ENDPOINT"
+            --endpoint-url "$R2_ENDPOINT" --checksum-algorithm CRC32
 
   github-release:
     name: GitHub Release (best-effort)
