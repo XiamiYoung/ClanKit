@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/XiamiYoung/ClanKit/compare/v1.4.0...v1.4.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ci:** recover release uploads ([77c6290](https://github.com/XiamiYoung/ClanKit/commit/77c62906d5d8f09e0419ec910cf2e2dda4ad3954))
+
 ## [1.4.0](https://github.com/XiamiYoung/ClanKit/compare/v1.3.2...v1.4.0) (2026-12-07)
 
 
