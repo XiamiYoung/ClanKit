@@ -86,6 +86,7 @@ jobs:
           R2_ENDPOINT:           ${{ secrets.R2_ENDPOINT }}
         run: |
           # The update manifest goes last, so it never points at a file that failed to upload.
+          aws configure set default.s3.multipart_threshold 4GB
           aws s3 cp dist-release/ "s3://clankit-releases/${R2_PREFIX}/" \
             --recursive --endpoint-url "$R2_ENDPOINT" \
             --checksum-algorithm CRC32 \
@@ -148,6 +149,7 @@ jobs:
           R2_ENDPOINT:           ${{ secrets.R2_ENDPOINT }}
         run: |
           # The update manifest goes last, so it never points at a file that failed to upload.
+          aws configure set default.s3.multipart_threshold 4GB
           aws s3 cp dist-release/ "s3://clankit-releases/${R2_PREFIX}/" \
             --recursive --endpoint-url "$R2_ENDPOINT" \
             --checksum-algorithm CRC32 \
@@ -163,7 +165,7 @@ jobs:
     name: GitHub Release (best-effort)
     needs: [build-windows, build-macos]
     # Only on real tag pushes to upstream stable. Workflow_dispatch and forks skip.
-    if: ${{ github.repository == 'XiamiYoung/ClanKit' && startsWith(github.ref, 'refs/tags/v') && (github.event.inputs.r2_prefix || 'stable') == 'stable' }}
+    if: ${{ github.repository == 'XiamiYoung/ClanKit' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && (github.event.inputs.r2_prefix || 'stable') == 'stable' }}
     runs-on: ubuntu-latest
     # Best-effort: failures here (e.g. private-repo quota, missing perms) MUST NOT
     # fail the workflow. R2 publishing is already done before this job starts.
@@ -185,7 +187,8 @@ jobs:
         run: |
           mkdir -p artifacts
           # Pull only the current tag's binaries — match by version embedded in filename.
-          version="${GITHUB_REF_NAME#v}"
+          version=$(node -p "require('./package.json').version")
+          echo "RELEASE_TAG=v${version}" >> "$GITHUB_ENV"
           aws s3 cp "s3://clankit-releases/stable/" artifacts/ \
             --recursive --endpoint-url "$R2_ENDPOINT" \
             --exclude '*' \
@@ -202,6 +205,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: artifacts/*
           generate_release_notes: true
           fail_on_unmatched_files: false
@@ -213,7 +217,7 @@ jobs:
     needs: [build-windows, build-macos]
     # Only run on stable releases AND only on the upstream repo (forks have no R2).
     # Staging dry-runs leave their own files alone.
-    if: ${{ github.repository == 'XiamiYoung/ClanKit' && (github.event.inputs.r2_prefix || 'stable') == 'stable' }}
+    if: ${{ github.repository == 'XiamiYoung/ClanKit' && github.event_name == 'push' && (github.event.inputs.r2_prefix || 'stable') == 'stable' }}
     runs-on: ubuntu-latest
     steps:
       - name: Prune old stable versions and wipe staging
